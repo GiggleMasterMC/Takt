@@ -1,0 +1,115 @@
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+import java.lang.classfile.Attributes
+import java.lang.classfile.ClassFile
+import java.lang.reflect.AccessFlag
+
+plugins {
+    id 'net.fabricmc.fabric-loom' version "${loomVersion}"
+}
+
+repositories {
+    maven {
+        name = 'spark'
+        url = 'https://repo.lucko.me/'
+        content {
+            includeModule 'me.lucko', 'spark-api'
+        }
+    }
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${minecraftVersion}"
+    implementation "net.fabricmc:fabric-loader:${fabricLoaderVersion}"
+
+    def fabricBase = fabricApi.module('fabric-api-base', fabricApiVersion)
+    def fabricCommands = fabricApi.module('fabric-command-api-v2', fabricApiVersion)
+    implementation fabricBase
+    implementation fabricCommands
+    include fabricBase
+    include fabricCommands
+
+    compileOnly "me.lucko:spark-api:${sparkApiVersion}"
+}
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(25)
+}
+
+def taktClasses = sourceSets.main.output.classesDirs.asFileTree.matching {
+    include 'io/github/smolblackhole/takt/**/*.class'
+}
+
+processResources {
+    def modProperties = [
+        version: project.version.toString(),
+        minecraftVersion: minecraftVersion,
+        fabricLoaderVersion: fabricLoaderVersion,
+    ]
+    inputs.properties modProperties
+    inputs.files(taktClasses).withPathSensitivity(PathSensitivity.RELATIVE)
+    filesMatching('fabric.mod.json') {
+        expand modProperties
+    }
+
+    doLast {
+        def classParser = ClassFile.of()
+        def extensionInterface = 'io/github/smolblackhole/takt/api/TaktExtension'
+        def mixinAnnotation = 'Lorg/spongepowered/asm/mixin/Mixin;'
+        def metadataFile = new File(destinationDir, 'fabric.mod.json')
+        def mixinFile = new File(destinationDir, 'takt.mixins.json')
+        def metadata = new JsonSlurper().parse(metadataFile)
+        def mixinConfig = new JsonSlurper().parse(mixinFile)
+        def mixinPackage = mixinConfig.package + '.'
+        def extensions = []
+        def mixins = []
+
+        taktClasses.files.each { file ->
+            def candidate = classParser.parse(file.toPath())
+            def name = candidate.thisClass().asInternalName().replace('/', '.')
+            if (!candidate.flags().has(AccessFlag.ABSTRACT)
+                    && candidate.interfaces().any { it.asInternalName() == extensionInterface }) {
+                def publicConstructor = candidate.methods().any {
+                    it.methodName().stringValue() == '<init>' && it.methodType().stringValue() == '()V'
+                            && it.flags().has(AccessFlag.PUBLIC)
+                }
+                if (!candidate.flags().has(AccessFlag.PUBLIC) || !publicConstructor) {
+                    throw new GradleException("Takt extension ${name} needs a public class and public no-argument constructor")
+                }
+                extensions.add(name)
+            }
+            if (name.startsWith(mixinPackage)) {
+                def annotations = candidate.findAttribute(Attributes.runtimeInvisibleAnnotations()).orElse(null)
+                if (annotations?.annotations()?.any { it.className().stringValue() == mixinAnnotation }) {
+                    mixins.add(name.substring(mixinPackage.length()))
+                }
+            }
+        }
+
+        metadata.entrypoints['takt:extension'] = extensions.sort()
+        mixinConfig.mixins = mixins.sort()
+        metadataFile.setText(JsonOutput.prettyPrint(JsonOutput.toJson(metadata)) + '\n', 'UTF-8')
+        mixinFile.setText(JsonOutput.prettyPrint(JsonOutput.toJson(mixinConfig)) + '\n', 'UTF-8')
+    }
+}
+
+sourceSets {
+    testProbe {
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+    }
+}
+
+tasks.register('testProbeJar', Jar) {
+    archiveFileName = 'takt-test-probe.jar'
+    from sourceSets.testProbe.output
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 25
+    options.encoding = 'UTF-8'
+}
+
+tasks.withType(AbstractArchiveTask).configureEach {
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}

@@ -1,0 +1,23 @@
+# Local settings and credentials
+.env
+.env.*
+!.env.example
+/.idea/
+/.vscode/*.local.json
+.DS_Store
+Thumbs.db
+
+# Build output
+/.gradle/
+/build/
+/out/
+/tmp/
+*.class
+__pycache__/
+
+# Local Minecraft servers and smoke-test data
+/run/
+/logs/
+/crash-reports/
+/*-storage/
+*.log

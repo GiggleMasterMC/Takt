@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "id": "takt",
+  "version": "${version}",
+  "name": "Takt",
+  "description": "Spreads periodic player saves across ticks, synchronizes player NBT before backup rotation and avoids unused biome lookups during natural spawning.",
+  "environment": "server",
+  "entrypoints": {
+    "server": [
+      "io.github.smolblackhole.takt.Takt"
+    ]
+  },
+  "mixins": [
+    "takt.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=${fabricLoaderVersion}",
+    "minecraft": "${minecraftVersion}",
+    "java": ">=25",
+    "fabric-command-api-v2": "*"
+  },
+  "suggests": {
+    "spark": "*"
+  },
+  "breaks": {
+    "ragcity_player_autosave_fix": "*"
+  }
+}

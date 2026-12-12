@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "takt_test",
+  "version": "0.1.0",
+  "environment": "server",
+  "entrypoints": {
+    "takt:extension": [
+      "taktprobe.StatusProbe"
+    ]
+  },
+  "mixins": [
+    "takt-test.mixins.json"
+  ],
+  "depends": {
+    "takt": ">=0.1.5"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "io.github.smolblackhole.takt.mixins",
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
