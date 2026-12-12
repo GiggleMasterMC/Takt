@@ -15,6 +15,9 @@ category and reads structure references directly from server chunks that are
 already ticking entities. Other chunks still use Minecraft's normal lookup.
 Spawn rules, mob caps and random selection are handled by Vanilla.
 
+Stationary block-contact checks skip the temporary iterator while preserving
+Minecraft's block order and early exit. Moving entities use the swept path.
+
 ## Diagnostics
 
 Operators can run `/takt status` to see completed autosaves and player save
