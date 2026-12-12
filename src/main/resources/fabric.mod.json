@@ -3,16 +3,12 @@
   "id": "takt",
   "version": "${version}",
   "name": "Takt",
-  "description": "Spreads periodic player saves across ticks, synchronizes player NBT before backup rotation and avoids unused biome lookups during natural spawning.",
+  "description": "A server-side Fabric mod focused on consistent tick times, efficient resource usage and reliable data persistence while preserving vanilla gameplay.",
   "environment": "server",
   "entrypoints": {
-    "server": [
-      "io.github.smolblackhole.takt.Takt"
-    ]
+    "server": ["io.github.smolblackhole.takt.Takt"]
   },
-  "mixins": [
-    "takt.mixins.json"
-  ],
+  "mixins": ["takt.mixins.json"],
   "depends": {
     "fabricloader": ">=${fabricLoaderVersion}",
     "minecraft": "${minecraftVersion}",

@@ -14,7 +14,7 @@ abstract class ForceFailureMixin {
 
     @Redirect(method = "write", at = @At(value = "INVOKE", target = "Ljava/nio/channels/FileChannel;force(Z)V"))
     private static void failForceOnRequest(FileChannel channel, boolean metadata) throws IOException {
-        if (Files.exists(Path.of("FAIL_PLAYER_FORCE"))) {
+        if (Files.exists(Path.of("FAIL_PLAYER_FORCE")) || Files.deleteIfExists(Path.of("FAIL_NEXT_PLAYER_FORCE"))) {
             throw new IOException("Expected test failure while forcing player NBT");
         }
         channel.force(metadata);

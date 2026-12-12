@@ -1,6 +1,5 @@
 package io.github.smolblackhole.takt.mixins;
 
-import io.github.smolblackhole.takt.autosave.AutosaveStats;
 import io.github.smolblackhole.takt.autosave.PlayerAutosaves;
 
 import net.minecraft.server.MinecraftServer;
@@ -14,7 +13,7 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(MinecraftServer.class)
-abstract class MinecraftServerMixin implements AutosaveStats.Source {
+abstract class MinecraftServerMixin implements PlayerAutosaves.Source {
 
     @Shadow
     private int ticksUntilAutosave;
@@ -26,8 +25,8 @@ abstract class MinecraftServerMixin implements AutosaveStats.Source {
     private final PlayerAutosaves takt$autosaves = new PlayerAutosaves();
 
     @Override
-    public AutosaveStats takt$autosaveStats() {
-        return takt$autosaves.stats();
+    public PlayerAutosaves takt$playerAutosaves() {
+        return takt$autosaves;
     }
 
     @Inject(method = "tickServer", at = @At(value = "FIELD",

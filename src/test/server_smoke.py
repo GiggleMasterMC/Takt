@@ -184,12 +184,42 @@ def check_staggered(directory, expect_staggered):
             f"AUTOSAVE_OK {len(names)} players saved on ticks {ticks}, world autosave tick {deadline}",
             flush=True,
         )
+        if expect_staggered:
+            timing = read_autosave_timing(server)
+            assert timing[1] == 0 and timing[4] >= timing[5] > 0, timing
 
         # A shortened countdown leaves no lead time and exercises the deadline fallback.
         deadline, saves = run_autosave(server, directory, 1)
         assert sorted(name for _, name, _ in saves) == sorted(names), saves
         assert all(tick == deadline for tick, _, _ in saves), saves
         print("FALLBACK_OK all players saved at the shortened deadline", flush=True)
+        if expect_staggered:
+            timing = read_autosave_timing(server)
+            assert timing[1] > 0 and timing[4:] == (0, 0), timing
+            print(
+                "AUTOSAVE_PHASES_OK early and deadline work accounted separately",
+                flush=True,
+            )
+
+            server.command(
+                f"experience set {names[0]} 18 levels", "Set 18 experience levels"
+            )
+            retry_marker = directory / "FAIL_NEXT_PLAYER_FORCE"
+            retry_marker.touch(exist_ok=False)
+            try:
+                deadline, saves = run_autosave(server, directory, 10)
+                retry_ticks = [tick for tick, name, _ in saves if name == names[0]]
+                assert retry_ticks == [deadline - len(names), deadline], saves
+                assert not retry_marker.exists()
+                assert persisted_experience(directory, names[0]) == 18
+                timing = read_autosave_timing(server)
+                assert timing[1] > 0 and timing[5] > 0, timing
+                print(
+                    "EARLY_SAVE_RETRY_OK failed early write persisted by the deadline",
+                    flush=True,
+                )
+            finally:
+                retry_marker.unlink(missing_ok=True)
 
         for index, name in enumerate(names):
             server.command(
@@ -203,6 +233,8 @@ def check_staggered(directory, expect_staggered):
         assert len({tick for tick, _, _ in saves}) == 1, saves
         for index, name in enumerate(names):
             assert persisted_experience(directory, name) == index + 20, name
+        if expect_staggered:
+            assert read_autosave_timing(server) == timing
         print("MANUAL_SAVE_OK all players saved together", flush=True)
 
         leaving = names.pop()
@@ -247,6 +279,21 @@ def read_saves(server, start):
             r"AUTOSAVE_TEST_PLAYER tick=(\d+) name=(\w+) xp=(\d+)", log
         )
     ]
+
+
+def read_autosave_timing(server):
+    line = server.command("takt status", "Last autosave:")
+    match = re.search(
+        r"deadline ([\d.]+) ms \(player NBT ([\d.]+) ms, chunk saves ([\d.]+) ms, "
+        r"other ([\d.]+) ms\) \| early player saves ([\d.]+) ms \(NBT ([\d.]+) ms\)",
+        line,
+    )
+    assert match, line
+    milliseconds = tuple(map(float, match.groups()))
+    deadline, nbt, chunks, other, *_ = milliseconds
+    assert deadline > 0 and chunks > 0 and other > 0, line
+    assert abs(deadline - nbt - chunks - other) <= 0.021, line
+    return milliseconds
 
 
 def run_autosave(server, directory, remaining):
