@@ -1,8 +1,10 @@
 package io.github.smolblackhole.takt.gametest;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Random;
+import java.util.Set;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
@@ -24,6 +26,32 @@ public final class BlockContactGameTests {
         // Captured from the unmodified Minecraft 26.3 BlockGetter with the same seed
         helper.assertValueEqual(
                 movingTrace(), 0x824c2a7a42442662L, "Moving block traversal differs from Vanilla");
+        helper.succeed();
+    }
+
+    @GameTest
+    public void itemSweepNearBlockBoundaries(GameTestHelper helper) {
+        var boundary = new BlockPos(-SectionPos.SECTION_SIZE, 1, SectionPos.SECTION_SIZE);
+        // Leave the far face just past the X boundary and straddle the Y and Z boundaries
+        double pastBoundary = 5e-5;
+        var to =
+                new Vec3(
+                        boundary.getX() - ITEM_WIDTH / 2 + pastBoundary,
+                        boundary.getY(),
+                        boundary.getZ());
+        var expected = new HashSet<BlockPos>();
+        for (var position : BlockPos.betweenClosed(boundary.offset(-1, -1, -1), boundary)) {
+            expected.add(position.immutable());
+        }
+
+        // Bracket a one-block sweep on X while Y and Z each travel half a block
+        double unitSweep = 1 - ITEM_WIDTH;
+        double sweepAdjustment = 2 * pastBoundary;
+        assertItemSweep(helper, to.add(-unitSweep + sweepAdjustment, -0.5, -0.5), to, expected);
+
+        // The longer sweep starts across the preceding X boundary, so it visits a ninth block
+        expected.add(boundary.offset(-2, -1, -1));
+        assertItemSweep(helper, to.add(-unitSweep - sweepAdjustment, -0.5, -0.5), to, expected);
         helper.succeed();
     }
 
@@ -55,6 +83,40 @@ public final class BlockContactGameTests {
         helper.assertTrue(finished, "Fluid traversal stopped early");
         helper.assertValueEqual(fluids, List.of("water", "lava"), "Unexpected fluid visits");
         helper.succeed();
+    }
+
+    private static void assertItemSweep(
+            GameTestHelper helper, Vec3 from, Vec3 to, Set<BlockPos> expected) {
+        var box = AABB.ofSize(to, ITEM_WIDTH, ITEM_WIDTH, ITEM_WIDTH);
+        var visited = new ArrayList<BlockPos>();
+        boolean finished =
+                BlockGetter.forEachBlockIntersectedBetween(
+                        from,
+                        to,
+                        box,
+                        (position, step) -> {
+                            visited.add(position.immutable());
+                            return true;
+                        });
+        helper.assertTrue(finished, "Item traversal stopped unexpectedly");
+        helper.assertValueEqual(new HashSet<>(visited), expected, "Unexpected item sweep blocks");
+        helper.assertValueEqual(visited.size(), expected.size(), "Item sweep visited blocks twice");
+
+        // Both sweeps start in at most two blocks, so the fourth visit happens after the start
+        int stopAfter = 4;
+        var beforeStop = new ArrayList<BlockPos>();
+        boolean finishedAfterStop =
+                BlockGetter.forEachBlockIntersectedBetween(
+                        from,
+                        to,
+                        box,
+                        (position, step) -> {
+                            beforeStop.add(position.immutable());
+                            return beforeStop.size() < stopAfter;
+                        });
+        helper.assertTrue(!finishedAfterStop, "Item sweep ignored visitor cancellation");
+        helper.assertValueEqual(
+                beforeStop, visited.subList(0, stopAfter), "Unexpected visit before cancellation");
     }
 
     private static long movingTrace() {
