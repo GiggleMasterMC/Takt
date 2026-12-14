@@ -1,0 +1,8 @@
+{
+  "required": true,
+  "package": "taktbench.mixin",
+  "mixins": ["TickTimingMixin"],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

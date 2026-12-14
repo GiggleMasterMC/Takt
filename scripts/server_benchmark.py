@@ -1,0 +1,537 @@
+"""Run matched Carpet server workloads against Takt JARs on a local modded server"""
+
+# pyright: strict
+
+from __future__ import annotations
+
+import argparse
+from collections.abc import Callable, Generator, Sequence
+from contextlib import contextmanager
+import ctypes
+from ctypes import wintypes
+import hashlib
+import json
+import os
+from pathlib import Path
+from queue import Empty, SimpleQueue
+import re
+import shutil
+import socket
+import subprocess
+import sys
+from threading import Thread
+from time import monotonic, monotonic_ns, sleep
+from typing import cast
+from zipfile import ZipFile
+
+from benchmark_workload import BUILDER, FARMER, FIGHTER, STATS, WALKERS, create_pack
+
+
+WORLD = "benchmark-world"
+CPU_COUNT = 3
+JVM = ("-Xms2G", "-Xmx8G", "-XX:ActiveProcessorCount=3", "-Dfile.encoding=UTF-8")
+PACK_DIRS = ("libraries", "versions", ".fabric", "mods", "config", "defaultconfigs")
+PACK_FILES = ("server.properties", "eula.txt", "server.jar", "fabric-server-launcher.jar")
+OLD_RECORDINGS = shutil.ignore_patterns("*.sparkprofile", "*.jfr")
+COPY_IGNORES = shutil.ignore_patterns("*.sparkprofile", "*.jfr", "session.lock", "bench-console.log")
+
+
+class Arguments(argparse.Namespace):
+    action: Callable[[Arguments], None]
+    java: Path
+    cpus: tuple[int, ...]
+    source: Path
+    datapacks: Path | None
+    fixture: Path
+    output: Path
+    variant: list[tuple[str, Path]]
+    variant_config: list[tuple[str, Path]]
+    probe: Path | None
+    warmup: int
+    ticks: int
+    repeats: int
+    jfr: bool
+    spark: bool
+    workload: str
+    dimension: str
+    center: Sequence[int]
+    radius: int
+
+
+def write_json(path: Path, value: object) -> None:
+    path.write_text(json.dumps(value, indent=4) + "\n", encoding="utf-8")
+
+
+def properties(path: Path, overrides: dict[str, str]) -> None:
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    kept = [line for line in lines if line.partition("=")[0].strip() not in overrides]
+    kept.extend(f"{key}={value}" for key, value in overrides.items())
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(kept) + "\n", encoding="utf-8")
+
+
+def mod_id(jar: Path) -> str | None:
+    with ZipFile(jar) as archive:
+        if "fabric.mod.json" in archive.namelist():
+            metadata = cast(dict[str, object], json.loads(archive.read("fabric.mod.json")))
+            identifier = metadata.get("id")
+            if isinstance(identifier, str):
+                return identifier
+    return None
+
+
+def digest(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def world_digest(directory: Path) -> str:
+    world = hashlib.sha256()
+    for file in sorted(directory.rglob("*")):
+        if file.is_file() and file.name != "session.lock":
+            world.update(file.relative_to(directory).as_posix().encode())
+            world.update(digest(file).encode())
+    return world.hexdigest()
+
+
+def apply_local_settings(directory: Path) -> None:
+    properties(directory / "server.properties", {
+        "server-ip": "127.0.0.1",
+        "server-port": "0",
+        "enable-rcon": "false",
+        "enable-query": "false",
+        "online-mode": "false",
+        "level-name": WORLD,
+        "motd": "Takt Benchmark",
+        "pause-when-empty-seconds": "-1",
+        "view-distance": "4",
+        "simulation-distance": "4",
+    })
+    # Simple Voice Chat opens a separate UDP listener even when Minecraft uses port zero
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    properties(directory / "config/voicechat/voicechat-server.properties", {
+        "bind_address": "127.0.0.1",
+        "port": str(port),
+        "voice_host": f"127.0.0.1:{port}",
+    })
+    spark = directory / "config/spark/config.json"
+    spark.parent.mkdir(parents=True, exist_ok=True)
+    config = cast(dict[str, object], json.loads(spark.read_text(encoding="utf-8"))) if spark.is_file() else {}
+    config["backgroundProfiler"] = False
+    write_json(spark, config)
+
+
+@contextmanager
+def pinned_process(cpus: tuple[int, ...]) -> Generator[None]:
+    if sys.platform == "linux":
+        allowed = os.sched_getaffinity(0)
+        requested = set(cpus)
+        if not requested.issubset(allowed):
+            raise ValueError(f"CPUs {cpus} are outside the process affinity mask {sorted(allowed)}")
+        core_ids = {
+            Path(f"/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list").read_text(encoding="utf-8").strip()
+            for cpu in cpus
+        }
+        if len(core_ids) != len(cpus):
+            raise ValueError("Select one CPU per physical core")
+        os.sched_setaffinity(0, requested)
+        try:
+            yield
+        finally:
+            os.sched_setaffinity(0, allowed)
+        return
+    if sys.platform != "win32":
+        raise ValueError("CPU affinity is supported on Windows and Linux")
+
+    # Child processes inherit the launcher's temporary affinity mask on Windows
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel.GetProcessAffinityMask.argtypes = (
+        wintypes.HANDLE, ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(ctypes.c_size_t)
+    )
+    kernel.SetProcessAffinityMask.argtypes = (wintypes.HANDLE, ctypes.c_size_t)
+    process = kernel.GetCurrentProcess()
+    allowed, system = ctypes.c_size_t(), ctypes.c_size_t()
+    if not kernel.GetProcessAffinityMask(process, ctypes.byref(allowed), ctypes.byref(system)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    mask = sum(1 << cpu for cpu in cpus)
+    if mask & ~allowed.value:
+        raise ValueError(f"CPUs {cpus} are outside the process affinity mask {allowed.value:#x}")
+    get_cores = kernel.GetLogicalProcessorInformationEx
+    get_cores.argtypes = (ctypes.c_int, ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD))
+    get_cores.restype = wintypes.BOOL
+    record_size = wintypes.DWORD()
+    get_cores(0, None, ctypes.byref(record_size))
+    records = ctypes.create_string_buffer(record_size.value)
+    if not get_cores(0, records, ctypes.byref(record_size)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    # The core record header is followed by a GROUP_AFFINITY for its logical CPUs
+    offset = 0
+    matched = 0
+    while offset < record_size.value:
+        kind, length = (ctypes.c_uint32 * 2).from_buffer(records, offset)
+        if kind == 0:
+            core = ctypes.c_size_t.from_buffer(records, offset + 32).value
+            group = ctypes.c_uint16.from_buffer(records, offset + 32 + ctypes.sizeof(ctypes.c_size_t)).value
+            if group == 0 and mask & core:
+                matched += 1
+        offset += length
+    if matched != len(cpus):
+        raise ValueError("Select one CPU per physical core in the first Windows processor group")
+    if not kernel.SetProcessAffinityMask(process, mask):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        yield
+    finally:
+        if not kernel.SetProcessAffinityMask(process, allowed.value):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+
+class Console:
+    def __init__(self, process: subprocess.Popen[str], directory: Path) -> None:
+        self.process = process
+        self.log = directory / "bench-console.log"
+        self.events: SimpleQueue[str | None] = SimpleQueue()
+        self.reader = Thread(target=self.read_logs, daemon=True)
+        self.reader.start()
+
+    def read_logs(self) -> None:
+        stdout = self.process.stdout
+        if stdout is None:
+            raise RuntimeError("The local server needs a console output pipe")
+        with self.log.open("w", encoding="utf-8") as output:
+            for line in stdout:
+                output.write(line)
+                output.flush()
+                self.events.put(line.rstrip())
+        self.events.put(None)
+
+    def send(self, command: str) -> None:
+        if self.process.poll() is not None:
+            raise RuntimeError(f"Local server exited before {command!r}. See {self.log}")
+        stdin = self.process.stdin
+        if stdin is None:
+            raise RuntimeError("The local server needs a console input pipe")
+        stdin.write(command + "\n")
+        stdin.flush()
+
+    def expect(self, expression: str, seconds: float = 30) -> re.Match[str]:
+        pattern = re.compile(expression)
+        end = monotonic() + seconds
+        while monotonic() < end:
+            try:
+                line = self.events.get(timeout=max(0.01, end - monotonic()))
+            except Empty:
+                break
+            if line is None:
+                raise RuntimeError(f"Local server exited waiting for {pattern.pattern}. See {self.log}")
+            if match := pattern.search(line):
+                return match
+        raise TimeoutError(f"Timed out waiting for {pattern.pattern}. See {self.log}")
+
+    def command(self, command: str, pattern: str, seconds: float = 30) -> re.Match[str]:
+        self.send(command)
+        return self.expect(pattern, seconds)
+
+
+@contextmanager
+def server(args: Arguments, directory: Path) -> Generator[Console]:
+    apply_local_settings(directory)
+    with pinned_process(args.cpus):
+        process = subprocess.Popen(
+            (args.java, *JVM, "-jar", "fabric-server-launcher.jar", "nogui"),
+            cwd=directory,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+        )
+    console = Console(process, directory)
+    try:
+        console.expect(r"Done \(", 180)
+        yield console
+    finally:
+        if process.poll() is None:
+            console.send("stop")
+            try:
+                process.wait(timeout=45)
+            except subprocess.TimeoutExpired:
+                process.terminate()
+                process.wait(timeout=15)
+        console.reader.join(timeout=5)
+        if process.returncode:
+            raise RuntimeError(f"Local server exited with {process.returncode}. See {console.log}")
+
+
+def prepare(args: Arguments) -> None:
+    source = args.source.resolve()
+    fixture = args.fixture.resolve()
+    if fixture.is_relative_to(source) or source.is_relative_to(fixture):
+        raise ValueError("The source pack and prepared fixture must be separate directories")
+    fixture.mkdir(parents=True)
+    for name in PACK_DIRS:
+        original = source / name
+        if original.is_dir():
+            shutil.copytree(original, fixture / name, ignore=OLD_RECORDINGS)
+    for name in PACK_FILES:
+        shutil.copy2(source / name, fixture / name)
+    for jar in (fixture / "mods").glob("*.jar"):
+        if mod_id(jar) in {"takt", "takt_test_probe", "takt_benchmark_probe"}:
+            jar.unlink()
+    if args.datapacks:
+        shutil.copytree(args.datapacks, fixture / WORLD / "datapacks")
+    create_pack(fixture / WORLD)
+
+    with server(args, fixture) as console:
+        console.send("execute in minecraft:overworld run function takt_bench:load_sites")
+        # A forced region ticket starts generation. Wait for the outer chunk corners before building
+        deadline = monotonic() + 180
+        while monotonic() < deadline:
+            try:
+                console.command("execute in minecraft:overworld run function takt_bench:loaded", r"TAKT_SITES_LOADED", 5)
+                break
+            except TimeoutError:
+                continue
+        else:
+            raise TimeoutError(f"Benchmark regions failed to load. See {console.log}")
+        console.command("execute in minecraft:overworld run function takt_bench:build", r"TAKT_SITES_BUILT")
+        console.send("function takt_bench:objectives")
+        console.send("execute in minecraft:overworld run forceload remove all")
+        console.command("save-all flush", r"Saved the game", 90)
+
+    # Record the pack and a digest over the sealed world so every run can prove where it started
+    write_json(fixture / "takt-bench-fixture.json", {
+        "worldSha256": world_digest(fixture / WORLD),
+        "mods": {jar.name: digest(jar) for jar in sorted((fixture / "mods").glob("*.jar"))},
+    })
+    print(f"Prepared {fixture}", flush=True)
+
+
+def spawn_workload(console: Console) -> None:
+    console.send("execute in minecraft:overworld run function takt_bench:spawn")
+    console.expect(r"TaktBuild joined the game", 60)
+    console.send("list")
+    players = console.expect(r"There are \d+ of a max of \d+ players online: (.*)")
+    for player in (*WALKERS, FIGHTER, FARMER, BUILDER):
+        if player not in players[1]:
+            raise AssertionError(f"Carpet bot {player} is missing, see {console.log}")
+    console.send("execute in minecraft:overworld run function takt_bench:start")
+
+
+def work_counts(console: Console) -> dict[str, int]:
+    console.send("function takt_bench:counts")
+    response = console.command("data get storage takt_bench:workload counts", r"following contents: (\{.*\})")
+    counts = {key: int(count) for key, count in re.findall(r"(\w+):\s*(-?\d+)", response[1])}
+    return {f"{name}_{label}": counts.get(f"{name}_{label}", 0) for (name, _), label in STATS.items()}
+
+
+def probe_ticks(console: Console, ticks: int) -> None:
+    console.command(f"taktbench start {ticks}", r"TAKT_BENCH_STARTED", 15)
+    outcome = console.expect(r"TAKT_BENCH_(DONE|FAILED)", max(60, ticks / 8 + 30))
+    if outcome[1] != "DONE":
+        raise RuntimeError(f"The tick probe failed, see {console.log}")
+
+
+def jfr(java: Path, directory: Path, pid: int, *arguments: str) -> None:
+    command = (java.with_name(f"jcmd{java.suffix}"), str(pid), *arguments)
+    result = subprocess.run(command, cwd=directory, check=True, capture_output=True, text=True, timeout=30)
+    print(result.stdout.strip(), flush=True)
+
+
+def start_profiles(args: Arguments, directory: Path, console: Console) -> None:
+    if args.spark:
+        console.command("spark profiler start --thread * --interval 10 --save-to-file", r"Profiler is now running", 30)
+    if args.jfr:
+        jfr(args.java, directory, console.process.pid, "JFR.start", "name=taktbench", "settings=profile")
+
+
+def stop_profiles(args: Arguments, directory: Path, console: Console) -> None:
+    if args.jfr:
+        jfr(args.java, directory, console.process.pid, "JFR.stop", "name=taktbench", "filename=taktbench.jfr")
+    if args.spark:
+        console.command("spark profiler stop --save-to-file", r"Data has been written to: .+\.sparkprofile", 45)
+
+
+def execute_workload(args: Arguments, directory: Path) -> None:
+    with server(args, directory) as console:
+        spawn_workload(console)
+        if args.probe:
+            probe_ticks(console, args.warmup)
+        else:
+            # Smoke mode checks in-world actions before the independent tick probe is installed
+            sleep(args.warmup / 20)
+        start_profiles(args, directory, console)
+        before = work_counts(console)
+        if args.probe:
+            probe_ticks(console, args.ticks)
+        else:
+            sleep(args.ticks / 20)
+        after = work_counts(console)
+        counts = {key: after[key] - before[key] for key in before}
+        write_json(directory / "taktbench-workload.json", {"before": before, "after": after, "delta": counts})
+        stop_profiles(args, directory, console)
+        if any(value <= 0 for value in counts.values()):
+            raise AssertionError(f"A workload activity did not run: {counts}. See {console.log}")
+        print(f"{directory.name}: {counts}", flush=True)
+
+
+def measure_worldgen(args: Arguments, directory: Path) -> None:
+    # Each worker gets the same copied world and a target far from the mixed workload
+    x, z = args.center
+    with server(args, directory) as console:
+        console.command(f"chunky world {args.dimension}", r"World changed")
+        console.command("chunky shape circle", r"Shape changed")
+        console.command(f"chunky center {x} {z}", r"Center changed")
+        console.command(f"chunky radius {args.radius}", r"Radius changed")
+        sleep(args.warmup / 20)
+        start_profiles(args, directory, console)
+        start = monotonic_ns()
+        console.command("chunky start", r"Task started", 20)
+        event = console.expect(rf"Task finished for {re.escape(args.dimension)}\. Processed: ([\d,._ ]+) chunks", 900)
+        elapsed = monotonic_ns() - start
+        chunks = int(re.sub(r"\D", "", event[1]))
+        stop_profiles(args, directory, console)
+        write_json(directory / "taktbench-worldgen.json", {
+            "dimension": args.dimension,
+            "center": args.center,
+            "radius": args.radius,
+            "processedChunks": chunks,
+            "wallNanos": elapsed,
+        })
+        print(f"{directory.name}: Chunky processed {chunks} chunks in {elapsed / 1e9:.2f} s", flush=True)
+
+
+def run(args: Arguments) -> None:
+    variants = dict(args.variant)
+    configs = dict(args.variant_config)
+    if len(variants) != len(args.variant):
+        raise ValueError("Each variant needs a different label")
+    if len(configs) != len(args.variant_config) or configs.keys() - variants.keys():
+        raise ValueError("Each config must match one variant, with at most one config per variant")
+    if args.workload == "mixed" and not args.probe and (args.repeats != 1 or len(variants) != 1):
+        raise ValueError("The tick probe is required for measured comparisons")
+    if args.workload == "worldgen" and not re.fullmatch(r"[a-z0-9_.-]+:[a-z0-9_./-]+", args.dimension):
+        raise ValueError("Use a Minecraft resource identifier for the worldgen dimension")
+    fixture = args.fixture.resolve()
+    output = args.output.resolve()
+    if output.is_relative_to(fixture) or fixture.is_relative_to(output):
+        raise ValueError("The results and fixture must be separate directories")
+    metadata = cast(dict[str, object], json.loads((fixture / "takt-bench-fixture.json").read_text(encoding="utf-8")))
+    if world_digest(fixture / WORLD) != metadata.get("worldSha256"):
+        raise ValueError(f"Benchmark fixture world changed: {fixture / WORLD}")
+    if {jar.name: digest(jar) for jar in sorted((fixture / "mods").glob("*.jar"))} != metadata.get("mods"):
+        raise ValueError(f"Benchmark fixture modpack changed: {fixture / 'mods'}")
+    for name, jar in variants.items():
+        if mod_id(jar) != "takt":
+            raise ValueError(f"Variant {name} is not a Takt JAR")
+    output.mkdir(parents=True)
+    # Snapshot all variants before starting the first JVM so rebuilds cannot change a later run
+    inputs = output / "inputs"
+    inputs.mkdir()
+    variants = {
+        name: Path(shutil.copy2(jar, inputs / f"{name}.jar"))
+        for name, jar in variants.items()
+    }
+    configs = {
+        name: Path(shutil.copy2(config, inputs / f"{name}.properties"))
+        for name, config in configs.items()
+    }
+    probe: Path | None = None
+    if args.probe and args.workload == "mixed":
+        probe = Path(shutil.copy2(args.probe, inputs / "probe.jar"))
+    labels = list(variants)
+    # Rotation gives each variant every run position when the round count covers all labels
+    offsets = (round_index % len(labels) for round_index in range(args.repeats))
+    orders = [labels[offset:] + labels[:offset] for offset in offsets]
+    write_json(output / "benchmark.json", {
+        "fixture": metadata,
+        "workload": args.workload,
+        "cpus": args.cpus,
+        "jvm": JVM,
+        "warmupTicks": args.warmup,
+        "measureTicks": args.ticks,
+        "variants": {name: digest(jar) for name, jar in variants.items()},
+        "variantConfigs": {name: digest(config) for name, config in configs.items()},
+        "orders": orders,
+        "probe": digest(probe) if probe else None,
+        "spark": args.spark,
+        "jfr": args.jfr,
+    })
+    for repeat, order in enumerate(orders):
+        for index, name in enumerate(order):
+            target = output / f"{repeat+1:02d}-{index+1:02d}-{name}"
+            shutil.copytree(fixture, target, ignore=COPY_IGNORES)
+            shutil.copy2(variants[name], target / "mods/takt.jar")
+            if name in configs:
+                shutil.copy2(configs[name], target / "config/takt.properties")
+            if probe:
+                shutil.copy2(probe, target / "mods/takt-benchmark-probe.jar")
+            print(f"Starting {target}", flush=True)
+            if args.workload == "worldgen":
+                measure_worldgen(args, target)
+            else:
+                execute_workload(args, target)
+
+
+def cpu_list(value: str) -> tuple[int, ...]:
+    cpus = tuple(int(index) for index in value.split(","))
+    if (len(cpus) != CPU_COUNT or len(set(cpus)) != CPU_COUNT or min(cpus) < 0
+            or (sys.platform == "win32" and max(cpus) >= 64)):
+        raise argparse.ArgumentTypeError("Provide three distinct CPU indexes")
+    return cpus
+
+
+def variant(value: str) -> tuple[str, Path]:
+    label, separator, path = value.partition("=")
+    if not separator or not re.fullmatch(r"[a-zA-Z0-9_-]+", label) or not path:
+        raise argparse.ArgumentTypeError("Variants use label=path-to.jar")
+    return label, Path(path)
+
+
+def positive_int(value: str) -> int:
+    number = int(value)
+    if number <= 0:
+        raise argparse.ArgumentTypeError("Enter a positive integer")
+    return number
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--java", type=Path, required=True, help="Java 25 executable from a JDK")
+    parser.add_argument("--cpus", type=cpu_list, required=True, help="Three CPU indexes on separate cores")
+    commands = parser.add_subparsers(dest="command", required=True)
+    setup = commands.add_parser("prepare", help="Prepare a removable test world from a local modpack")
+    setup.add_argument("--source", type=Path, required=True)
+    setup.add_argument("--datapacks", type=Path, help="Copies only the datapacks from the local world")
+    setup.add_argument("--fixture", type=Path, required=True, help="New directory for the sealed benchmark fixture")
+    setup.set_defaults(action=prepare)
+    bench = commands.add_parser("run", help="Measure versions sequentially, resetting the same world before each run")
+    bench.add_argument("--fixture", type=Path, required=True)
+    bench.add_argument("--output", type=Path, required=True)
+    bench.add_argument("--workload", choices=("mixed", "worldgen"), default="mixed")
+    bench.add_argument("--dimension", default="minecraft:the_nether", help="Worldgen dimension")
+    bench.add_argument("--center", nargs=2, type=int, default=(4096, 4096), metavar=("X", "Z"), help="Worldgen center in blocks")
+    bench.add_argument("--radius", type=positive_int, default=192, help="Worldgen radius in blocks")
+    bench.add_argument("--variant", action="append", type=variant, required=True)
+    bench.add_argument("--variant-config", action="append", type=variant, default=[], help="label=path to that variant's takt.properties")
+    bench.add_argument("--probe", type=Path, help="Takt benchmark probe JAR. Omit only for a one-variant smoke run")
+    bench.add_argument("--warmup", type=positive_int, default=1200, help="Warm-up ticks")
+    bench.add_argument("--ticks", type=positive_int, default=2400, help="Measured ticks")
+    bench.add_argument("--repeats", type=positive_int, default=3, help="Runs per variant, rotating order each round")
+    bench.add_argument("--jfr", action="store_true", help="Save a local JFR recording for each measurement")
+    bench.add_argument("--spark", action="store_true", help="Save a local Spark execution profile for each measurement")
+    bench.set_defaults(action=run)
+    args = parser.parse_args(namespace=Arguments())
+    if sys.platform not in {"win32", "linux"}:
+        parser.error("This launcher sets CPU affinity on Windows and Linux")
+    args.java = args.java.resolve()
+    args.action(args)
+
+
+if __name__ == "__main__":
+    main()

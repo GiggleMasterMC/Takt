@@ -12,7 +12,7 @@ def main() -> int:
     run_repository_checks(root)
     wrapper = root / ("gradlew.bat" if os.name == "nt" else "gradlew")
     result = subprocess.run(
-        (str(wrapper), "build", "testProbeJar", "--console=plain"),
+        (str(wrapper), "build", "testProbeJar", "benchmarkProbeJar", "--console=plain"),
         cwd=root,
         check=False,
     )

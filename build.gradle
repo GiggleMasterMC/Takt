@@ -61,6 +61,16 @@ spotless {
 tasks.register('testProbeJar', Jar) {
     archiveFileName = 'takt-test-probe.jar'
     from sourceSets.testProbe.output
+    exclude 'taktbench/**', 'benchmark-probe/**'
+}
+
+tasks.register('benchmarkProbeJar', Jar) {
+    archiveFileName = 'takt-benchmark-probe.jar'
+    from(sourceSets.testProbe.output.classesDirs) {
+        include 'taktbench/**'
+    }
+    from('src/testProbe/resources/benchmark-probe')
+    dependsOn tasks.named('compileTestProbeJava')
 }
 
 tasks.withType(JavaCompile).configureEach {
