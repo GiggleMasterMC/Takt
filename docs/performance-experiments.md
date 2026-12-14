@@ -128,8 +128,42 @@ Each water run kept 2,304 moving drops and recorded 110,592 passes with no item 
 
 All resting runs kept 2,304 drops. The combined result showed similar allocation and lower CPU in both orders. The contact survey found no sets to shrink there. The measured queue savings are in the backing arrays that live with the entities. Across these fixtures the two changes had different sources of savings. We found no repeatable penalty from using them together
 
-Two follow-up runs per variant kept 320 chickens for 480 measured ticks each. Median p95/p99 was 3.67/4.81 ms before the math changes, 3.60/4.84 ms with math alone and 3.64/4.36 ms with all changes. Process CPU was 5.11, 5.29 and 5.78 ms/tick respectively. The earlier large tick spikes did not recur. Both combined runs used more process CPU than their controls, with uneven host load and too few samples in the changed methods to attribute the difference. Keep the queue and the narrowly sized set for their measured memory savings and watch process CPU in a future mixed workload
+Two follow-up runs per variant kept 320 chickens for 480 measured ticks each. Median p95/p99 was 3.67/4.81 ms before the math changes, 3.60/4.84 ms with math alone and 3.64/4.36 ms with all changes. Process CPU was 5.11, 5.29 and 5.78 ms/tick respectively. Both combined runs used more process CPU than their controls, with uneven host load and too few samples in the changed methods to attribute the difference
+
+JFR put the original spike cluster alongside roughly 91% machine CPU load and 1.4% JVM CPU load. One tick overslept its requested park by about 47 ms. A separate 62 ms GC pause came later
+
+Another run used 720 warm-up ticks, 600 measured ticks and both launch orders. All runs kept 320 chickens and finished before the first possible egg. The combined variant's median p99 was 4.21 ms against 5.12 ms for the control. Direct server-thread CPU was 2.99 against 3.15 ms/tick and process CPU was 4.24 against 4.48 ms/tick. The lead switched with run order, so the earlier CPU increase did not repeat and these runs give no consistent speedup estimate
 
 ### First face time at a voxel boundary
 
 `VoxelCrossing` handles an undefined first-face time at a finite corner by starting that axis at time zero. Ordinary finite times and axes that never cross keep their original values. GameTests cover these helper results and compare the block-visit order against Vanilla. The frequency of the numeric edge case in normal play remains unknown
+
+### Per-entity visited blocks
+
+Instrumented Vanilla runs counted the number of keys immediately before clearing each entity's set. The 2,304 resting drops peaked at zero, the 2,304 moving drops at two and the 320 chickens at one. This set lives with the entity for its whole lifetime and is separate from the temporary set used by a single moving sweep
+
+The candidate starts the same `LongOpenHashSet` at four expected entries. In Java 25 with the bundled Fastutil, its backing array drops from 33 to nine long slots, saving 192 B per entity before growth. A separate comparison matched 169,984 visit decisions and 10,000 clears, including repeated keys, the zero key and sets that grew past the initial capacity. The in-game counts and timing runs used separate builds
+
+| Workload | Variant | p95 / p99 MSPT | Process CPU ms/tick | Process MB allocated/tick |
+| --- | --- | ---: | ---: | ---: |
+| Resting drops | Current | 9.80 / 12.16 | 10.35 | 3.87 |
+| Resting drops | Smaller set | 8.63 / 10.63 | 10.12 | 3.97 |
+| Moving drops | Current | 18.01 / 24.38 | 16.70 | 9.89 |
+| Moving drops | Smaller set | 18.16 / 27.77 | 17.56 | 10.03 |
+
+Each pair ran in both orders with 480 measured ticks. The moving runs recorded exactly 73,728 channel passes apiece. The retained array saving is independent of the process allocation rate shown in the table
+
+With 720 measured ticks, the water p95/p99 went from 14.46/16.96 to 17.11/25.18 ms and process CPU from 15.27 to 16.25 ms/tick. The individual pairs disagreed. One candidate run counted 864 extra passes (about 0.8%). In the mixed modpack, action counts matched in both orders and p95/p99 went from 10.97/13.80 to 11.90/15.27 ms. Process CPU fell from 33.66 to 31.86 ms/tick while process allocation rose from 3.45 to 3.73 MB/tick
+
+Archive the four-entry candidate and the occupancy probe. The backing array saving is known, but faster resting-drop ticks came alongside worse median tick tails in the water and mixed workloads. Revisit when retained heap from visited-block sets is a measurable problem across a wider range of live entity types
+
+### Item merge queries in dense and spread drops
+
+Both fixtures add 5,184 one-item drops over 960 measured ticks after a 600-tick warm-up. The dense fixture packs each wave into 36 groups. The spread fixture splits every group into four, outside each other's merge range. Both retain all 8,640 item units by the end, including warm-up drops
+
+| Layout | Merge queries | Returned candidates | Successful merges | Merge query and apply time |
+| --- | ---: | ---: | ---: | ---: |
+| Dense | 936 | 5,688 | 5,112 | 0.0095 ms per tick |
+| Spread | 8,640 | 10,368 | 5,184 | 0.0140 ms per tick |
+
+The probe measures the entire `ItemEntity.mergeWithNeighbours` call, including the cost of recording query and merge counters. A pair of clock reads cost about 28 to 30 ns in isolation. Uninstrumented JFR runs sampled the merge once or less per fixture. Most sampled `EntitySection.getEntities` calls under `ItemEntity.tick` came from the movement and collision paths. A packed candidate buffer would target a small share of the measured cost. Revisit after a profile with more merge queries or larger candidate lists

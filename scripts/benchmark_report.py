@@ -23,8 +23,8 @@ from benchmark_stress import SCENARIOS, validate_stress_counts
 RUN_NAME = re.compile(r"([0-9]+)-([0-9]+)-([A-Za-z0-9_-]+)")
 JFR_DURATION = re.compile(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?")
 MIXED_COLUMNS = (
-    "p50 ms", "p95 ms", "p99 ms", "max ms", "CPU ms/tick", "server B/tick",
-    "process B/tick", "GC count", "GC counter ms",
+    "p50 ms", "p95 ms", "p99 ms", "max ms", "process CPU ms/tick", "server B/tick",
+    "process B/tick", "GC count", "GC counter ms", "server CPU ms/tick",
 )
 WORLDGEN_COLUMNS = ("chunks", "wall s", "chunks/s")
 
@@ -198,6 +198,8 @@ def tick_measurement(run: RunPath, manifest: dict[str, object], scenario: str | 
         values.append(amount / ticks / units if amount >= 0 else None)
     for key in ("gcCollections", "gcMillis"):
         values.append(float(integer(metrics.get(key), key)))
+    server_cpu = integer(metrics.get("serverCpuNanos", -1), "serverCpuNanos", minimum=-1)
+    values.append(server_cpu / ticks / 1e6 if server_cpu >= 0 else None)
     wall = integer(metrics.get("wallNanos"), "wallNanos", minimum=1)
     return Measurement(
         run, tuple(values), actions, f"{ticks} ticks in {wall / 1e9:.2f} s",

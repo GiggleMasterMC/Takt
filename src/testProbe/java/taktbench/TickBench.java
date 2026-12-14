@@ -113,6 +113,7 @@ public final class TickBench implements DedicatedServerModInitializer {
                             delta(start.serverAllocatedBytes, end.serverAllocatedBytes),
                             delta(start.processAllocatedBytes, end.processAllocatedBytes),
                             delta(start.processCpuNanos, end.processCpuNanos),
+                            delta(start.serverCpuNanos, end.serverCpuNanos),
                             end.gcCollections - start.gcCollections,
                             end.gcMillis - start.gcMillis,
                             start.heapUsedBytes,
@@ -132,6 +133,7 @@ public final class TickBench implements DedicatedServerModInitializer {
             long serverAllocatedBytes,
             long processAllocatedBytes,
             long processCpuNanos,
+            long serverCpuNanos,
             long gcCollections,
             long gcMillis,
             long heapUsedBytes) {
@@ -155,6 +157,7 @@ public final class TickBench implements DedicatedServerModInitializer {
                     THREADS.getCurrentThreadAllocatedBytes(),
                     THREADS.getTotalThreadAllocatedBytes(),
                     SYSTEM.getProcessCpuTime(),
+                    THREADS.getCurrentThreadCpuTime(),
                     gcCollections,
                     gcMillis,
                     ManagementFactory.getMemoryMXBean().getHeapMemoryUsage().getUsed());
@@ -169,6 +172,7 @@ public final class TickBench implements DedicatedServerModInitializer {
             long serverAllocatedBytes,
             long processAllocatedBytes,
             long processCpuNanos,
+            long serverCpuNanos,
             long gcCollections,
             long gcMillis,
             long heapUsedBeforeBytes,

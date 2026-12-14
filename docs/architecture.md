@@ -21,6 +21,8 @@ Takt currently runs on dedicated Fabric servers. Group Vanilla mixins by feature
 | Natural spawning | Skips a biome lookup outside the water ambient category and reuses structure references from chunks that are already ticking entities. Vanilla still applies spawn rules and mob caps and picks what spawns |
 | Block contacts | Walks stationary boxes and both endpoints of a moving box directly. Vanilla handles the sweep between the endpoints. Block order and early exit stay the same |
 
+Keep live world state on the thread that owns it. When a measured hot path has work that can run independently, give a bounded worker queue inputs it owns. Apply results on the owning thread in the order the game requires. Include input preparation, queue delay and applying the result in the comparison
+
 ## Build and startup
 
 Add `@MixinOption` to `mixins.<feature>.package-info.java` for a Vanilla patch. For a mod integration, put `@Integration` on `integrations.<mod>.package-info.java` and its mixins in `integrations.<mod>.mixins`

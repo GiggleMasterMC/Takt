@@ -70,7 +70,7 @@ python scripts/server_benchmark.py --java /jdk-25/bin/java --cpus 0,2,4 run \
 
 Use `--variant-config A=/bench/control.properties` to set feature switches per variant. Each run starts from the same verified world and mod files. The mixed workload counts arrivals at waypoints, kills, harvests and placements. Compare the recorded action counts before interpreting the tick timings. Spark can also write a local profile with `--spark` if it is in the source installation
 
-The probe writes Vanilla tick durations and their start timestamps to CSV. It records server-thread allocations, process allocations and CPU time between tick boundaries. Heap used at the end of the run includes objects still waiting for collection. Use the JFR report for after-GC heap, pause durations and how many ticks at or above the p99 rank overlap a GC pause. A pause can overlap a slow tick without accounting for its full duration
+The probe writes Vanilla tick durations and their start timestamps to CSV. It records allocations and CPU time for the server thread and the whole JVM between tick boundaries. Heap used at the end of the run includes objects still waiting for collection. Use the JFR report for after-GC heap, pause durations and how many ticks at or above the p99 rank overlap a GC pause. A pause can overlap a slow tick without accounting for its full duration
 
 ```sh
 python scripts/benchmark_report.py /bench/mixed-run --jfr-tool /jdk-25/bin/jfr
