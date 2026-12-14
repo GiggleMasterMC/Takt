@@ -9,12 +9,14 @@ Each entry records the change, the result that drove the decision and what would
 | Idea | Test and result | Decision or reason to revisit |
 | --- | --- | --- |
 | Walk both block-contact boxes directly | Three JVMs. Item sweeps went from 102.27 to 84.54 ns and player sweeps from 255.49 to 239.02 ns. Both saved 48 B per call. GameTests compare 2,056 traces with Vanilla and verify water/lava visit order | Shipped. Compare pack results for moving items and watch for overlap with other collision patches |
-| Use a smaller set for moving block contacts | Three paired JVMs. Compact sweeps went from 93.79 to 82.50 ns and saved 128 B per item call. Player and long sweeps allocated the same. Reference traces and 100,000 boundary cases matched | Archived. The broadest guard slowed mixed player sweeps by 13%. Smaller guards improved heavy item transport and showed higher flock tick tails. Revisit with allocation and callback counts from an item-heavy live profile |
-| Start the entity movement queue at ten slots | 360 B less per ordinary entity with compressed references. A forced 100-record sweep allocated 840 B instead of 448 B during growth. Both retained 424 B at that depth. GameTests cover growth, order, folding, block effects and teleport | Archived. Full-pack tick tails improved, stripped-pack tails worsened and both retained-heap samples stayed within run-to-run spread. Revisit with enough live entities to isolate the expected heap reduction |
+| Use a smaller set for moving block contacts | Three paired JVMs. Compact sweeps went from 93.79 to 82.50 ns and saved 128 B per item call. Player and long sweeps allocated the same. Reference traces and 100,000 boundary cases matched | The broad trial slowed mixed player sweeps by 13%. Those variants remain archived. The current two-cell guard is covered under [contact sets after the direct path](#contact-sets-after-the-direct-path) |
+| Start the entity movement queue at ten slots | 360 B less per ordinary entity with compressed references. A forced 100-record sweep allocated 840 B instead of 448 B during growth. Both retained 424 B at that depth. Tests cover growth, order, folding, block effects and teleport | The first pack runs disagreed on tick tails. The [Vanilla occupancy and paired runs](#movement-queue-occupancy) isolate the retained-memory saving and check the queue together with the smaller contact set |
 | Read ready chunks directly for Ichor contacts | Fluid, cauldron and chunk-edge GameTests passed. Reusing the chunk per scan saved another 5 to 11 ns in the two-dry-voxel case. Both paths allocated 72 B per call | Both trials archived. Direct reads increased CPU and allocations in the full pack, despite slightly better tick tails. Reuse saved no allocations. Revisit if the Ichor scan grows as a share of tick time |
 | Extend the ready-chunk shortcut for natural spawning | C2ME five-chunk test went from 62.23 to 52.39 ns with four ready chunks. All-fallback went from 63.58 to 96.97 ns. Both structure-piece loops allocated 0 B | Keep the current narrower shortcut. Compare hit rates first if structure lookups become expensive again |
 | Use a cursor to select the next player save | Saved 47 to 191 ns per selection cycle with a stable roster of six to ten. Changing one player per cycle erased the win and added 792 B. GameTests cover late arrivals and the save deadline | Keep the scan. Revisit for large stable rosters if selection actually shows up in profiles |
 | Share empty mob sight sets | Saved 400 B before the first result and 200 B with only visible results. Cache hit timings overlapped between JVMs | Keep Vanilla's sets. Revisit if a heap profile shows many unused sets |
+| Fold the sine table with Vanilla indexing | All 65,536 table entries matched bit for bit with a special half-turn value. Another 2,097,152 angles plus numeric edge cases matched for both sine and cosine. The local branch-based lookup cut the array from 256 KiB to about 64 KiB, and the median went from 0.61 to 1.07 ns on nearby angles and from 0.58 to 4.69 ns on random angles across three JVMs | Archive this implementation. The published 26.3 Lithium JAR already provides its own compact table |
+| Use a Boolean clip check for one fluid box | Matched Vanilla on 423,328 cases, including extreme coordinates, degenerate boxes and epsilon boundaries. A crossing went from 12.16 to 6.95 ns and 64 to 0 B per call in three JVMs. The Vanilla water workload recorded 9 of 482 execution samples and 34 of 5,597 MiB of sampled allocation weight under `collidedWithFluid` | Keep as a measured prototype. Profile an area with sustained fluid collision cost before adding a separate runtime path |
 
 ## Server runs
 
@@ -56,3 +58,78 @@ The flock control kept 320 chickens in both runs and tested both orders. Median 
 ### Nether generation
 
 The full pack generated 289 new chunks in 15.77 s (18.32 chunks/s). JFR recorded 19 GC pauses totaling 1,043 ms. Two C2ME workers accounted for 1,744 of 1,840 execution samples. Palette reads and noise dominated alongside structure work. Template decoding appeared in 91 samples and Lithostitched in 103. Use this baseline to compare cold and warm runs with the same target chunks before changing how templates are loaded
+
+### Archived contact sets on Vanilla
+
+Retested both old set sizes with Minecraft 26.3, the Fabric loader, Takt and the benchmark probe. The moving-drop runs all recorded 2,304 moving entities at both boundaries and 55,296 channel passes during 360 measured ticks
+
+| Variant | p95 / p99 MSPT | CPU ms/tick | Process MB allocated/tick | GC pauses / total time | Heap after GC |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Stock | 17.70 / 28.81 | 17.53 | 12.19 | 3 / 74.4 ms | 156 MiB |
+| Compact | 17.21 / 33.72 | 16.78 | 11.36 | 4 / 101.5 ms | 156 MiB |
+| Short boxes only | 17.22 / 35.09 | 17.66 | 11.38 | 4 / 96.1 ms | 156 MiB |
+
+Both variants allocated less in the water run, while p99 and total GC-pause time increased. The 320-chicken control had p99 of 5.71 ms for stock, 7.03 ms for the compact set and 5.83 ms for the short-box guard. Keep both variants in the archive
+
+### Direct geometry and a bit mask
+
+Both prototypes matched 2,056 existing and 160,000 generated Vanilla block-visit traces, including step numbers and early exits. The direct path proves there are no intermediate hits, then excludes the start bounds from the destination visit. The mask keeps the Vanilla sweep and stores up to eight local cells in a bit mask
+
+| Three fresh JVMs | Stock | Direct geometry | Local bit mask |
+| --- | ---: | ---: | ---: |
+| Water-like item sweeps | 71.26 ns / 591 B | 45.36 ns / 157 B | 67.36 ns / 295 B |
+| Player sweeps | 150.96 ns | 150.00 ns | 165.79 ns |
+
+On the Vanilla water fixture, prototype medians were 35.11 ms p99 and 12.15 MB/tick for stock, 19.29 ms and 10.53 MB/tick for direct geometry, and 19.82 ms and 10.27 MB/tick for the mask. All 2,304 drops stayed present and moving. The runs counted 55,296 or 56,160 channel passes, so the exact interval work varied by about 1.6%. The mask's player cost makes it a weaker candidate than geometry
+
+Sharing an endpoint loop between the direct and set-based paths saved 1.41 MB/tick in two 400-tick water runs. Process CPU rose from 15.12 to 16.31 ms/tick and median p99 rose from 21.02 to 25.50 ms. The two versions recorded 61,632 or 62,208 channel passes. The shared loop is archived with these runs. The separate direct path leaves the existing set-based loop in place
+
+### Separate direct path
+
+The resting and moving fixtures contain 2,304 drops each on Minecraft 26.3. Two runs per variant used resting drops, four used moving drops and two used 320 chickens. Each run followed 180 warm-up ticks with 720 sampled ticks. The water runs counted exactly 110,592 channel passes each and include the commands that recycle the drops
+
+| Workload | Variant | p95 / p99 MSPT | CPU ms/tick | Process MB allocated/tick | GC pauses / total time |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Resting drops | Stock | 8.09 / 9.71 | 8.51 | 4.02 | 3 / 99.8 ms |
+| Resting drops | Direct | 7.39 / 9.85 | 7.80 | 4.01 | 3 / 109.9 ms |
+| Moving drops | Stock | 14.44 / 23.16 | 14.85 | 11.85 | 7 / 153.5 ms |
+| Moving drops | Direct | 14.21 / 23.47 | 14.40 | 10.52 | 6.5 / 144.0 ms |
+| Flock | Stock | 4.45 / 5.51 | 5.18 | 2.03 | 1 / 51.8 ms |
+| Flock | Direct | 5.71 / 16.44 | 5.96 | 2.03 | 1 / 56.9 ms |
+
+The water pairs agree on lower allocation. Tick tails vary by pair. In one pair, the resting and moving JVMs had their longest tick at about the same wall-clock time on separate cores, before their respective GC pauses. The two direct flock runs had p99 of 5.69 and 27.18 ms. The latter coincided with up to 91% host CPU use, while the profiled JVM itself was under 2%. Treat the allocation savings as measured and keep the flock result open until a quieter countercheck
+
+### Contact sets after the direct path
+
+Separate instrumented runs counted 233,400 stationary contacts and zero moving sets with 2,304 resting drops. In the water run, 261,943 calls used the direct path and 153,779 still needed the set. Every one of those sets held two distinct cells. The timed candidate starts the same `LongOpenHashSet` at two entries for boxes under half a block tall whose swept bounds span at most two cells. The survey is separate from the timed JARs
+
+### Movement queue occupancy
+
+In the Vanilla observer runs no entity queued more than one movement record at a time. All 2,304 resting items kept an empty queue, and all 2,304 moving items used one slot. The 320 chickens used one slot during their first fall and then drained empty queues. A second fixture with five Carpet players confirmed a peak of one record per player and per moving item in that workload
+
+In the focused in-game verification, stock kept a backing array of length 101 and the smaller queue grew from 11 to 24, 50 and 102 at high occupancy. The backing array for an ordinary entity falls from 424 B to 64 B with compressed references and 8-byte alignment. That is 810 KiB for 2,304 live entities without growth. A forced busy entity allocates more during growth once and retains the same final array size. Fold order at the 100-record limit, drain order, tail removal and teleport were checked separately from timing
+
+### Contact set and queue together
+
+Use the direct math path in all four variants. Test the original capacities, queue only, contact only and both with the same fixtures, then repeat in reverse order. Report heap retained by the queue separately from the contact set's temporary allocations. Both variants keep the Vanilla data structures
+
+| Workload | Variant | p95 / p99 MSPT | CPU ms/tick | Process MB allocated/tick | GC pauses / total time |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Resting drops | Original capacities | 8.58 / 10.07 | 8.94 | 4.00 | 3 / 124.5 ms |
+| Resting drops | Queue only | 7.90 / 9.58 | 8.93 | 3.94 | 3 / 106 ms |
+| Resting drops | Contact only | 8.73 / 10.55 | 9.28 | 3.94 | 3 / 106.5 ms |
+| Resting drops | Both | 7.61 / 9.21 | 8.18 | 4.03 | 3 / 105.5 ms |
+| Moving drops | Original capacities | 15.46 / 23.46 | 15.58 | 10.31 | 7 / 156 ms |
+| Moving drops | Queue only | 13.46 / 15.97 | 13.90 | 10.21 | 6.5 / 147 ms |
+| Moving drops | Contact only | 13.80 / 18.16 | 15.69 | 9.73 | 6 / 137 ms |
+| Moving drops | Both | 13.39 / 16.28 | 13.49 | 9.75 | 6 / 134.5 ms |
+
+Each water run kept 2,304 moving drops and recorded 110,592 passes with no item loss. The combined variant allocated less than the control in both orders. The contact-only variant and the combination traded places on allocation between orders. The p99-rank group contained eight ticks per run. In the control, seven overlapped GC in both orders. The combined variant had six overlaps in each run, so read those tail timings alongside the pause counts
+
+All resting runs kept 2,304 drops. The combined result showed similar allocation and lower CPU in both orders. The contact survey found no sets to shrink there. The measured queue savings are in the backing arrays that live with the entities. Across these fixtures the two changes had different sources of savings. We found no repeatable penalty from using them together
+
+Two follow-up runs per variant kept 320 chickens for 480 measured ticks each. Median p95/p99 was 3.67/4.81 ms before the math changes, 3.60/4.84 ms with math alone and 3.64/4.36 ms with all changes. Process CPU was 5.11, 5.29 and 5.78 ms/tick respectively. The earlier large tick spikes did not recur. Both combined runs used more process CPU than their controls, with uneven host load and too few samples in the changed methods to attribute the difference. Keep the queue and the narrowly sized set for their measured memory savings and watch process CPU in a future mixed workload
+
+### First face time at a voxel boundary
+
+`VoxelCrossing` handles an undefined first-face time at a finite corner by starting that axis at time zero. Ordinary finite times and axes that never cross keep their original values. GameTests cover these helper results and compare the block-visit order against Vanilla. The frequency of the numeric edge case in normal play remains unknown

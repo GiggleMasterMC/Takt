@@ -1,5 +1,6 @@
 package io.github.smolblackhole.takt.gametest;
 
+import io.github.smolblackhole.takt.math.VoxelCrossing;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -26,6 +27,51 @@ public final class BlockContactGameTests {
         // Captured from the unmodified Minecraft 26.3 BlockGetter with the same seed
         helper.assertValueEqual(
                 movingTrace(), 0x824c2a7a42442662L, "Moving block traversal differs from Vanilla");
+        helper.succeed();
+    }
+
+    @GameTest
+    public void shortSweepsVisitOnlyNewBlocksAtTheEnd(GameTestHelper helper) {
+        // The destination adds X=1 while Vanilla's swept corner stays in X=0
+        var movement = new Vec3(0.125, 0, -0.03125);
+        var center = new Vec3(0.9375, 0.375, 0.375);
+        var box = AABB.ofSize(center, ITEM_WIDTH, ITEM_WIDTH, ITEM_WIDTH);
+        helper.assertTrue(
+                VoxelCrossing.canSkipIntermediateCells(box, movement), "Sweep should be direct");
+        var blocks = new ArrayList<BlockPos>();
+        var steps = new ArrayList<Integer>();
+        boolean finished =
+                BlockGetter.forEachBlockIntersectedBetween(
+                        Vec3.ZERO,
+                        movement,
+                        box,
+                        (position, step) -> {
+                            blocks.add(position.immutable());
+                            steps.add(step);
+                            return true;
+                        });
+        helper.assertTrue(finished, "Both endpoints completed");
+        helper.assertValueEqual(
+                blocks, List.of(BlockPos.ZERO, BlockPos.ZERO.east()), "Unexpected blocks");
+        helper.assertValueEqual(steps, List.of(0, 1), "Unexpected contact steps");
+        helper.succeed();
+    }
+
+    @GameTest
+    public void preservesOrdinaryVoxelCrossingTimes(GameTestHelper helper) {
+        double halfTick = 0.5;
+        helper.assertValueEqual(
+                VoxelCrossing.normalizeInitialTime(halfTick, Vec3.ZERO),
+                halfTick,
+                "A finite face time stays unchanged");
+        helper.assertValueEqual(
+                VoxelCrossing.normalizeInitialTime(Double.POSITIVE_INFINITY, Vec3.ZERO),
+                Double.POSITIVE_INFINITY,
+                "An axis that never crosses stays unchanged");
+        helper.assertValueEqual(
+                VoxelCrossing.normalizeInitialTime(Double.NaN, Vec3.ZERO),
+                0.0,
+                "A missing face time at a finite corner starts at zero");
         helper.succeed();
     }
 

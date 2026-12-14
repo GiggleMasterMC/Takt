@@ -8,6 +8,7 @@
             "io.github.smolblackhole.takt.gametest.AutosaveGameTests",
             "io.github.smolblackhole.takt.gametest.BlockContactGameTests",
             "io.github.smolblackhole.takt.gametest.DiagnosticsGameTests",
+            "io.github.smolblackhole.takt.gametest.HoneyItemSorterGameTests",
             "io.github.smolblackhole.takt.gametest.ItemTransportGameTests",
             "io.github.smolblackhole.takt.gametest.TaktStartupGameTests"
         ]

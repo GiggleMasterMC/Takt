@@ -36,12 +36,19 @@ class RunPath:
 
 
 @dataclass(frozen=True)
+class TickSample:
+    nanos: int
+    start_epoch_nanos: int | None
+
+
+@dataclass(frozen=True)
 class Measurement:
     run: RunPath
     values: tuple[float | None, ...]
     workload: dict[str, int]
     context: str
     epoch_window: tuple[int, int] | None = None
+    slow_ticks: tuple[TickSample, ...] = ()
 
 
 class Arguments(argparse.Namespace):
@@ -143,24 +150,26 @@ def read_actions(path: Path, scenario: str | None, ticks: int) -> dict[str, int]
     return delta
 
 
-def read_tick_times(path: Path, expected_ticks: int) -> list[int]:
-    samples: list[int] = []
+def read_tick_times(path: Path, expected_ticks: int) -> list[TickSample]:
+    samples: list[TickSample] = []
     previous_tick: int | None = None
     with path.open(newline="", encoding="utf-8") as source:
         rows = csv.reader(source)
-        if next(rows, None) != ["tick", "nanos"]:
-            raise ValueError("Expected tick,nanos CSV header")
+        header = next(rows, None)
+        if header not in (["tick", "nanos"], ["tick", "nanos", "startEpochNanos"]):
+            raise ValueError("Expected tick,nanos CSV header with an optional startEpochNanos column")
+        has_tick_start = header == ["tick", "nanos", "startEpochNanos"]
         for row in rows:
-            if len(row) != 2:
-                raise ValueError("Expected two fields per tick")
-            tick, nanos = map(int, row)
+            if len(row) != (3 if has_tick_start else 2):
+                raise ValueError("Tick sample has the wrong number of fields")
+            tick, nanos = map(int, row[:2])
             if nanos < 0 or (previous_tick is not None and tick != previous_tick + 1):
                 raise ValueError("Invalid tick duration or discontinuous tick numbers")
             previous_tick = tick
-            samples.append(nanos)
+            samples.append(TickSample(nanos, int(row[2]) if has_tick_start else None))
     if len(samples) != expected_ticks:
         raise ValueError(f"Expected {expected_ticks} tick samples, got {len(samples)}")
-    return sorted(samples)
+    return sorted(samples, key=lambda tick: tick.nanos)
 
 
 def sample_window(metrics: dict[str, object]) -> tuple[int, int] | None:
@@ -177,7 +186,8 @@ def tick_measurement(run: RunPath, manifest: dict[str, object], scenario: str | 
     ticks = integer(metrics.get("ticks"), "ticks", minimum=1)
     if ticks != integer(manifest.get("measureTicks"), "measureTicks", minimum=1):
         raise ValueError(f"Probe measured {ticks} ticks instead of the planned count")
-    nanos = read_tick_times(run.path / "taktbench-ticks.csv", ticks)
+    samples = read_tick_times(run.path / "taktbench-ticks.csv", ticks)
+    nanos = [sample.nanos for sample in samples]
     actions = read_actions(run.path / "taktbench-workload.json", scenario, ticks)
     if not scenario and any(count == 0 for count in actions.values()):
         raise ValueError(f"Workload actions did not run: {actions}")
@@ -189,7 +199,10 @@ def tick_measurement(run: RunPath, manifest: dict[str, object], scenario: str | 
     for key in ("gcCollections", "gcMillis"):
         values.append(float(integer(metrics.get(key), key)))
     wall = integer(metrics.get("wallNanos"), "wallNanos", minimum=1)
-    return Measurement(run, tuple(values), actions, f"{ticks} ticks in {wall / 1e9:.2f} s", sample_window(metrics))
+    return Measurement(
+        run, tuple(values), actions, f"{ticks} ticks in {wall / 1e9:.2f} s",
+        sample_window(metrics), tuple(samples[ceil(ticks * .99) - 1:]),
+    )
 
 
 def worldgen_measurement(run: RunPath) -> Measurement:
@@ -215,7 +228,7 @@ def duration_millis(value: object) -> float:
     return (hours * 3600 + minutes * 60 + seconds) * 1000
 
 
-def jfr_summary(tool: Path, path: Path, window: tuple[int, int] | None) -> str:
+def jfr_summary(tool: Path, path: Path, window: tuple[int, int] | None, slow_ticks: tuple[TickSample, ...]) -> str:
     if not path.is_file():
         raise ValueError(f"Missing {path.name}")
     command = (str(tool), "print", "--json", "--events", "jdk.GCHeapSummary,jdk.GCPhasePause", str(path))
@@ -224,9 +237,11 @@ def jfr_summary(tool: Path, path: Path, window: tuple[int, int] | None) -> str:
     recording = as_object(bundle.get("recording"), "JFR recording")
     heap: list[int] = []
     pauses: list[float] = []
+    pause_windows: list[tuple[float, float]] = []
     for entry in as_list(recording.get("events"), "JFR events"):
         event = as_object(entry, "JFR event")
         values = as_object(event.get("values"), "JFR values")
+        millis = None
         if window is not None:
             timestamp = values.get("startTime")
             if not isinstance(timestamp, str):
@@ -240,14 +255,28 @@ def jfr_summary(tool: Path, path: Path, window: tuple[int, int] | None) -> str:
         if event.get("type") == "jdk.GCHeapSummary" and values.get("when") == "After GC":
             heap.append(integer(values.get("heapUsed"), "JFR heapUsed"))
         if event.get("type") == "jdk.GCPhasePause":
-            pauses.append(duration_millis(values.get("duration")))
+            duration = duration_millis(values.get("duration"))
+            pauses.append(duration)
+            if millis is not None:
+                pause_windows.append((millis, millis + duration))
     scope = "measurement window, by event start" if window is not None else "recording-wide, no measurement timestamps"
     heap_text = f"{median(heap) / 2**20:.2f} MiB median ({len(heap)} events)" if heap else "no after-GC samples"
     max_pause = f"{max(pauses):.3f} ms" if pauses else "n/a (no pause events)"
-    return (
+    summary = (
         f"JFR ({scope}) heap after GC: {heap_text}; "
         f"GC pauses: {len(pauses)}, total {sum(pauses):.3f} ms, max {max_pause}"
     )
+    timed_ticks = [
+        (sample.start_epoch_nanos / 1e6, (sample.start_epoch_nanos + sample.nanos) / 1e6)
+        for sample in slow_ticks if sample.start_epoch_nanos is not None
+    ]
+    if timed_ticks:
+        overlaps = sum(
+            any(start < pause_end and end > pause_start for pause_start, pause_end in pause_windows)
+            for start, end in timed_ticks
+        )
+        summary += f" | GC overlap at or above p99 rank: {overlaps}/{len(timed_ticks)} ticks"
+    return summary
 
 
 def print_values(columns: tuple[str, ...], values: tuple[float | None, ...]) -> None:
@@ -313,7 +342,7 @@ def report(results: Path, tool: Path | None) -> int:
         print("  Work: " + ", ".join(f"{key}={value}" for key, value in sorted(measurement.workload.items())))
         if tool is not None and manifest.get("jfr") is not False:
             try:
-                print("  " + jfr_summary(tool, run.path / "taktbench.jfr", measurement.epoch_window))
+                print("  " + jfr_summary(tool, run.path / "taktbench.jfr", measurement.epoch_window, measurement.slow_ticks))
             except (OSError, ValueError, subprocess.SubprocessError) as error:
                 issues.append(f"{run.path.name}: JFR unavailable: {error}")
     if workload == "worldgen" and len({entry.context for entry in measurements}) > 1:

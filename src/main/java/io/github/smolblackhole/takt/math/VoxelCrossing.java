@@ -1,0 +1,88 @@
+package io.github.smolblackhole.takt.math;
+
+import net.minecraft.util.Mth;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+
+public final class VoxelCrossing {
+    private static final double MAX_SHORT_BOX_HEIGHT = 0.5;
+    // Keep a margin around the one-block crossing for Vanilla's reciprocal and multiplication
+    // rounding
+    private static final double FACE_DISTANCE_MARGIN = 1e-12;
+
+    private VoxelCrossing() {}
+
+    public static double normalizeInitialTime(double time, Vec3 corner) {
+        // A finite corner can produce NaN here only when an infinite reciprocal meets a zero gap
+        if (Double.isNaN(time)
+                && Double.isFinite(corner.x)
+                && Double.isFinite(corner.y)
+                && Double.isFinite(corner.z)) {
+            return 0.0;
+        }
+        return time;
+    }
+
+    public static boolean canSkipIntermediateCells(AABB destination, Vec3 movement) {
+        double height = destination.getYsize();
+        if (height >= MAX_SHORT_BOX_HEIGHT || Math.abs(movement.y) >= 1) {
+            return false;
+        }
+        double width = destination.getXsize();
+        double depth = destination.getZsize();
+        if (width >= 1 || depth >= 1) {
+            return false;
+        }
+
+        double absX = Math.abs(movement.x);
+        double absY = Math.abs(movement.y);
+        double absZ = Math.abs(movement.z);
+        int signX = movement.x < 0 ? -1 : 1;
+        int signY = movement.y < 0 ? -1 : 1;
+        int signZ = movement.z < 0 ? -1 : 1;
+        int cornerX;
+        int cornerY;
+        int cornerZ;
+        // Match Vanilla's corner permutations and axis ties
+        if (absX <= absY && absX <= absZ) {
+            cornerX = -signX;
+            cornerY = -signZ;
+            cornerZ = signY;
+        } else if (absY <= absZ) {
+            cornerX = signZ;
+            cornerY = -signY;
+            cornerZ = -signX;
+        } else {
+            cornerX = -signY;
+            cornerY = signX;
+            cornerZ = -signZ;
+        }
+
+        double startX =
+                Mth.lerp(0.5, destination.minX, destination.maxX)
+                        + width * 0.5 * cornerX
+                        - movement.x;
+        double startY =
+                Mth.lerp(0.5, destination.minY, destination.maxY)
+                        + height * 0.5 * cornerY
+                        - movement.y;
+        double startZ =
+                Mth.lerp(0.5, destination.minZ, destination.maxZ)
+                        + depth * 0.5 * cornerZ
+                        - movement.z;
+        return firstFaceBeyondEnd(startX, movement.x, absX)
+                && firstFaceBeyondEnd(startY, movement.y, absY)
+                && firstFaceBeyondEnd(startZ, movement.z, absZ);
+    }
+
+    private static boolean firstFaceBeyondEnd(double start, double movement, double magnitude) {
+        if (movement == 0) {
+            // A stationary axis may visit the starting cell again, but its clip cannot enter a new
+            // face
+            return true;
+        }
+        double fraction = Mth.frac(start);
+        double distance = movement > 0 ? 1 - fraction : fraction;
+        return distance > magnitude + FACE_DISTANCE_MARGIN;
+    }
+}

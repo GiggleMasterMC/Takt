@@ -1,6 +1,9 @@
 package io.github.smolblackhole.takt.mixins.blockcontacts;
 
 import com.llamalad7.mixinextras.sugar.Local;
+import io.github.smolblackhole.takt.math.ShortBlockSweep;
+import io.github.smolblackhole.takt.math.VoxelCrossing;
+import it.unimi.dsi.fastutil.Hash;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import net.minecraft.core.BlockPos;
@@ -15,6 +18,7 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(BlockGetter.class)
@@ -24,6 +28,37 @@ interface BlockGetterMixin {
     private static int addCollisionsAlongTravel(
             LongSet visited, Vec3 movement, AABB box, BlockGetter.BlockStepVisitor visitor) {
         throw new AssertionError();
+    }
+
+    // The first stores initialize the three face times. Later stores advance them inside the sweep
+    @ModifyVariable(
+            method = "addCollisionsAlongTravel",
+            at = @At(value = "STORE", ordinal = 0),
+            index = 26,
+            require = 1,
+            allow = 1)
+    private static double takt$firstFaceTimeX(double time, @Local(index = 13) Vec3 origin) {
+        return VoxelCrossing.normalizeInitialTime(time, origin);
+    }
+
+    @ModifyVariable(
+            method = "addCollisionsAlongTravel",
+            at = @At(value = "STORE", ordinal = 0),
+            index = 28,
+            require = 1,
+            allow = 1)
+    private static double takt$firstFaceTimeY(double time, @Local(index = 13) Vec3 origin) {
+        return VoxelCrossing.normalizeInitialTime(time, origin);
+    }
+
+    @ModifyVariable(
+            method = "addCollisionsAlongTravel",
+            at = @At(value = "STORE", ordinal = 0),
+            index = 30,
+            require = 1,
+            allow = 1)
+    private static double takt$firstFaceTimeZ(double time, @Local(index = 13) Vec3 origin) {
+        return VoxelCrossing.normalizeInitialTime(time, origin);
     }
 
     @Inject(
@@ -102,8 +137,16 @@ interface BlockGetterMixin {
             return;
         }
 
+        int direct = ShortBlockSweep.visitIfEligible(box, dx, dy, dz, movement, visitor);
+        if (direct != ShortBlockSweep.USE_SWEEP) {
+            result.setReturnValue(direct == 1);
+            return;
+        }
+
         // Walk both endpoint boxes directly and leave the intervening sweep to Vanilla
-        var visited = new LongOpenHashSet();
+        var visited =
+                new LongOpenHashSet(
+                        takt$fitsTwoContactCells(box, dx, dy, dz) ? 2 : Hash.DEFAULT_INITIAL_SIZE);
         // Y stays outermost and Vanilla orders X and Z, including ties
         boolean xSecond = Direction.axisStepOrder(movement).get(1) == Direction.Axis.X;
         if (!takt$visitEndpoint(box, dx, dy, dz, movement, xSecond, visited, 0, visitor)) {
@@ -115,6 +158,22 @@ interface BlockGetterMixin {
                 lastStep >= 0
                         && takt$visitEndpoint(
                                 box, 0, 0, 0, movement, xSecond, visited, lastStep + 1, visitor));
+    }
+
+    @Unique
+    private static boolean takt$fitsTwoContactCells(AABB box, double dx, double dy, double dz) {
+        // A short box can still cross a single face when the sweep cannot be skipped
+        // Keep the default capacity for taller boxes and sweeps that span several faces
+        return box.getYsize() < 0.5
+                && takt$additionalCells(box.minX, box.maxX, dx)
+                                + takt$additionalCells(box.minY, box.maxY, dy)
+                                + takt$additionalCells(box.minZ, box.maxZ, dz)
+                        <= 1;
+    }
+
+    @Unique
+    private static int takt$additionalCells(double min, double max, double offset) {
+        return Mth.floor(max + Math.max(offset, 0)) - Mth.floor(min + Math.min(offset, 0));
     }
 
     @Unique

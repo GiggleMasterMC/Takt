@@ -13,6 +13,7 @@ import net.fabricmc.api.DedicatedServerModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.minecraft.commands.Commands;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.util.Util;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -47,11 +48,11 @@ public final class TickBench implements DedicatedServerModInitializer {
             LOGGER.warn("TAKT_BENCH_FAILED another sample is already running");
             return 0;
         }
-        run = new Run(new long[ticks]);
+        run = new Run(ticks);
         return 1;
     }
 
-    public static void recordTick(MinecraftServer server) {
+    public static void recordTick(MinecraftServer server, long tickStart) {
         if (run == null) {
             return;
         }
@@ -63,6 +64,7 @@ public final class TickBench implements DedicatedServerModInitializer {
             return;
         }
         long[] ring = server.getTickTimesNanos();
+        run.starts[run.count] = tickStart;
         run.durations[run.count++] = ring[server.getTickCount() % ring.length];
         if (run.count == run.durations.length) {
             Counters end = Counters.read();
@@ -79,22 +81,26 @@ public final class TickBench implements DedicatedServerModInitializer {
 
     private static final class Run {
         private final long[] durations;
+        private final long[] starts;
         private Counters start;
         private int firstTick;
         private int count;
 
-        private Run(long[] durations) {
-            this.durations = durations;
+        private Run(int ticks) {
+            this.durations = new long[ticks];
+            this.starts = new long[ticks];
         }
 
         private void write(Counters end) throws IOException {
             // Write after the final sample so disk I/O and JSON formatting stay outside the run
             try (var writer = Files.newBufferedWriter(Path.of("taktbench-ticks.csv"))) {
-                writer.write("tick,nanos\n");
+                writer.write("tick,nanos,startEpochNanos\n");
                 for (int i = 0; i < durations.length; i++) {
                     writer.write(Integer.toString(firstTick + i));
                     writer.write(',');
                     writer.write(Long.toString(durations[i]));
+                    writer.write(',');
+                    writer.write(Long.toString(start.toEpochNanos(starts[i])));
                     writer.write('\n');
                 }
             }
@@ -122,12 +128,18 @@ public final class TickBench implements DedicatedServerModInitializer {
     private record Counters(
             long epochMillis,
             long wallNanos,
+            long tickClockNanos,
             long serverAllocatedBytes,
             long processAllocatedBytes,
             long processCpuNanos,
             long gcCollections,
             long gcMillis,
             long heapUsedBytes) {
+        long toEpochNanos(long tickStart) {
+            // Both timestamps use the calibration taken at the measurement boundary
+            return epochMillis * 1_000_000 + (tickStart - tickClockNanos);
+        }
+
         private static Counters read() {
             long gcCollections = 0;
             long gcMillis = 0;
@@ -139,6 +151,7 @@ public final class TickBench implements DedicatedServerModInitializer {
             return new Counters(
                     System.currentTimeMillis(),
                     System.nanoTime(),
+                    Util.getNanos(),
                     THREADS.getCurrentThreadAllocatedBytes(),
                     THREADS.getTotalThreadAllocatedBytes(),
                     SYSTEM.getProcessCpuTime(),
