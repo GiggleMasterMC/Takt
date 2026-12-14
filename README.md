@@ -14,8 +14,10 @@ build runs on dedicated Minecraft 26.3 servers. Client optimizations are planned
 - Spreads periodic player saves across ticks. Takt flushes player data before
   replacing the previous save and retries failed early writes at the deadline
 - Skips redundant biome and structure lookups during mob spawning
-- Cuts allocations when stationary entities check which blocks they touch
+- Cuts allocations when entities check which blocks they touch
 - Shows enabled patches, autosave timings and available Spark stats in `/takt status`
+- Measures tick latency, allocation and GC activity on demand with `/takt sample`
+- Lets add-ons register commands and diagnostics through the Takt extension API
 - Gives each patch and integration a config switch. Gradle picks up new mixins during the build
 
 ## Design principles

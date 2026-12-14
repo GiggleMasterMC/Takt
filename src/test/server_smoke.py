@@ -331,6 +331,7 @@ def check_registration(directory, expect_spark, expect_autosave):
         assert ("Takt autosaves:" in output) == expect_autosave, output
         assert "Takt test extension active" in output, output
         assert "A Takt status contribution is unavailable" not in output, output
+        server.command("takt extensions takt_test probe", "Takt test command active")
         assert "mixin.blockcontacts=" in features and "mixin.spawning=" in features, features
         assert (directory / "config" / "takt.properties").is_file()
         server.stop()

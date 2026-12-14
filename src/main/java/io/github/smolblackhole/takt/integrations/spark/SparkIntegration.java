@@ -8,5 +8,6 @@ public final class SparkIntegration implements TaktExtension {
     @Override
     public void register(Registration registration) {
         registration.status(server -> Component.literal(SparkStatus.snapshot()));
+        registration.sampleContext(server -> Component.literal(SparkStatus.snapshot()));
     }
 }

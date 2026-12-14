@@ -1,8 +1,8 @@
 package io.github.smolblackhole.takt.diagnostics;
 
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import java.util.List;
 import java.util.function.Function;
-import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
@@ -16,19 +16,13 @@ public final class TaktStatusCommand {
 
     private TaktStatusCommand() {}
 
-    public static void register(List<Function<MinecraftServer, Component>> status) {
-        CommandRegistrationCallback.EVENT.register(
-                (dispatcher, registryAccess, environment) -> {
-                    var rootCommand = Commands.literal("takt");
-                    rootCommand.requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS));
-
-                    var statusCommand = Commands.literal("status");
-                    statusCommand.executes(context -> showStatus(context.getSource(), status));
-                    dispatcher.register(rootCommand.then(statusCommand));
-                });
+    public static LiteralArgumentBuilder<CommandSourceStack> create(
+            List<Function<MinecraftServer, Component>> status) {
+        return Commands.literal("status")
+                .executes(context -> showStatus(context.getSource(), status));
     }
 
-    private static int showStatus(
+    static int showStatus(
             CommandSourceStack source, List<Function<MinecraftServer, Component>> status) {
         for (var line : status) {
             try {

@@ -8,6 +8,7 @@ Parent: [Documentation index](README.md)
   - [Contents](#contents)
   - [Feature ownership](#feature-ownership)
   - [Build and startup](#build-and-startup)
+  - [Extension commands](#extension-commands)
   - [Diagnostics](#diagnostics)
 
 ## Feature ownership
@@ -30,8 +31,26 @@ Gradle reads the compiled classes to generate the feature index, Fabric entrypoi
 
 On first startup, Takt writes `config/takt.properties` with the defaults commented out. To turn something off, set `mixin.autosave=false` or `integration.spark=false` and restart. That disables the group's mixins and built-in entrypoints together
 
+## Extension commands
+
+Add-ons register commands through `TaktExtension.Registration.command` in their `takt:extension` entrypoint. The factory receives Minecraft's `CommandBuildContext` when the dispatcher is built. Return a Brigadier literal builder as you would for a Fabric command
+
+```java
+registration.command(context -> Commands.literal("hello")
+        .executes(command -> {
+            command.getSource().sendSuccess(() -> Component.literal("Hello from the add-on"), false);
+            return 1;
+        }));
+```
+
+An add-on with mod ID `example_addon` exposes that command under `/takt extensions example_addon hello`. The `/takt` operator permission applies to the whole tree. Mod IDs come from Fabric metadata and duplicate names within a namespace keep the first registration. `status` and `sampleContext` can add lines to `/takt status` and `/takt sample status` respectively
+
 ## Diagnostics
 
 Run `/takt status` to see which groups are active. With autosave enabled, it shows early save attempts and timings, plus the time spent on the last and slowest periodic save. At the deadline, it breaks out player NBT, chunk-save calls and other work on the server thread
 
 These are periodic save timings on the server thread. Async I/O, manual saves and shutdown are outside that measurement. If Spark provides tick stats, the same command shows them too
+
+Start a bounded sample with `/takt sample start 1200`. `/takt sample status` shows progress and the last result. `/takt sample stop` finishes a running sample at the next completed tick or cancels an empty one. The report includes tick latency, allocation on the server thread, process CPU time and JVM GC counters when available
+
+When Spark is enabled, sample status can also show Spark's rolling TPS and MSPT, labeled with those windows. The native sample still covers the requested interval. Use Spark's profiler directly for stack traces [Spark profiler guide](https://spark.lucko.me/docs/guides/Finding-lag-spikes)
