@@ -14,8 +14,5 @@
     "minecraft": "${minecraftVersion}",
     "java": ">=25",
     "fabric-command-api-v2": "*"
-  },
-  "breaks": {
-    "ragcity_player_autosave_fix": "*"
   }
 }
