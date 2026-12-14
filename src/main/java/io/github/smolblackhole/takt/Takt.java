@@ -1,18 +1,16 @@
 package io.github.smolblackhole.takt;
 
+import io.github.smolblackhole.takt.api.TaktExtension;
+import io.github.smolblackhole.takt.diagnostics.TaktStatusCommand;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
-
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-
-import io.github.smolblackhole.takt.api.TaktExtension;
-import io.github.smolblackhole.takt.diagnostics.TaktStatusCommand;
 import net.fabricmc.api.DedicatedServerModInitializer;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 public final class Takt implements DedicatedServerModInitializer {
 
@@ -21,8 +19,9 @@ public final class Takt implements DedicatedServerModInitializer {
     @Override
     public void onInitializeServer() {
         var status = new ArrayList<Function<MinecraftServer, Component>>();
-        for (var entry : FabricLoader.getInstance().getEntrypointContainers(
-                TaktExtension.ENTRYPOINT, TaktExtension.class)) {
+        for (var entry :
+                FabricLoader.getInstance()
+                        .getEntrypointContainers(TaktExtension.ENTRYPOINT, TaktExtension.class)) {
             try {
                 var contributed = new ArrayList<Function<MinecraftServer, Component>>();
                 entry.getEntrypoint().register(contributed::add);

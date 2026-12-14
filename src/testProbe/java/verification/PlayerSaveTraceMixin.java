@@ -12,7 +12,10 @@ abstract class PlayerSaveTraceMixin {
 
     @Inject(method = "save", at = @At("RETURN"))
     private void recordPlayerSave(ServerPlayer player, CallbackInfo info) {
-        System.out.printf("AUTOSAVE_TEST_PLAYER tick=%d name=%s xp=%d%n",
-                player.level().getServer().getTickCount(), player.getScoreboardName(), player.experienceLevel);
+        System.out.printf(
+                "AUTOSAVE_TEST_PLAYER tick=%d name=%s xp=%d%n",
+                player.level().getServer().getTickCount(),
+                player.getScoreboardName(),
+                player.experienceLevel);
     }
 }

@@ -1,17 +1,14 @@
 package io.github.smolblackhole.takt.autosave;
 
+import io.github.smolblackhole.takt.mixins.PlayerListInvoker;
 import java.util.IdentityHashMap;
 import java.util.function.BooleanSupplier;
-
-import io.github.smolblackhole.takt.mixins.PlayerListInvoker;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.players.PlayerList;
 import net.minecraft.world.entity.player.Player;
 
-/**
- * Owns the scheduled player saves and counters for one Minecraft server.
- */
+/** Owns the scheduled player saves and counters for one Minecraft server. */
 public final class PlayerAutosaves {
 
     private final IdentityHashMap<ServerPlayer, Boolean> earlySaves = new IdentityHashMap<>();
@@ -47,8 +44,13 @@ public final class PlayerAutosaves {
         long start = System.nanoTime();
         try {
             boolean result = saveEverything.getAsBoolean();
-            last = new AutosaveStats.Timing(System.nanoTime() - start, deadlinePlayerNbtNanos,
-                    chunkNanos, earlyNanos, earlyPlayerNbtNanos);
+            last =
+                    new AutosaveStats.Timing(
+                            System.nanoTime() - start,
+                            deadlinePlayerNbtNanos,
+                            chunkNanos,
+                            earlyNanos,
+                            earlyPlayerNbtNanos);
             if (slowestDeadline == null || last.deadlineNanos() > slowestDeadline.deadlineNanos()) {
                 slowestDeadline = last;
             }

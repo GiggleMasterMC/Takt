@@ -48,6 +48,10 @@ the API dependencies.
 ./gradlew build
 ```
 
+Java source uses the Android variant of Google Java Style with four-space indentation.
+Run `./gradlew spotlessApply` to format it.
+The build checks formatting with Spotless.
+
 Install `build/libs/takt-<version>.jar` in the server's `mods` directory. When
 upgrading from an earlier build, replace the previous JAR. Clients can connect
 without Takt.

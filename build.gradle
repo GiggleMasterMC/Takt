@@ -6,6 +6,7 @@ import java.lang.reflect.AccessFlag
 
 plugins {
     id 'net.fabricmc.fabric-loom' version "${loomVersion}"
+    id 'com.diffplug.spotless' version '8.12.0'
 }
 
 repositories {
@@ -96,6 +97,13 @@ processResources {
 sourceSets {
     testProbe {
         compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+    }
+}
+
+spotless {
+    java {
+        target 'src/*/java/**/*.java'
+        googleJavaFormat('1.36.1').aosp()
     }
 }
 

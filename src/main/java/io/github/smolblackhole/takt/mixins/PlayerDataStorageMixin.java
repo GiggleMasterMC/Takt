@@ -37,17 +37,26 @@ abstract class PlayerDataStorageMixin {
 
     @Redirect(
             method = "save",
-            at = @At(value = "INVOKE", target = "Lnet/minecraft/nbt/NbtIo;writeCompressed(Lnet/minecraft/nbt/CompoundTag;Ljava/nio/file/Path;)V"),
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target =
+                                    "Lnet/minecraft/nbt/NbtIo;writeCompressed(Lnet/minecraft/nbt/CompoundTag;Ljava/nio/file/Path;)V"),
             require = 1,
             allow = 1)
     private void takt$writePlayerNbt(CompoundTag tag, Path file) throws IOException {
         PlayerNbtWriter.write(tag, file);
     }
 
-    @WrapOperation(method = "save", at = @At(value = "INVOKE", target
-            = "Lnet/minecraft/util/Util;safeReplaceFile(Ljava/nio/file/Path;Ljava/nio/file/Path;Ljava/nio/file/Path;)V"))
-    private void takt$checkPlayerNbtReplacement(Path current, Path temporary, Path backup,
-            Operation<Void> original, Player player) {
+    @WrapOperation(
+            method = "save",
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target =
+                                    "Lnet/minecraft/util/Util;safeReplaceFile(Ljava/nio/file/Path;Ljava/nio/file/Path;Ljava/nio/file/Path;)V"))
+    private void takt$checkPlayerNbtReplacement(
+            Path current, Path temporary, Path backup, Operation<Void> original, Player player) {
         var autosaves = takt$serverThreadAutosaves(player);
         if (autosaves == null || !autosaves.isSavingPlayerEarly(player)) {
             original.call(current, temporary, backup);

@@ -1,7 +1,6 @@
 package taktprobe;
 
 import io.github.smolblackhole.takt.api.TaktExtension;
-
 import net.minecraft.network.chat.Component;
 
 public final class StatusProbe implements TaktExtension {

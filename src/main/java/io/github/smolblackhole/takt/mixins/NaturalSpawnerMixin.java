@@ -17,11 +17,16 @@ abstract class NaturalSpawnerMixin {
 
     @WrapOperation(
             method = "getRandomSpawnMobAt",
-            at = @At(value = "INVOKE", target
-                    = "Lnet/minecraft/server/level/ServerLevel;getBiome(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/core/Holder;"),
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target =
+                                    "Lnet/minecraft/server/level/ServerLevel;getBiome(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/core/Holder;"),
             require = 0)
     private static Holder<Biome> takt$lookupWaterAmbientBiome(
-            ServerLevel level, BlockPos pos, Operation<Holder<Biome>> original,
+            ServerLevel level,
+            BlockPos pos,
+            Operation<Holder<Biome>> original,
             @Local(argsOnly = true) MobCategory category) {
         // Vanilla only reads this local inside the WATER_AMBIENT check.
         return category == MobCategory.WATER_AMBIENT ? original.call(level, pos) : null;

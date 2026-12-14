@@ -16,9 +16,14 @@ abstract class ServerLevelMixin {
     @Shadow
     public abstract MinecraftServer getServer();
 
-    @WrapOperation(method = "save", at = @At(value = "INVOKE",
-            target = "Lnet/minecraft/server/level/ServerChunkCache;save(Z)V"))
-    private void takt$measureChunkSave(ServerChunkCache chunks, boolean flush, Operation<Void> original) {
+    @WrapOperation(
+            method = "save",
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target = "Lnet/minecraft/server/level/ServerChunkCache;save(Z)V"))
+    private void takt$measureChunkSave(
+            ServerChunkCache chunks, boolean flush, Operation<Void> original) {
         var server = getServer();
         if (!server.isSameThread()) {
             original.call(chunks, flush);

@@ -15,15 +15,25 @@ interface BlockGetterMixin {
 
     @Inject(
             method = "forEachBlockIntersectedBetween",
-            at = @At(value = "INVOKE", target = "Lnet/minecraft/core/BlockPos;"
-                    + "betweenClosed(Lnet/minecraft/world/phys/AABB;)Ljava/lang/Iterable;"),
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target =
+                                    "Lnet/minecraft/core/BlockPos;"
+                                            + "betweenClosed(Lnet/minecraft/world/phys/AABB;)Ljava/lang/Iterable;"),
             cancellable = true)
     private static void takt$visitStationaryBlocks(
-            Vec3 from, Vec3 to, AABB box, BlockGetter.BlockStepVisitor visitor,
+            Vec3 from,
+            Vec3 to,
+            AABB box,
+            BlockGetter.BlockStepVisitor visitor,
             CallbackInfoReturnable<Boolean> result) {
-        if (!(box.minX >= Integer.MIN_VALUE && box.maxX <= Integer.MAX_VALUE
-                && box.minY >= Integer.MIN_VALUE && box.maxY <= Integer.MAX_VALUE
-                && box.minZ >= Integer.MIN_VALUE && box.maxZ <= Integer.MAX_VALUE)) {
+        if (!(box.minX >= Integer.MIN_VALUE
+                && box.maxX <= Integer.MAX_VALUE
+                && box.minY >= Integer.MIN_VALUE
+                && box.maxY <= Integer.MAX_VALUE
+                && box.minZ >= Integer.MIN_VALUE
+                && box.maxZ <= Integer.MAX_VALUE)) {
             return;
         }
 
@@ -34,8 +44,12 @@ interface BlockGetterMixin {
         int height = Mth.floor(box.maxY) - minY + 1;
         int depth = Mth.floor(box.maxZ) - minZ + 1;
         // The iterator uses an int volume. Keep oversized boxes on the original path.
-        if (width <= 0 || height <= 0 || depth <= 0
-                || width > 1024 || height > 1024 || depth > 1024) {
+        if (width <= 0
+                || height <= 0
+                || depth <= 0
+                || width > 1024
+                || height > 1024
+                || depth > 1024) {
             return;
         }
 

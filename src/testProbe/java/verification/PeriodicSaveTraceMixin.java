@@ -13,8 +13,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(MinecraftServer.class)
 abstract class PeriodicSaveTraceMixin {
 
-    @Shadow
-    private int ticksUntilAutosave;
+    @Shadow private int ticksUntilAutosave;
 
     @Shadow
     public abstract int getTickCount();

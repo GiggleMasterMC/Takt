@@ -19,8 +19,15 @@ public final class BlockTraversalProbe implements DedicatedServerModInitializer 
             double x = random.nextDouble(-100, 100);
             double y = random.nextDouble(-64, 200);
             double z = random.nextDouble(-100, 100);
-            assertStationary(new AABB(x, y, z, x + random.nextDouble(2.5), y + random.nextDouble(2.5),
-                    z + random.nextDouble(2.5)), random.nextInt(1, 70));
+            assertStationary(
+                    new AABB(
+                            x,
+                            y,
+                            z,
+                            x + random.nextDouble(2.5),
+                            y + random.nextDouble(2.5),
+                            z + random.nextDouble(2.5)),
+                    random.nextInt(1, 70));
         }
 
         assertStationary(new AABB(-0.2, -0.2, -0.2, 0.1, 0.1, 0.1), 8);
@@ -48,31 +55,41 @@ public final class BlockTraversalProbe implements DedicatedServerModInitializer 
 
             @Override
             public boolean visit(BlockPos position, int step) {
-                if (step != 0 || !expected.hasNext() || !expected.next().equals(position)
+                if (step != 0
+                        || !expected.hasNext()
+                        || !expected.next().equals(position)
                         || (cursor != null && cursor != position)) {
-                    throw new AssertionError("Stationary visit differs from the Vanilla iterator for " + box);
+                    throw new AssertionError(
+                            "Stationary visit differs from the Vanilla iterator for " + box);
                 }
                 cursor = position;
                 return ++count < stopAfter;
             }
         }
         var visitor = new StationaryVisitor();
-        boolean finished = BlockGetter.forEachBlockIntersectedBetween(Vec3.ZERO, Vec3.ZERO, box, visitor);
+        boolean finished =
+                BlockGetter.forEachBlockIntersectedBetween(Vec3.ZERO, Vec3.ZERO, box, visitor);
         if (finished != (visitor.count < stopAfter) || (finished && expected.hasNext())) {
-            throw new AssertionError("Stationary traversal changed its stopping behavior for " + box);
+            throw new AssertionError(
+                    "Stationary traversal changed its stopping behavior for " + box);
         }
     }
 
     private static void assertMotion(double deltaX, List<Visit> expected) {
         AABB box = new AABB(1, 0.2, 0.2, 1.4, 0.4, 0.4);
         var visited = new ArrayList<Visit>();
-        boolean finished = BlockGetter.forEachBlockIntersectedBetween(Vec3.ZERO, new Vec3(deltaX, 0, 0), box,
-                (position, step) -> {
-                    visited.add(new Visit(position.immutable(), step));
-                    return true;
-                });
+        boolean finished =
+                BlockGetter.forEachBlockIntersectedBetween(
+                        Vec3.ZERO,
+                        new Vec3(deltaX, 0, 0),
+                        box,
+                        (position, step) -> {
+                            visited.add(new Visit(position.immutable(), step));
+                            return true;
+                        });
         if (!finished || !visited.equals(expected)) {
-            throw new AssertionError("Unexpected traversal for horizontal motion of " + deltaX + ": " + visited);
+            throw new AssertionError(
+                    "Unexpected traversal for horizontal motion of " + deltaX + ": " + visited);
         }
     }
 
