@@ -1,4 +1,4 @@
-package io.github.smolblackhole.takt.mixins;
+package io.github.smolblackhole.takt.mixins.spawning;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
@@ -33,7 +33,7 @@ abstract class StructureManagerMixin {
             var chunk = serverLevel.getChunkSource().getChunkNow(x, z);
             if (chunk != null && chunk.getFullStatus() == FullChunkStatus.ENTITY_TICKING) {
                 // This chunk already meets a stronger loading requirement than
-                // STRUCTURE_REFERENCES.
+                // STRUCTURE_REFERENCES
                 return chunk;
             }
         }

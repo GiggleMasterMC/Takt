@@ -1,4 +1,4 @@
-package io.github.smolblackhole.takt.mixins;
+package io.github.smolblackhole.takt.mixins.spawning;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
@@ -28,7 +28,7 @@ abstract class NaturalSpawnerMixin {
             BlockPos pos,
             Operation<Holder<Biome>> original,
             @Local(argsOnly = true) MobCategory category) {
-        // Vanilla only reads this local inside the WATER_AMBIENT check.
+        // Vanilla only reads this local inside the WATER_AMBIENT check
         return category == MobCategory.WATER_AMBIENT ? original.call(level, pos) : null;
     }
 }

@@ -188,7 +188,7 @@ def check_staggered(directory, expect_staggered):
             timing = read_autosave_timing(server)
             assert timing[1] == 0 and timing[4] >= timing[5] > 0, timing
 
-        # A shortened countdown leaves no lead time and exercises the deadline fallback.
+        # A shortened countdown leaves no lead time and exercises the deadline fallback
         deadline, saves = run_autosave(server, directory, 1)
         assert sorted(name for _, name, _ in saves) == sorted(names), saves
         assert all(tick == deadline for tick, _, _ in saves), saves
@@ -315,9 +315,35 @@ def persisted_experience(directory, name):
     return struct.unpack_from(">i", data, data.index(tag) + len(tag))[0]
 
 
+def check_registration(directory, expect_spark, expect_autosave):
+    with LocalServer(directory, "registration.log") as server:
+        server.wait_for("For help, type")
+        before = len(Path(server.log.name).read_text(encoding="utf-8"))
+        features = server.command("takt status", "Takt features:")
+        server.command("say Registration check complete", "Registration check complete")
+        output = Path(server.log.name).read_text(encoding="utf-8")[before:]
+
+        spark_state = "on" if expect_spark else "off (mod absent)"
+        autosave_state = "on" if expect_autosave else "off (config)"
+        assert f"integration.spark={spark_state}" in features, features
+        assert f"mixin.autosave={autosave_state}" in features, features
+        assert ("Spark:" in output) == expect_spark, output
+        assert ("Takt autosaves:" in output) == expect_autosave, output
+        assert "Takt test extension active" in output, output
+        assert "A Takt status contribution is unavailable" not in output, output
+        assert "mixin.blockcontacts=" in features and "mixin.spawning=" in features, features
+        assert (directory / "config" / "takt.properties").is_file()
+        server.stop()
+        print(f"REGISTRATION_OK Spark={expect_spark} autosave={expect_autosave}", flush=True)
+
+
 if __name__ == "__main__":
     directory = Path(sys.argv[1]).resolve(strict=True)
-    if "--staggered" in sys.argv[2:] or "--vanilla-periodic" in sys.argv[2:]:
+    if "--registration" in sys.argv[2:]:
+        check_registration(
+            directory, "--with-spark" in sys.argv[2:], "--without-autosave" not in sys.argv[2:]
+        )
+    elif "--staggered" in sys.argv[2:] or "--vanilla-periodic" in sys.argv[2:]:
         check_staggered(directory, "--staggered" in sys.argv[2:])
     else:
         check(directory, "--force-failure" in sys.argv[2:])

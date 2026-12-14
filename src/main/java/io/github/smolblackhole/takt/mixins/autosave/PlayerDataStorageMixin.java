@@ -1,4 +1,4 @@
-package io.github.smolblackhole.takt.mixins;
+package io.github.smolblackhole.takt.mixins.autosave;
 
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
@@ -62,7 +62,7 @@ abstract class PlayerDataStorageMixin {
             original.call(current, temporary, backup);
             return;
         }
-        // Use the same backup rotation as safeReplaceFile and retain its success result.
+        // Use the same backup rotation as safeReplaceFile and retain its success result
         if (Util.safeReplaceOrMoveFile(current, temporary, backup, false)) {
             autosaves.playerNbtReplaced();
         }

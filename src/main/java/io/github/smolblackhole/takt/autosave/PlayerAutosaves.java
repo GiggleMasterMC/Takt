@@ -1,6 +1,6 @@
 package io.github.smolblackhole.takt.autosave;
 
-import io.github.smolblackhole.takt.mixins.PlayerListInvoker;
+import io.github.smolblackhole.takt.mixins.autosave.PlayerListInvoker;
 import java.util.IdentityHashMap;
 import java.util.function.BooleanSupplier;
 import net.minecraft.server.MinecraftServer;
@@ -8,7 +8,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.players.PlayerList;
 import net.minecraft.world.entity.player.Player;
 
-/** Owns the scheduled player saves and counters for one Minecraft server. */
+/** Owns the scheduled player saves and counters for one Minecraft server */
 public final class PlayerAutosaves {
 
     private final IdentityHashMap<ServerPlayer, Boolean> earlySaves = new IdentityHashMap<>();
@@ -32,7 +32,7 @@ public final class PlayerAutosaves {
     }
 
     public void beforeDeadline(PlayerList players, int ticksRemaining) {
-        // The deadline tick also handles the world save and any players missed by this window.
+        // The deadline tick also handles the world save and any players missed by this window
         if (ticksRemaining > 1 && ticksRemaining - 1 <= players.getPlayerCount()) {
             earlyAttempts += saveRemainingPlayers(players, true);
         }

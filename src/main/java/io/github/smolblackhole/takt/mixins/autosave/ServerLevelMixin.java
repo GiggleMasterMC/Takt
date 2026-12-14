@@ -1,4 +1,4 @@
-package io.github.smolblackhole.takt.mixins;
+package io.github.smolblackhole.takt.mixins.autosave;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;

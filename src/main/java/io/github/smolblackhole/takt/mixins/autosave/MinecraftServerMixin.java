@@ -1,4 +1,4 @@
-package io.github.smolblackhole.takt.mixins;
+package io.github.smolblackhole.takt.mixins.autosave;
 
 import io.github.smolblackhole.takt.autosave.PlayerAutosaves;
 import net.minecraft.server.MinecraftServer;

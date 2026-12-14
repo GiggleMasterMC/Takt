@@ -1,0 +1,153 @@
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+import groovy.text.SimpleTemplateEngine
+import java.lang.classfile.Attributes
+import java.lang.classfile.ClassFile
+import java.lang.reflect.AccessFlag
+import java.nio.file.Files
+
+def basePackage = 'io.github.smolblackhole.takt'
+def vanillaMixins = "${basePackage}.mixins"
+def integrations = "${basePackage}.integrations"
+def extensionInterface = 'io/github/smolblackhole/takt/api/TaktExtension'
+def annotationPrefix = 'Lio/github/smolblackhole/takt/config/'
+def compiledClasses = sourceSets.main.output.classesDirs.asFileTree.matching {
+    include 'io/github/smolblackhole/takt/**/*.class'
+}
+def template = layout.projectDirectory.file('src/main/templates/fabric.mod.json')
+def resources = layout.buildDirectory.dir('generated/takt-registration')
+def modProperties = [
+    version: project.version.toString(),
+    minecraftVersion: minecraftVersion,
+    fabricLoaderVersion: fabricLoaderVersion,
+]
+
+def generateTaktRegistration = tasks.register('generateTaktRegistration') {
+    dependsOn tasks.named('compileJava')
+    inputs.files(compiledClasses).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(template).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.properties(modProperties)
+    outputs.dir(resources)
+
+    doLast {
+        def parser = ClassFile.of()
+        def classes = compiledClasses.files.collect { file ->
+            def model = parser.parse(file.toPath())
+            def annotations = model.findAttribute(Attributes.runtimeInvisibleAnnotations()).orElse(null)
+            [
+                name: model.thisClass().asInternalName().replace('/', '.'),
+                model: model,
+                annotations: annotations?.annotations()?.collectEntries {
+                    [(it.className().stringValue()): it.elements().collectEntries { element ->
+                        [(element.name().stringValue()): element.value()]
+                    }]
+                } ?: [:],
+            ]
+        }.sort { it.name }
+
+        def groups = [:]
+        classes.findAll { it.name.endsWith('.package-info') }.each { info ->
+            def namespace = info.name.substring(0, info.name.lastIndexOf('.'))
+            def option = info.annotations[annotationPrefix + 'MixinOption;']
+            def integration = info.annotations[annotationPrefix + 'Integration;']
+            if (option != null) {
+                if (!namespace.startsWith(vanillaMixins + '.')) {
+                    throw new GradleException("@MixinOption belongs under ${vanillaMixins}: ${namespace}")
+                }
+                def feature = namespace.substring(vanillaMixins.length() + 1)
+                def enabledByDefault = option.containsKey('enabledByDefault')
+                    ? option.enabledByDefault.booleanValue() : true
+                groups[namespace] = [
+                    id: 'mixin.' + feature,
+                    description: option.description.stringValue(),
+                    enabledByDefault: enabledByDefault,
+                    requiredMod: null,
+                    mixinPackage: vanillaMixins,
+                    extensionPackage: "${basePackage}.${feature}".toString(),
+                    mixins: [],
+                    extensions: [],
+                ]
+            }
+            if (integration != null) {
+                def name = namespace.startsWith(integrations + '.')
+                    ? namespace.substring(integrations.length() + 1) : ''
+                if (name.isEmpty() || name.contains('.')) {
+                    throw new GradleException("@Integration belongs on an immediate package under ${integrations}: ${namespace}")
+                }
+                groups[namespace + '.mixins'] = [
+                    id: 'integration.' + name,
+                    description: integration.description.stringValue(),
+                    enabledByDefault: true,
+                    requiredMod: integration.modId.stringValue(),
+                    mixinPackage: namespace + '.mixins',
+                    extensionPackage: namespace,
+                    mixins: [],
+                    extensions: [],
+                ]
+            }
+        }
+
+        classes.each { candidate ->
+            if (candidate.annotations.containsKey('Lorg/spongepowered/asm/mixin/Mixin;')) {
+                def key = groups.keySet().findAll { candidate.name.startsWith(it + '.') }.max { it.length() }
+                if (key == null) {
+                    throw new GradleException("Mixin ${candidate.name} needs a declared feature or integration package")
+                }
+                groups[key].mixins.add(candidate.name)
+            }
+            def model = candidate.model
+            if (!model.flags().has(AccessFlag.ABSTRACT)
+                    && model.interfaces().any { it.asInternalName() == extensionInterface }) {
+                def group = groups.values().findAll {
+                    candidate.name.startsWith(it.extensionPackage + '.')
+                }.max { it.extensionPackage.length() }
+                if (group == null) {
+                    throw new GradleException("Takt extension ${candidate.name} needs a declared feature or integration package")
+                }
+                def publicConstructor = model.methods().any {
+                    it.methodName().stringValue() == '<init>' && it.methodType().stringValue() == '()V'
+                            && it.flags().has(AccessFlag.PUBLIC)
+                }
+                if (!model.flags().has(AccessFlag.PUBLIC) || !publicConstructor) {
+                    throw new GradleException("Takt extension ${candidate.name} needs a public class and public no-argument constructor")
+                }
+                group.extensions.add(candidate.name)
+            }
+        }
+
+        def features = groups.values().sort { it.id }
+        def configurations = [:]
+        features.findAll { !it.mixins.isEmpty() }.each { group ->
+            def name = group.requiredMod == null ? 'takt.mixins.json' : "takt.${group.id}.mixins.json".toString()
+            configurations[name] = [
+                required: true,
+                package: group.mixinPackage,
+                plugin: basePackage + '.config.TaktMixinPlugin',
+                injectors: [defaultRequire: 1],
+            ]
+        }
+        def descriptor = new SimpleTemplateEngine().createTemplate(template.asFile).make(modProperties).toString()
+        def metadata = new JsonSlurper().parseText(descriptor)
+        metadata.entrypoints['takt:extension'] = features.collectMany { it.extensions }.sort()
+        metadata.mixins = configurations.keySet().sort()
+        metadata.suggests = features.collect { it.requiredMod }.findAll { it != null }.sort().collectEntries { [(it): '*'] }
+
+        def directory = resources.get().asFile
+        Files.createDirectories(directory.toPath())
+        directory.eachFileMatch(~/takt(?:\..+)?\.mixins\.json/) { file ->
+            if (file.isFile()) {
+                Files.delete(file.toPath())
+            }
+        }
+        ([
+            'fabric.mod.json': metadata,
+            'takt-features.json': features.collect { it.findAll { key, value -> key != 'extensionPackage' } },
+        ] + configurations).each { name, contents ->
+            new File(directory, name).setText(JsonOutput.prettyPrint(JsonOutput.toJson(contents)) + '\n', 'UTF-8')
+        }
+    }
+}
+
+tasks.named('processResources') {
+    from(generateTaktRegistration)
+}

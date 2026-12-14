@@ -1,4 +1,4 @@
-package io.github.smolblackhole.takt.mixins;
+package io.github.smolblackhole.takt.mixins.blockcontacts;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
@@ -43,7 +43,7 @@ interface BlockGetterMixin {
         int width = Mth.floor(box.maxX) - minX + 1;
         int height = Mth.floor(box.maxY) - minY + 1;
         int depth = Mth.floor(box.maxZ) - minZ + 1;
-        // The iterator uses an int volume. Keep oversized boxes on the original path.
+        // The iterator uses an int volume. Keep oversized boxes on the original path
         if (width <= 0
                 || height <= 0
                 || depth <= 0

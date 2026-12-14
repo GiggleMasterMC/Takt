@@ -8,15 +8,11 @@
   "entrypoints": {
     "server": ["io.github.smolblackhole.takt.Takt"]
   },
-  "mixins": ["takt.mixins.json"],
   "depends": {
     "fabricloader": ">=${fabricLoaderVersion}",
     "minecraft": "${minecraftVersion}",
     "java": ">=25",
     "fabric-command-api-v2": "*"
-  },
-  "suggests": {
-    "spark": "*"
   },
   "breaks": {
     "ragcity_player_autosave_fix": "*"

@@ -25,7 +25,7 @@ public final class PlayerNbtWriter {
                         @Override
                         public void close() throws IOException {
                             // NbtIo closes the stream before the channel can force the complete
-                            // GZIP member.
+                            // GZIP member
                             flush();
                         }
                     };

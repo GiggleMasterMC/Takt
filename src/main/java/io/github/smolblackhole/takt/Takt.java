@@ -1,6 +1,7 @@
 package io.github.smolblackhole.takt;
 
 import io.github.smolblackhole.takt.api.TaktExtension;
+import io.github.smolblackhole.takt.config.TaktConfig;
 import io.github.smolblackhole.takt.diagnostics.TaktStatusCommand;
 import java.util.ArrayList;
 import java.util.List;
@@ -18,10 +19,16 @@ public final class Takt implements DedicatedServerModInitializer {
 
     @Override
     public void onInitializeServer() {
+        var config = TaktConfig.get();
         var status = new ArrayList<Function<MinecraftServer, Component>>();
+        status.add(server -> Component.literal(config.status()));
         for (var entry :
                 FabricLoader.getInstance()
                         .getEntrypointContainers(TaktExtension.ENTRYPOINT, TaktExtension.class)) {
+            if (entry.getProvider().getMetadata().getId().equals("takt")
+                    && !config.hasExtension(entry.getDefinition())) {
+                continue;
+            }
             try {
                 var contributed = new ArrayList<Function<MinecraftServer, Component>>();
                 entry.getEntrypoint().register(contributed::add);
