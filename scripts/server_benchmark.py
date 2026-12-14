@@ -1,4 +1,4 @@
-"""Run matched Carpet server workloads against Takt JARs on a local modded server"""
+"""Run matched workloads against Takt JARs on a local modded server"""
 
 # pyright: strict
 
@@ -24,6 +24,9 @@ from time import monotonic, monotonic_ns, sleep
 from typing import cast
 from zipfile import ZipFile
 
+from benchmark_stress import (
+    BRIDGE_PLAYER, MAX_STRESS_TICKS, SCENARIOS, create_stress_pack, has_bridge, validate_stress_counts, wanted_counts,
+)
 from benchmark_workload import BUILDER, FARMER, FIGHTER, STATS, WALKERS, create_pack
 
 
@@ -53,6 +56,7 @@ class Arguments(argparse.Namespace):
     jfr: bool
     spark: bool
     workload: str
+    scenario: str | None
     dimension: str
     center: Sequence[int]
     radius: int
@@ -290,15 +294,7 @@ def prepare(args: Arguments) -> None:
     with server(args, fixture) as console:
         console.send("execute in minecraft:overworld run function takt_bench:load_sites")
         # A forced region ticket starts generation. Wait for the outer chunk corners before building
-        deadline = monotonic() + 180
-        while monotonic() < deadline:
-            try:
-                console.command("execute in minecraft:overworld run function takt_bench:loaded", r"TAKT_SITES_LOADED", 5)
-                break
-            except TimeoutError:
-                continue
-        else:
-            raise TimeoutError(f"Benchmark regions failed to load. See {console.log}")
+        wait_for_sites(console, "takt_bench", "TAKT_SITES_LOADED")
         console.command("execute in minecraft:overworld run function takt_bench:build", r"TAKT_SITES_BUILT")
         console.send("function takt_bench:objectives")
         console.send("execute in minecraft:overworld run forceload remove all")
@@ -310,6 +306,17 @@ def prepare(args: Arguments) -> None:
         "mods": {jar.name: digest(jar) for jar in sorted((fixture / "mods").glob("*.jar"))},
     })
     print(f"Prepared {fixture}", flush=True)
+
+
+def wait_for_sites(console: Console, namespace: str, message: str) -> None:
+    deadline = monotonic() + 180
+    while monotonic() < deadline:
+        try:
+            console.command(f"execute in minecraft:overworld run function {namespace}:loaded", message, 5)
+        except TimeoutError:
+            continue
+        return
+    raise TimeoutError(f"Benchmark regions failed to load. See {console.log}")
 
 
 def spawn_workload(console: Console) -> None:
@@ -328,6 +335,33 @@ def work_counts(console: Console) -> dict[str, int]:
     response = console.command("data get storage takt_bench:workload counts", r"following contents: (\{.*\})")
     counts = {key: int(count) for key, count in re.findall(r"(\w+):\s*(-?\d+)", response[1])}
     return {f"{name}_{label}": counts.get(f"{name}_{label}", 0) for (name, _), label in STATS.items()}
+
+
+def stress_counts(console: Console) -> dict[str, int]:
+    console.send("execute in minecraft:overworld run function takt_stress:counts")
+    response = console.command("data get storage takt_stress:work counts", r"following contents: (\{.*\})")
+    return {key: int(count) for key, count in re.findall(r"(\w+):\s*(-?\d+)", response[1])}
+
+
+def spawn_stress(console: Console, scenario: str) -> dict[str, int]:
+    console.send("execute in minecraft:overworld run function takt_stress:load")
+    wait_for_sites(console, "takt_stress", "TAKT_STRESS_LOADED")
+    console.command("execute in minecraft:overworld run function takt_stress:build", r"TAKT_STRESS_BUILT")
+    console.command("execute in minecraft:overworld run function takt_stress:spawn", r"TAKT_STRESS_SPAWNED", 60)
+    if scenario == "moving-drops":
+        console.send("execute in minecraft:overworld run function takt_stress:flow/start")
+    if has_bridge(scenario):
+        console.command(
+            "execute in minecraft:overworld run function takt_stress:bridge/player",
+            rf"{BRIDGE_PLAYER} joined the game",
+            60,
+        )
+        console.command("execute in minecraft:overworld run function takt_stress:bridge/start", r"TAKT_STRESS_BRIDGE_STARTED")
+    initial = stress_counts(console)
+    expected = wanted_counts(scenario)
+    if any(initial.get(key) != count for key, count in expected.items()):
+        raise AssertionError(f"Stress setup expected {expected}, got {initial}. See {console.log}")
+    return initial
 
 
 def probe_ticks(console: Console, ticks: int) -> None:
@@ -359,25 +393,41 @@ def stop_profiles(args: Arguments, directory: Path, console: Console) -> None:
 
 def execute_workload(args: Arguments, directory: Path) -> None:
     with server(args, directory) as console:
-        spawn_workload(console)
+        initial: dict[str, int] | None = None
+        if args.scenario:
+            initial = spawn_stress(console, args.scenario)
+            sample = stress_counts
+        else:
+            spawn_workload(console)
+            sample = work_counts
         if args.probe:
             probe_ticks(console, args.warmup)
         else:
             # Smoke mode checks in-world actions before the independent tick probe is installed
             sleep(args.warmup / 20)
         start_profiles(args, directory, console)
-        before = work_counts(console)
+        before = sample(console)
         if args.probe:
             probe_ticks(console, args.ticks)
         else:
             sleep(args.ticks / 20)
-        after = work_counts(console)
+        after = sample(console)
+        if before.keys() != after.keys():
+            raise AssertionError(f"Work counters changed from {before} to {after}. See {console.log}")
         counts = {key: after[key] - before[key] for key in before}
-        write_json(directory / "taktbench-workload.json", {"before": before, "after": after, "delta": counts})
+        observations = {"before": before, "after": after, "delta": counts}
+        if initial is not None:
+            observations["initial"] = initial
+        write_json(directory / "taktbench-workload.json", observations)
         stop_profiles(args, directory, console)
-        if any(value <= 0 for value in counts.values()):
+        if initial is None and any(value <= 0 for value in counts.values()):
             raise AssertionError(f"A workload activity did not run: {counts}. See {console.log}")
-        print(f"{directory.name}: {counts}", flush=True)
+        if initial is not None:
+            print(f"{directory.name}: stress counts {before} -> {after}", flush=True)
+            if args.scenario:
+                validate_stress_counts(args.scenario, initial, before, after, args.ticks)
+        else:
+            print(f"{directory.name}: {counts}", flush=True)
 
 
 def measure_worldgen(args: Arguments, directory: Path) -> None:
@@ -413,8 +463,14 @@ def run(args: Arguments) -> None:
         raise ValueError("Each variant needs a different label")
     if len(configs) != len(args.variant_config) or configs.keys() - variants.keys():
         raise ValueError("Each config must match one variant, with at most one config per variant")
-    if args.workload == "mixed" and not args.probe and (args.repeats != 1 or len(variants) != 1):
+    if args.workload != "worldgen" and not args.probe and (args.repeats != 1 or len(variants) != 1):
         raise ValueError("The tick probe is required for measured comparisons")
+    if args.scenario and args.workload != "stress":
+        raise ValueError("--scenario requires --workload stress")
+    if args.workload == "stress":
+        args.scenario = args.scenario or "combined"
+        if args.warmup + args.ticks > MAX_STRESS_TICKS:
+            raise ValueError(f"Stress warm-up and measurement together must fit in {MAX_STRESS_TICKS} ticks")
     if args.workload == "worldgen" and not re.fullmatch(r"[a-z0-9_.-]+:[a-z0-9_./-]+", args.dimension):
         raise ValueError("Use a Minecraft resource identifier for the worldgen dimension")
     fixture = args.fixture.resolve()
@@ -442,8 +498,12 @@ def run(args: Arguments) -> None:
         for name, config in configs.items()
     }
     probe: Path | None = None
-    if args.probe and args.workload == "mixed":
+    if args.probe and args.workload != "worldgen":
         probe = Path(shutil.copy2(args.probe, inputs / "probe.jar"))
+    stress_pack: Path | None = None
+    if args.scenario:
+        stress_pack = inputs / "takt_stress"
+        create_stress_pack(stress_pack, args.scenario)
     labels = list(variants)
     # Rotation gives each variant every run position when the round count covers all labels
     offsets = (round_index % len(labels) for round_index in range(args.repeats))
@@ -461,6 +521,7 @@ def run(args: Arguments) -> None:
         "probe": digest(probe) if probe else None,
         "spark": args.spark,
         "jfr": args.jfr,
+        **({"scenario": args.scenario, "stressPackSha256": world_digest(stress_pack)} if stress_pack else {}),
     })
     for repeat, order in enumerate(orders):
         for index, name in enumerate(order):
@@ -471,6 +532,8 @@ def run(args: Arguments) -> None:
                 shutil.copy2(configs[name], target / "config/takt.properties")
             if probe:
                 shutil.copy2(probe, target / "mods/takt-benchmark-probe.jar")
+            if stress_pack:
+                shutil.copytree(stress_pack, target / WORLD / "datapacks/takt_stress")
             print(f"Starting {target}", flush=True)
             if args.workload == "worldgen":
                 measure_worldgen(args, target)
@@ -513,7 +576,8 @@ def main() -> None:
     bench = commands.add_parser("run", help="Measure versions sequentially, resetting the same world before each run")
     bench.add_argument("--fixture", type=Path, required=True)
     bench.add_argument("--output", type=Path, required=True)
-    bench.add_argument("--workload", choices=("mixed", "worldgen"), default="mixed")
+    bench.add_argument("--workload", choices=("mixed", "stress", "worldgen"), default="mixed")
+    bench.add_argument("--scenario", choices=SCENARIOS, help="Stress scenario (default: combined)")
     bench.add_argument("--dimension", default="minecraft:the_nether", help="Worldgen dimension")
     bench.add_argument("--center", nargs=2, type=int, default=(4096, 4096), metavar=("X", "Z"), help="Worldgen center in blocks")
     bench.add_argument("--radius", type=positive_int, default=192, help="Worldgen radius in blocks")

@@ -17,6 +17,8 @@ import subprocess
 import sys
 from typing import cast
 
+from benchmark_stress import SCENARIOS, validate_stress_counts
+
 
 RUN_NAME = re.compile(r"([0-9]+)-([0-9]+)-([A-Za-z0-9_-]+)")
 JFR_DURATION = re.compile(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?")
@@ -119,13 +121,25 @@ def action_counts(value: object, label: str) -> dict[str, int]:
     return {key: integer(count, key) for key, count in as_object(value, label).items()}
 
 
-def read_actions(path: Path) -> dict[str, int]:
+def read_actions(path: Path, scenario: str | None, ticks: int) -> dict[str, int]:
     counts = read_json(path)
     before = action_counts(counts.get("before"), "before")
     after = action_counts(counts.get("after"), "after")
     delta = action_counts(counts.get("delta"), "delta")
     if not delta or before.keys() != after.keys() or {key: after[key] - before[key] for key in before} != delta:
         raise ValueError("Work counters are missing or do not match the recorded before/after counts")
+    if scenario:
+        initial = action_counts(counts.get("initial"), "initial")
+        validate_stress_counts(scenario, initial, before, after, ticks)
+        counters = {"bridge_crossings", "flow_recycled", "hopper_transferred", "merge_spawned", "merge_collapsed"}
+        work: dict[str, int] = {}
+        for label, snapshot in (("start", before), ("end", after)):
+            work.update({f"{label}_{key}": value for key, value in snapshot.items() if key not in counters})
+            if "item_units" in snapshot:
+                work[f"{label}_merged_units"] = snapshot["item_units"] - snapshot["dropped_items"]
+                work[f"{label}_lost_units"] = initial["item_units"] - snapshot["item_units"]
+        work.update({key: value for key, value in delta.items() if key in counters})
+        return work
     return delta
 
 
@@ -158,14 +172,14 @@ def sample_window(metrics: dict[str, object]) -> tuple[int, int] | None:
     return first, integer(end, "endEpochMillis", minimum=first)
 
 
-def mixed_measurement(run: RunPath, manifest: dict[str, object]) -> Measurement:
+def tick_measurement(run: RunPath, manifest: dict[str, object], scenario: str | None) -> Measurement:
     metrics = read_json(run.path / "taktbench-metrics.json")
     ticks = integer(metrics.get("ticks"), "ticks", minimum=1)
     if ticks != integer(manifest.get("measureTicks"), "measureTicks", minimum=1):
         raise ValueError(f"Probe measured {ticks} ticks instead of the planned count")
     nanos = read_tick_times(run.path / "taktbench-ticks.csv", ticks)
-    actions = read_actions(run.path / "taktbench-workload.json")
-    if any(count == 0 for count in actions.values()):
+    actions = read_actions(run.path / "taktbench-workload.json", scenario, ticks)
+    if not scenario and any(count == 0 for count in actions.values()):
         raise ValueError(f"Workload actions did not run: {actions}")
     times = (median(nanos), nanos[ceil(ticks * .95) - 1], nanos[ceil(ticks * .99) - 1], nanos[-1])
     values: list[float | None] = [time / 1e6 for time in times]
@@ -268,18 +282,29 @@ def report(results: Path, tool: Path | None) -> int:
     if not variants or any(re.fullmatch(r"[A-Za-z0-9_-]+", variant) is None for variant in variants):
         raise ValueError("Expected non-empty benchmark variants with valid labels")
     workload = manifest.get("workload")
-    if workload not in ("mixed", "worldgen"):
+    if workload not in ("mixed", "stress", "worldgen"):
         raise ValueError(f"Unsupported workload: {workload!r}")
+    scenario = None
+    if workload == "stress":
+        name = manifest.get("scenario")
+        if not isinstance(name, str) or name not in SCENARIOS:
+            raise ValueError(f"Unsupported stress scenario: {name!r}")
+        scenario = name
     runs, issues = planned_runs(results, manifest, variants)
     if not runs:
         issues.append("No run directories found")
-    print(f"{workload} benchmark ({'manifest order' if manifest.get('orders') is not None else 'legacy manifest: observed rounds only'})")
-    columns = MIXED_COLUMNS if workload == "mixed" else WORLDGEN_COLUMNS
+    title = f"stress/{scenario}" if scenario else workload
+    print(f"{title} benchmark ({'manifest order' if manifest.get('orders') is not None else 'legacy manifest: observed rounds only'})")
+    columns = WORLDGEN_COLUMNS if workload == "worldgen" else MIXED_COLUMNS
     measurements: list[Measurement] = []
     for run in runs:
         try:
-            measurement = mixed_measurement(run, manifest) if workload == "mixed" else worldgen_measurement(run)
-        except (OSError, ValueError, csv.Error) as error:
+            measurement = (
+                worldgen_measurement(run)
+                if workload == "worldgen"
+                else tick_measurement(run, manifest, scenario)
+            )
+        except (OSError, ValueError, KeyError, csv.Error) as error:
             issues.append(f"{run.path.name}: {error}")
             continue
         measurements.append(measurement)

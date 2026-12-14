@@ -10,6 +10,7 @@ Parent: [Documentation index](README.md)
   - [Run GameTests](#run-gametests)
   - [Run a local server smoke test](#run-a-local-server-smoke-test)
   - [Compare builds under load](#compare-builds-under-load)
+  - [Run the stress ground](#run-the-stress-ground)
 
 ## Run the project checks
 
@@ -74,3 +75,35 @@ python scripts/benchmark_report.py /bench/mixed-run --jfr-tool /jdk-25/bin/jfr
 ```
 
 Use `--workload worldgen` with Chunky installed for fresh chunk generation. Set the dimension, center and radius outside the prepared mixed-workload area and give the run its own output directory. Worldgen reports elapsed time and processed chunks separately from the mixed workload
+
+## Run the stress ground
+
+Use the same sealed fixture for these cases. The runner builds the arena above prepared Overworld chunks and starts the entities in each run's own copy. Only the bridge scenarios need a Carpet player to hold wheat and lure the cows
+
+| Scenario | What runs |
+| --- | --- |
+| `fire` | 240 burning sheep with regeneration so they keep taking damage through the sample |
+| `flock` | 320 ticking chickens in a fenced pen |
+| `drops` | 2,304 spaced netherrack item entities resting on the ground |
+| `moving-drops` | 2,304 block items in 288 flowing-water channels over packed ice, with a dry ice runout |
+| `bridge` | 12 cows following wheat back and forth over a one-block-wide crossing |
+| `bridge-drops` | The same crossing with items on it and a separate field of dropped items below |
+| `combined` | The fire pen, flock, settled item field and item-covered crossing together. This is the default stress scenario |
+| `hopper-transfer` | 64 active hoppers moving blocks from filled barrels into empty ones |
+| `hopper-idle` | The same 64 hoppers and inventory contents with the hoppers locked |
+| `item-merging` | Repeated waves of single-item drops that can merge inside 36 separate cells |
+
+```sh
+python scripts/server_benchmark.py --java /jdk-25/bin/java --cpus 0,2,4 run \
+  --fixture /bench/fixture --output /bench/item-stress \
+  --probe build/libs/takt-benchmark-probe.jar \
+  --workload stress --scenario moving-drops \
+  --variant A=/bench/control.jar --variant B=/bench/candidate.jar \
+  --warmup 1200 --ticks 2400 --repeats 3 --jfr
+```
+
+The report compares the populations at the start and end of the measured ticks and counts crossings, hopper transfers and merges during that interval. It also shows how many distinct cows have ever crossed. The fixed drop populations use Vanilla's special pickup delay to disable pickup and merging. Use `item-merging` to exercise normal stack merging
+
+The water channels return drops to their own lane after they reach the dry runout. The report includes those passes, the number of moving items and any change in units or entities. Recycling uses commands whose work is included in the sample
+
+The placements are fixed. AI, falls and item movement can still vary, so check the observed work before interpreting a timing difference. Keep warm-up and measurement together at or below 5,400 ticks so the dropped items and the timed fire setup stay active
