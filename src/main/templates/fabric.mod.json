@@ -3,7 +3,8 @@
   "id": "takt",
   "version": "${version}",
   "name": "Takt",
-  "description": "A server-side Fabric mod focused on consistent tick times, efficient resource usage and reliable data persistence while preserving vanilla gameplay.",
+  "description": "A general-purpose performance and reliability mod for Minecraft",
+  "icon": "assets/takt/icon.png",
   "environment": "server",
   "entrypoints": {
     "server": ["io.github.smolblackhole.takt.Takt"]
