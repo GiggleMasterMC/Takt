@@ -1,17 +1,30 @@
 package io.github.smolblackhole.takt.mixins.blockcontacts;
 
+import com.llamalad7.mixinextras.sugar.Local;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongSet;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(BlockGetter.class)
 interface BlockGetterMixin {
+
+    @Shadow
+    private static int addCollisionsAlongTravel(
+            LongSet visited, Vec3 movement, AABB box, BlockGetter.BlockStepVisitor visitor) {
+        throw new AssertionError();
+    }
 
     @Inject(
             method = "forEachBlockIntersectedBetween",
@@ -65,5 +78,102 @@ interface BlockGetterMixin {
             }
         }
         result.setReturnValue(true);
+    }
+
+    @Inject(
+            method = "forEachBlockIntersectedBetween",
+            at = @At(value = "NEW", target = "it/unimi/dsi/fastutil/longs/LongOpenHashSet"),
+            cancellable = true)
+    private static void takt$visitMovingBlocks(
+            Vec3 from,
+            Vec3 to,
+            AABB box,
+            BlockGetter.BlockStepVisitor visitor,
+            CallbackInfoReturnable<Boolean> result,
+            @Local(ordinal = 2) Vec3 movement) {
+        // The input box is at the destination, so undo the movement for the start box
+        double dx = -movement.x;
+        double dy = -movement.y;
+        double dz = -movement.z;
+        // Leave custom boxes and non-finite or out-of-world coordinates to Vanilla
+        if (box.getClass() != AABB.class
+                || !takt$hasOrdinaryBounds(box, 0, 0, 0)
+                || !takt$hasOrdinaryBounds(box, dx, dy, dz)) {
+            return;
+        }
+
+        // Walk both endpoint boxes directly and leave the intervening sweep to Vanilla
+        var visited = new LongOpenHashSet();
+        // Y stays outermost and Vanilla orders X and Z, including ties
+        boolean xSecond = Direction.axisStepOrder(movement).get(1) == Direction.Axis.X;
+        if (!takt$visitEndpoint(box, dx, dy, dz, movement, xSecond, visited, 0, visitor)) {
+            result.setReturnValue(false);
+            return;
+        }
+        int lastStep = addCollisionsAlongTravel(visited, movement, box, visitor);
+        result.setReturnValue(
+                lastStep >= 0
+                        && takt$visitEndpoint(
+                                box, 0, 0, 0, movement, xSecond, visited, lastStep + 1, visitor));
+    }
+
+    @Unique
+    private static boolean takt$hasOrdinaryBounds(AABB box, double dx, double dy, double dz) {
+        double limit = Level.MAX_LEVEL_SIZE;
+        return box.minX + dx >= -limit
+                && box.maxX + dx <= limit
+                && box.minY + dy >= -limit
+                && box.maxY + dy <= limit
+                && box.minZ + dz >= -limit
+                && box.maxZ + dz <= limit;
+    }
+
+    @Unique
+    private static boolean takt$visitEndpoint(
+            AABB box,
+            double dx,
+            double dy,
+            double dz,
+            Vec3 movement,
+            boolean xSecond,
+            LongSet visited,
+            int step,
+            BlockGetter.BlockStepVisitor visitor) {
+        int minX = Mth.floor(box.minX + dx);
+        int minY = Mth.floor(box.minY + dy);
+        int minZ = Mth.floor(box.minZ + dz);
+        int maxX = Mth.floor(box.maxX + dx);
+        int maxY = Mth.floor(box.maxY + dy);
+        int maxZ = Mth.floor(box.maxZ + dz);
+        int startX = movement.x < 0 ? maxX : minX;
+        int startY = movement.y < 0 ? maxY : minY;
+        int startZ = movement.z < 0 ? maxZ : minZ;
+        int signX = movement.x < 0 ? -1 : 1;
+        int signY = movement.y < 0 ? -1 : 1;
+        int signZ = movement.z < 0 ? -1 : 1;
+        int secondSize = xSecond ? maxX - minX : maxZ - minZ;
+        int thirdSize = xSecond ? maxZ - minZ : maxX - minX;
+
+        var cursor = new BlockPos.MutableBlockPos();
+        for (int iy = 0; iy <= maxY - minY; iy++) {
+            int y = startY + signY * iy;
+            for (int second = 0; second <= secondSize; second++) {
+                for (int third = 0; third <= thirdSize; third++) {
+                    int x = startX + signX * (xSecond ? second : third);
+                    int z = startZ + signZ * (xSecond ? third : second);
+                    cursor.set(x, y, z);
+                    // Visit each start block before recording it and skip old blocks at the end
+                    if (step == 0) {
+                        if (!visitor.visit(cursor, step)) {
+                            return false;
+                        }
+                        visited.add(cursor.asLong());
+                    } else if (visited.add(cursor.asLong()) && !visitor.visit(cursor, step)) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
     }
 }

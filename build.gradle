@@ -33,6 +33,18 @@ java {
 
 apply from: 'gradle/takt-registration.gradle'
 
+fabricApi {
+    configureTests {
+        createSourceSet = true
+        modId = 'takt_gametest'
+        enableClientGameTests = false
+    }
+}
+
+dependencies {
+    gametestImplementation fabricApi.module('fabric-gametest-api-v1', fabricApiVersion)
+}
+
 sourceSets {
     testProbe {
         compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath

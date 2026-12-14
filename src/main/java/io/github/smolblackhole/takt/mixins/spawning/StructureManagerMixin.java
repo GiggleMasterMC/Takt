@@ -30,10 +30,10 @@ abstract class StructureManagerMixin {
             ChunkStatus status,
             Operation<ChunkAccess> original) {
         if (level instanceof ServerLevel serverLevel) {
+            // getChunkNow returns null off the server thread, which keeps the original lookup
             var chunk = serverLevel.getChunkSource().getChunkNow(x, z);
             if (chunk != null && chunk.getFullStatus() == FullChunkStatus.ENTITY_TICKING) {
-                // This chunk already meets a stronger loading requirement than
-                // STRUCTURE_REFERENCES
+                // A ticking chunk already has references, so no loading ticket is needed
                 return chunk;
             }
         }

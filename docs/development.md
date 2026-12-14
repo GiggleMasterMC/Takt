@@ -7,6 +7,7 @@ Parent: [Documentation index](README.md)
 - [Develop Takt](#develop-takt)
   - [Contents](#contents)
   - [Run the project checks](#run-the-project-checks)
+  - [Run GameTests](#run-gametests)
   - [Run a local server smoke test](#run-a-local-server-smoke-test)
 
 ## Run the project checks
@@ -24,6 +25,16 @@ The script checks file encoding, final newlines, Git whitespace and local links.
 ```
 
 Use `./gradlew.bat` in PowerShell or Command Prompt. You'll get `build/libs/takt-<version>.jar` and `build/libs/takt-test-probe.jar`
+
+## Run GameTests
+
+Run the server GameTests on their own when you're working on a patch. They're also part of `build`
+
+```sh
+./gradlew runGameTest
+```
+
+Use GameTests to check that the patch preserves behavior. For speed or memory claims, run the same workload with and without the patch and record what changes
 
 ## Run a local server smoke test
 

@@ -18,7 +18,7 @@ Takt currently runs on dedicated Fabric servers. Group Vanilla mixins by feature
 | --- | --- |
 | Autosave | Spreads periodic player saves across ticks and flushes player NBT before replacing the previous file. If an early save fails, Takt retries it at the deadline. Manual saves, logout and shutdown write current player data |
 | Natural spawning | Skips a biome lookup outside the water ambient category and reuses structure references from chunks that are already ticking entities. Vanilla still applies spawn rules and mob caps and picks what spawns |
-| Block contacts | Skips the iterator when an entity is stationary. Block order and early exit still follow Vanilla. Moving entities use the swept path |
+| Block contacts | Walks stationary boxes and both endpoints of a moving box directly. Vanilla handles the sweep between the endpoints. Block order and early exit stay the same |
 
 ## Build and startup
 
