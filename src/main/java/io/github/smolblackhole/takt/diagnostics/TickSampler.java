@@ -14,13 +14,17 @@ public final class TickSampler {
     private Report report;
 
     public boolean start(int ticks) {
+        return start(ticks, false);
+    }
+
+    public boolean start(int ticks, boolean templates) {
         if (ticks < 1 || ticks > MAX_TICKS) {
             throw new IllegalArgumentException("Invalid Takt sample size: " + ticks);
         }
         if (run != null) {
             return false;
         }
-        run = new Run(ticks);
+        run = new Run(ticks, templates);
         return true;
     }
 
@@ -29,11 +33,18 @@ public final class TickSampler {
             return StopResult.NOT_RUNNING;
         }
         if (run.count == 0) {
-            run = null;
+            cancel();
             return StopResult.CANCELLED;
         }
         run.stopRequested = true;
         return StopResult.FINISHING;
+    }
+
+    public void cancel() {
+        if (run != null) {
+            run.closeTemplates();
+            run = null;
+        }
     }
 
     public Progress progress() {
@@ -50,6 +61,10 @@ public final class TickSampler {
         }
         // The command can run during a tick, so arm the sample after that tick completes
         if (run.start == null) {
+            if (run.measureTemplates) {
+                var source = (TemplateLoadSample.Source) server.getStructureTemplateManager();
+                run.templates = new TemplateLoadSample(source);
+            }
             run.start = Counters.read();
             return;
         }
@@ -59,6 +74,7 @@ public final class TickSampler {
         run.samples[run.count++] = nanos;
         run.sum += nanos;
         if (run.count == run.samples.length || run.stopRequested) {
+            run.closeTemplates();
             report = run.summarize(Counters.read());
             run = null;
         }
@@ -86,17 +102,27 @@ public final class TickSampler {
             long serverAllocatedBytes,
             long processCpuNanos,
             long gcCollections,
-            long gcMillis) {}
+            long gcMillis,
+            TemplateLoadSample.Report templates) {}
 
     private static final class Run {
         private final long[] samples;
+        private final boolean measureTemplates;
         private Counters start;
+        private TemplateLoadSample templates;
         private int count;
         private double sum;
         private boolean stopRequested;
 
-        private Run(int ticks) {
+        private Run(int ticks, boolean measureTemplates) {
             samples = new long[ticks];
+            this.measureTemplates = measureTemplates;
+        }
+
+        private void closeTemplates() {
+            if (templates != null) {
+                templates.close();
+            }
         }
 
         private Report summarize(Counters end) {
@@ -112,7 +138,8 @@ public final class TickSampler {
                     delta(start.serverAllocatedBytes, end.serverAllocatedBytes),
                     delta(start.processCpuNanos, end.processCpuNanos),
                     delta(start.gcCollections, end.gcCollections),
-                    delta(start.gcMillis, end.gcMillis));
+                    delta(start.gcMillis, end.gcMillis),
+                    templates == null ? null : templates.report());
         }
 
         private long percentile(int percent) {

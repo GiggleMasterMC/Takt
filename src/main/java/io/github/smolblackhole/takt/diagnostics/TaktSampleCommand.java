@@ -11,6 +11,8 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 
 public final class TaktSampleCommand {
+    private static final int TEMPLATES_PER_PAGE = 12;
+
     private TaktSampleCommand() {}
 
     public static LiteralArgumentBuilder<CommandSourceStack> create(
@@ -26,13 +28,35 @@ public final class TaktSampleCommand {
                 context ->
                         start(
                                 context.getSource(),
-                                IntegerArgumentType.getInteger(context, "ticks")));
+                                IntegerArgumentType.getInteger(context, "ticks"),
+                                false));
+        ticks.then(
+                Commands.literal("templates")
+                        .executes(
+                                context ->
+                                        start(
+                                                context.getSource(),
+                                                IntegerArgumentType.getInteger(context, "ticks"),
+                                                true)));
         var stop = Commands.literal("stop").executes(context -> stop(context.getSource()));
-        return sample.then(Commands.literal("start").then(ticks)).then(status).then(stop);
+        var templates =
+                Commands.literal("templates")
+                        .executes(context -> showTemplates(context.getSource(), 1));
+        templates.then(
+                Commands.argument("page", IntegerArgumentType.integer(1))
+                        .executes(
+                                context ->
+                                        showTemplates(
+                                                context.getSource(),
+                                                IntegerArgumentType.getInteger(context, "page"))));
+        return sample.then(Commands.literal("start").then(ticks))
+                .then(status)
+                .then(stop)
+                .then(templates);
     }
 
-    private static int start(CommandSourceStack source, int ticks) {
-        if (!sampler(source).start(ticks)) {
+    private static int start(CommandSourceStack source, int ticks, boolean templates) {
+        if (!sampler(source).start(ticks, templates)) {
             source.sendFailure(Component.literal("A Takt sample is already running"));
             return 0;
         }
@@ -110,6 +134,82 @@ public final class TaktSampleCommand {
                             + " collections, "
                             + report.gcMillis()
                             + " ms reported time");
+        }
+        if (report.templates() != null) {
+            showTemplateSummary(source, report.templates());
+        }
+    }
+
+    private static int showTemplates(CommandSourceStack source, int page) {
+        var lastSample = sampler(source).report();
+        if (lastSample == null || lastSample.templates() == null) {
+            source.sendFailure(
+                    Component.literal("The last completed sample has no structure template data"));
+            return 0;
+        }
+        var report = lastSample.templates();
+        int pages =
+                Math.max(
+                        1,
+                        (report.templates().size() + TEMPLATES_PER_PAGE - 1) / TEMPLATES_PER_PAGE);
+        if (page > pages) {
+            source.sendFailure(
+                    Component.literal("Structure template report has " + pages + " page(s)"));
+            return 0;
+        }
+        showTemplateSummary(source, report);
+        if (!report.templates().isEmpty()) {
+            reply(source, "Structure templates " + page + "/" + pages);
+            int start = (page - 1) * TEMPLATES_PER_PAGE;
+            for (var entry :
+                    report.templates()
+                            .subList(
+                                    start,
+                                    Math.min(
+                                            start + TEMPLATES_PER_PAGE,
+                                            report.templates().size()))) {
+                reply(
+                        source,
+                        String.format(
+                                Locale.ROOT,
+                                "  %s: %d loads, %d conversions, %d unsuccessful",
+                                entry.id(),
+                                entry.loads(),
+                                entry.conversions(),
+                                entry.unsuccessful()));
+            }
+        }
+        return 1;
+    }
+
+    private static void showTemplateSummary(
+            CommandSourceStack source, TemplateLoadSample.Report report) {
+        long reloaded = report.templates().stream().filter(entry -> entry.loads() > 1).count();
+        long reconverted =
+                report.templates().stream().filter(entry -> entry.conversions() > 1).count();
+        reply(
+                source,
+                String.format(
+                        Locale.ROOT,
+                        "Structure templates: %d loads, %d conversions, %d unsuccessful, %d IDs loaded repeatedly, %d converted repeatedly",
+                        report.loads(),
+                        report.conversions(),
+                        report.unsuccessful(),
+                        reloaded,
+                        reconverted));
+        reply(
+                source,
+                "Template cache: "
+                        + report.reloads()
+                        + " resource reloads, "
+                        + report.removals()
+                        + " explicit removals");
+        if (report.unlistedAttempts() > 0) {
+            reply(
+                    source,
+                    "Template ID limit reached: "
+                            + report.unlistedAttempts()
+                            + " attempts omitted from per-ID counts");
         }
     }
 

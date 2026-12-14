@@ -167,3 +167,9 @@ Both fixtures add 5,184 one-item drops over 960 measured ticks after a 600-tick 
 | Spread | 8,640 | 10,368 | 5,184 | 0.0140 ms per tick |
 
 The probe measures the entire `ItemEntity.mergeWithNeighbours` call, including the cost of recording query and merge counters. A pair of clock reads cost about 28 to 30 ns in isolation. Uninstrumented JFR runs sampled the merge once or less per fixture. Most sampled `EntitySection.getEntities` calls under `ItemEntity.tick` came from the movement and collision paths. A packed candidate buffer would target a small share of the measured cost. Revisit after a profile with more merge queries or larger candidate lists
+
+### Structure template cache during exploration
+
+Two fresh Minecraft 26.3 worlds visited the same six naturally generated plains villages by loading their chunks at normal tick rate. One server ran Takt diagnostics alone. The other added ModernFix 5.27.21-build.1 with its default template cache. The route took 424 and 435 ticks. Both loaded each of the same 251 template IDs once, with zero conversions and zero resource reloads
+
+A separate control placed an older template twice, reloaded resources and placed it again. Both servers reported two loads and two conversions. The second placement used the cache and the first placement after reload read the old file again. This test covers a short exploration route at ordinary heap usage. Revisit if a longer live capture reports repeated loads without a resource reload or explicit removal

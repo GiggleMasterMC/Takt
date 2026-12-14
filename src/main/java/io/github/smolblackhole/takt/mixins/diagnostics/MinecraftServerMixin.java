@@ -27,4 +27,11 @@ abstract class MinecraftServerMixin implements TickSampler.Source {
             takt$sampler.completedTick((MinecraftServer) (Object) this);
         }
     }
+
+    @Inject(method = "stopServer", at = @At("HEAD"))
+    private void takt$cancelSampleOnShutdown(CallbackInfo info) {
+        if (takt$sampler != null) {
+            takt$sampler.cancel();
+        }
+    }
 }

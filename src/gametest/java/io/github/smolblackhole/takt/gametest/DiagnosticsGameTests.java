@@ -4,11 +4,22 @@ import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import io.github.smolblackhole.takt.diagnostics.TaktCommandRegistry;
 import io.github.smolblackhole.takt.diagnostics.TickSampler;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.SharedConstants;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.permissions.PermissionSet;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager;
+import net.minecraft.world.level.storage.LevelResource;
 
 public final class DiagnosticsGameTests {
     @GameTest
@@ -118,8 +129,112 @@ public final class DiagnosticsGameTests {
                     helper.assertTrue(sampler.progress() == null, "The requested stop completes");
                     helper.assertValueEqual(
                             sampler.report().ticks(), recorded + 1, "Finish on a completed tick");
-                    helper.succeed();
+                    sampleTemplateLoads(helper, sampler, dispatcher, operator);
                 });
+    }
+
+    private static void sampleTemplateLoads(
+            GameTestHelper helper,
+            TickSampler sampler,
+            CommandDispatcher<CommandSourceStack> dispatcher,
+            CommandSourceStack operator) {
+        var old = Identifier.fromNamespaceAndPath("takt_gametest", "old_template_sample");
+        var current = Identifier.fromNamespaceAndPath("takt_gametest", "current_template_sample");
+        int version = SharedConstants.getCurrentVersion().dataVersion().version();
+        Path oldFile = writeTemplate(operator, old, version - 1);
+        Path currentFile = writeTemplate(operator, current, version);
+        var manager = operator.getServer().getStructureTemplateManager();
+        manager.remove(old);
+        manager.remove(current);
+
+        helper.assertValueEqual(
+                run(dispatcher, operator, "takt sample start 12 templates"),
+                1,
+                "Enable template counters for this sample");
+        helper.runAfterDelay(
+                3,
+                () -> {
+                    var first = manager.getOrCreate(old);
+                    helper.assertTrue(
+                            first == manager.getOrCreate(old),
+                            "Cache hit returns the same template");
+                    manager.remove(old);
+                    helper.assertTrue(
+                            first != manager.getOrCreate(old),
+                            "Explicit removal reloads the template");
+                    manager.getOrCreate(current);
+                    run(dispatcher, operator, "takt sample stop");
+                    helper.runAfterDelay(
+                            2,
+                            () -> {
+                                var report = sampler.report().templates();
+                                var oldCounts =
+                                        report.templates().stream()
+                                                .filter(entry -> entry.id().equals(old))
+                                                .findFirst()
+                                                .orElseThrow();
+                                var currentCounts =
+                                        report.templates().stream()
+                                                .filter(entry -> entry.id().equals(current))
+                                                .findFirst()
+                                                .orElseThrow();
+                                helper.assertValueEqual(
+                                        oldCounts.loads(),
+                                        2L,
+                                        "Count loads but skip the cache hit");
+                                helper.assertValueEqual(
+                                        oldCounts.conversions(),
+                                        2L,
+                                        "Count both old-format conversions");
+                                helper.assertValueEqual(
+                                        currentCounts.loads(), 1L, "Count the current-format load");
+                                helper.assertValueEqual(
+                                        currentCounts.conversions(),
+                                        0L,
+                                        "Current format avoids conversion");
+                                helper.assertValueEqual(
+                                        report.removals(), 1L, "Record the explicit eviction");
+                                helper.assertValueEqual(
+                                        run(dispatcher, operator, "takt sample templates"),
+                                        1,
+                                        "Read per-template counts");
+                                manager.remove(old);
+                                manager.getOrCreate(old);
+                                helper.assertValueEqual(
+                                        oldCounts.loads(),
+                                        2L,
+                                        "Completed reports ignore later loads");
+                                deleteTemplates(oldFile, currentFile);
+                                helper.succeed();
+                            });
+                });
+    }
+
+    private static Path writeTemplate(CommandSourceStack source, Identifier id, int version) {
+        var resource = StructureTemplateManager.WORLD_STRUCTURE_LISTER.idToFile(id);
+        var file =
+                source.getServer()
+                        .getWorldPath(LevelResource.GENERATED_DIR)
+                        .resolve(resource.getNamespace())
+                        .resolve(resource.getPath());
+        var tag = new StructureTemplate().save(new CompoundTag());
+        tag.putInt("DataVersion", version);
+        try {
+            Files.createDirectories(file.getParent());
+            NbtIo.writeCompressed(tag, file);
+            return file;
+        } catch (IOException failure) {
+            throw new UncheckedIOException(failure);
+        }
+    }
+
+    private static void deleteTemplates(Path old, Path current) {
+        try {
+            Files.delete(old);
+            Files.delete(current);
+        } catch (IOException failure) {
+            throw new UncheckedIOException(failure);
+        }
     }
 
     private static int run(

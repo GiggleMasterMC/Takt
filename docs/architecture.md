@@ -55,4 +55,8 @@ These are periodic save timings on the server thread. Async I/O, manual saves an
 
 Start a bounded sample with `/takt sample start 1200`. `/takt sample status` shows progress and the last result. `/takt sample stop` finishes a running sample at the next completed tick or cancels an empty one. The report includes tick latency, allocation on the server thread, process CPU time and JVM GC counters when available
 
+Use `/takt sample start 1200 templates` to also record structure template loads. `/takt sample status` gives the totals and `/takt sample templates [page]` lists the last completed sample by template ID. The sampler counts successful loads and failed or missing loads on cache misses, including loads on worldgen threads. It counts a completed DataFixer conversion when the decoded template has an older data version. A cached template lookup does no counting work
+
+Resource reloads and explicit cache removals have their own counters. Treat repeated loads across either of those events separately from repeats during ordinary play. Template loads still in progress at the end of the window are excluded. The summary keeps counting after the first 4,096 distinct IDs and shows how many attempts were omitted from the per-ID report
+
 When Spark is enabled, sample status can also show Spark's rolling TPS and MSPT, labeled with those windows. The native sample still covers the requested interval. Use Spark's profiler directly for stack traces [Spark profiler guide](https://spark.lucko.me/docs/guides/Finding-lag-spikes)
