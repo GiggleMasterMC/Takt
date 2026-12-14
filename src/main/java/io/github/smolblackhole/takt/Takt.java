@@ -1,19 +1,18 @@
 package io.github.smolblackhole.takt;
 
-import io.github.smolblackhole.takt.api.TaktExtension;
-import io.github.smolblackhole.takt.diagnostics.TaktStatusCommand;
-
-import net.fabricmc.api.DedicatedServerModInitializer;
-import net.fabricmc.loader.api.FabricLoader;
-import net.minecraft.network.chat.Component;
-import net.minecraft.server.MinecraftServer;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Function;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.function.Function;
+import io.github.smolblackhole.takt.api.TaktExtension;
+import io.github.smolblackhole.takt.diagnostics.TaktStatusCommand;
+import net.fabricmc.api.DedicatedServerModInitializer;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.MinecraftServer;
 
 public final class Takt implements DedicatedServerModInitializer {
 

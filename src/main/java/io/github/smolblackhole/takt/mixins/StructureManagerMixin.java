@@ -13,6 +13,7 @@ import org.spongepowered.asm.mixin.injection.At;
 
 @Mixin(StructureManager.class)
 abstract class StructureManagerMixin {
+
     @WrapOperation(
             method = "getAllStructuresAt(III)Ljava/util/Map;",
             at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/LevelAccessor;"

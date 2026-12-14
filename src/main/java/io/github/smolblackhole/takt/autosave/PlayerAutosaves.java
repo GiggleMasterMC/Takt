@@ -1,13 +1,13 @@
 package io.github.smolblackhole.takt.autosave;
 
+import java.util.IdentityHashMap;
+import java.util.function.BooleanSupplier;
+
 import io.github.smolblackhole.takt.mixins.PlayerListInvoker;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.players.PlayerList;
 import net.minecraft.world.entity.player.Player;
-
-import java.util.IdentityHashMap;
-import java.util.function.BooleanSupplier;
-import net.minecraft.server.MinecraftServer;
 
 /**
  * Owns the scheduled player saves and counters for one Minecraft server.

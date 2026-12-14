@@ -1,7 +1,6 @@
 package io.github.smolblackhole.takt.integrations.spark;
 
 import io.github.smolblackhole.takt.api.TaktExtension;
-
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.network.chat.Component;
 

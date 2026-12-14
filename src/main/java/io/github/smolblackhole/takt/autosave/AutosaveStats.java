@@ -6,12 +6,8 @@ public record AutosaveStats(long cycles, long earlyAttempts, long deadlineAttemp
     public record Timing(long deadlineNanos, long deadlinePlayerNbtNanos, long chunkNanos,
             long earlyNanos, long earlyPlayerNbtNanos) {
 
-
-
-
-
-    public long otherDeadlineNanos() {
-        return deadlineNanos - deadlinePlayerNbtNanos - chunkNanos;
+        public long otherDeadlineNanos() {
+            return deadlineNanos - deadlinePlayerNbtNanos - chunkNanos;
+        }
     }
-}
 }

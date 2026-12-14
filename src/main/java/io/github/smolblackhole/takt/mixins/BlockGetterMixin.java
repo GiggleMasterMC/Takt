@@ -12,6 +12,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(BlockGetter.class)
 interface BlockGetterMixin {
+
     @Inject(
             method = "forEachBlockIntersectedBetween",
             at = @At(value = "INVOKE", target = "Lnet/minecraft/core/BlockPos;"

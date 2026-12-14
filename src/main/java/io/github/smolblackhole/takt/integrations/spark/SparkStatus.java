@@ -1,14 +1,14 @@
 package io.github.smolblackhole.takt.integrations.spark;
 
-import me.lucko.spark.api.SparkProvider;
-import me.lucko.spark.api.statistic.StatisticWindow.MillisPerTick;
-import me.lucko.spark.api.statistic.StatisticWindow.TicksPerSecond;
+import java.util.Locale;
+import java.util.StringJoiner;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.Locale;
-import java.util.StringJoiner;
+import me.lucko.spark.api.SparkProvider;
+import me.lucko.spark.api.statistic.StatisticWindow.MillisPerTick;
+import me.lucko.spark.api.statistic.StatisticWindow.TicksPerSecond;
 
 final class SparkStatus {
 
