@@ -63,19 +63,21 @@ recorded 56,160. The return function runs every five ticks, so the two windows c
 
 ### Synchronized returns
 
-The runner froze the world before spawning the drops. Both runs started at elapsed game tick zero and
+The runner froze the world before spawning the drops. All four runs started at elapsed game tick zero and
 reached ticks 481 and 842 at the two sprint boundaries. Each sprint had one extra transition tick outside
-the measurement. Neither transition coincided with a return. Both runs measured 360 ticks with 72 scheduled
+the measurement. Neither transition coincided with a return. Each run measured 360 ticks with 72 scheduled
 returns, 55,296 returned drops and all 2,304 items moving at both boundaries
 
-| Variant | TPS | Server CPU ms/tick | Server MB/tick | p99 ms | Max ms |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Control | 150.46 | 6.21 | 8.52 | 12.42 | 28.38 |
-| Direct shortcut | 155.63 | 5.73 | 8.61 | 11.01 | 38.10 |
+| Order | Shortcut | TPS | Server CPU ms/tick | Server MB/tick | p99 ms | Max ms | Max without GC ms |
+| ----- | -------- | -----: | -----------------: | -------------: | -----: | -----: | ----------------: |
+| A/B   | Off      | 150.46 |               6.21 |           8.52 |  12.42 |  28.38 |             12.92 |
+| A/B   | On       | 155.63 |               5.73 |           8.61 |  11.01 |  38.10 |             11.01 |
+| B/A   | On       |  99.30 |               8.16 |           9.17 |  36.08 |  79.96 |             59.10 |
+| B/A   | Off      | 122.76 |               7.12 |           8.52 |  21.15 |  29.47 |             21.70 |
 
-Server CPU fell by 7.8% and throughput rose by 3.4%. Server allocation rose by 1.0%. The longest ticks
-overlapped GC pauses of 20.42 and 31.22 ms respectively. The longest ticks outside GC fell from 12.92 to
-11.01 ms. Keep the shortcut opt-in pending a reverse comparison
+Keep `mixin.watercurrent` opt-in. The shortcut cut server CPU by 7.8% in A/B and raised it by 14.6% in B/A.
+Throughput rose by 3.4% in A/B and fell by 19.1% in B/A. All four runs used fresh JVMs and identical JARs.
+The control alone varied from 150.46 to 122.76 TPS, so the size of the shortcut's effect remains uncertain
 
 ## Item merge queries in dense and spread drops
 

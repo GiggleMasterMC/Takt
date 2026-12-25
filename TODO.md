@@ -29,9 +29,9 @@
 - [x] Compare the [section shortcut](docs/experiments/item-transport.md#resting-item-block-sweeps) in both orders.
       The palette and counter paths each reduced server CPU and allocation against their own controls
 - [x] Check [spacing and water currents](docs/experiments/item-transport.md#spacing-and-water-currents) in a
-      straight channel. Keep individual positions and leave the flow shortcut off by default
+      straight channel. Keep individual positions
 - [x] Align the five-tick return phase in the [water sprint](docs/experiments/item-transport.md#spacing-and-water-currents).
-      Both variants returned 55,296 drops. Keep `mixin.watercurrent` opt-in until the gain holds in both orders
+      Each run returned 55,296 drops. Keep `mixin.watercurrent` opt-in. Server CPU fell in A/B and rose in B/A
 - [ ] Check how often mobs share a path segment. Test reuse only if navigation rules, goals and block changes
       allow the same route. Compare path results and cost per search
 - [x] Compare [block contacts](docs/experiments/entity-ticks.md#block-contacts-in-the-full-pack) in both orders.
