@@ -58,9 +58,10 @@ FLOW_BLOCKS = (
 BRIDGE_HERD = 12
 # Vanilla's special pickup delay disables both pickup and merging for fixed-population scenarios
 NO_PICKUP_OR_MERGE = 32767
-# The default warm-up and measurement fit inside the fire and natural item lifetime
-MAX_STRESS_TICKS = 5400
-FIRE_LIFETIME = 6000
+# Leave room for setup, command handling and the probe's arming ticks
+MAX_STRESS_TICKS = 9_600
+FIRE_LIFETIME = 12_000
+UNLIMITED_ITEM_AGE = -32_768
 
 
 def has_bridge(scenario: str) -> bool:
@@ -97,8 +98,9 @@ def validate_stress_counts(
     ticks: int,
 ) -> None:
     expected = wanted_counts(scenario)
-    if any(initial.get(key) != value for key, value in expected.items()):
-        raise ValueError(f"Stress setup expected {expected}, got {initial}")
+    for boundary, sample in (("setup", initial), ("warm-up", before), ("end", after)):
+        if any(sample.get(key) != value for key, value in expected.items()):
+            raise ValueError(f"Stress {boundary} expected {expected}, got {sample}")
     if initial.keys() != before.keys() or initial.keys() != after.keys():
         raise ValueError(
             "Stress observations did not record the same counters at each boundary"
@@ -108,6 +110,11 @@ def validate_stress_counts(
             raise ValueError(
                 f"Flowing water did not keep drops moving: {before} -> {after}"
             )
+        if (
+            ticks >= 2 * FLOW_POLL_TICKS
+            and after["flow_recycled"] <= before["flow_recycled"]
+        ):
+            raise ValueError("No drops reached the end of the water channels")
     validate_extra_counts(scenario, initial, before, after, ticks)
 
 
@@ -158,7 +165,8 @@ def flock() -> Iterable[str]:
 def item(x: int, y: int, z: int, tag: str, block: str = "netherrack") -> str:
     return (
         f"summon minecraft:item {x + 0.5} {y} {z + 0.5} "
-        f'{{Tags:["{tag}"],PickupDelay:{NO_PICKUP_OR_MERGE}s,Item:{{id:"minecraft:{block}",count:1}}}}'
+        f'{{Tags:["{tag}"],Age:{UNLIMITED_ITEM_AGE}s,PickupDelay:{NO_PICKUP_OR_MERGE}s,'
+        f'Item:{{id:"minecraft:{block}",count:1}}}}'
     )
 
 

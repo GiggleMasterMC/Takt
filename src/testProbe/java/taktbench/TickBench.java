@@ -2,6 +2,7 @@ package taktbench;
 
 import com.google.gson.Gson;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.sun.management.OperatingSystemMXBean;
 import com.sun.management.ThreadMXBean;
 import java.io.IOException;
@@ -11,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import net.fabricmc.api.DedicatedServerModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.util.Util;
@@ -34,21 +36,25 @@ public final class TickBench implements DedicatedServerModInitializer {
                 (dispatcher, registries, environment) -> {
                     var command = Commands.literal("taktbench");
                     command.requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS));
-                    var ticks =
-                            Commands.argument("ticks", IntegerArgumentType.integer(1, MAX_TICKS));
-                    ticks.executes(
-                            context -> start(IntegerArgumentType.getInteger(context, "ticks")));
-                    command.then(Commands.literal("start").then(ticks));
+                    command.then(sampleCommand("start", false));
+                    command.then(sampleCommand("sprint", true));
                     dispatcher.register(command);
                 });
     }
 
-    private static int start(int ticks) {
+    private static LiteralArgumentBuilder<CommandSourceStack> sampleCommand(
+            String name, boolean sprint) {
+        var ticks = Commands.argument("ticks", IntegerArgumentType.integer(1, MAX_TICKS));
+        ticks.executes(context -> start(IntegerArgumentType.getInteger(context, "ticks"), sprint));
+        return Commands.literal(name).then(ticks);
+    }
+
+    private static int start(int ticks, boolean sprint) {
         if (run != null) {
             LOGGER.warn("TAKT_BENCH_FAILED another sample is already running");
             return 0;
         }
-        run = new Run(ticks);
+        run = new Run(ticks, sprint);
         return 1;
     }
 
@@ -58,7 +64,12 @@ public final class TickBench implements DedicatedServerModInitializer {
         }
         // Arm at a tick boundary so command parsing and setup stay outside the measured interval
         if (run.start == null) {
+            if (run.sprint) {
+                // Arm at the end of this tick so all measured ticks belong to the same sprint
+                server.tickRateManager().requestGameToSprint(run.durations.length);
+            }
             LOGGER.info("TAKT_BENCH_STARTED ticks={}", run.durations.length);
+            run.movement = MovementQueue.start(run.durations.length);
             run.start = Counters.read();
             run.firstTick = server.getTickCount() + 1;
             return;
@@ -66,6 +77,9 @@ public final class TickBench implements DedicatedServerModInitializer {
         long[] ring = server.getTickTimesNanos();
         run.starts[run.count] = tickStart;
         run.durations[run.count++] = ring[server.getTickCount() % ring.length];
+        if (run.movement != null) {
+            run.movement.finishTick();
+        }
         if (run.count == run.durations.length) {
             Counters end = Counters.read();
             Run finished = run;
@@ -82,11 +96,14 @@ public final class TickBench implements DedicatedServerModInitializer {
     private static final class Run {
         private final long[] durations;
         private final long[] starts;
+        private final boolean sprint;
+        private MovementQueue movement;
         private Counters start;
         private int firstTick;
         private int count;
 
-        private Run(int ticks) {
+        private Run(int ticks, boolean sprint) {
+            this.sprint = sprint;
             this.durations = new long[ticks];
             this.starts = new long[ticks];
         }
@@ -94,13 +111,20 @@ public final class TickBench implements DedicatedServerModInitializer {
         private void write(Counters end) throws IOException {
             // Write after the final sample so disk I/O and JSON formatting stay outside the run
             try (var writer = Files.newBufferedWriter(Path.of("taktbench-ticks.csv"))) {
-                writer.write("tick,nanos,startEpochNanos\n");
+                writer.write("tick,nanos,startEpochNanos");
+                if (movement != null) {
+                    writer.write(",movementAdds,queuePeak,queueGrowths");
+                }
+                writer.write('\n');
                 for (int i = 0; i < durations.length; i++) {
                     writer.write(Integer.toString(firstTick + i));
                     writer.write(',');
                     writer.write(Long.toString(durations[i]));
                     writer.write(',');
                     writer.write(Long.toString(start.toEpochNanos(starts[i])));
+                    if (movement != null) {
+                        writer.write(movement.columns(i));
+                    }
                     writer.write('\n');
                 }
             }

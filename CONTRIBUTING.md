@@ -76,20 +76,24 @@ Run the [project checks](docs/development.md#run-the-project-checks). Use the
 [PR template](.github/pull_request_template.md) to describe the change, how you tested it in-game or after reloading the
 world, and what still needs a test
 
-For a perf PR, include the Minecraft and mod versions and the A/B results. Start from the same world and replay the same
-workload. Report throughput, p95, p99, max MSPT, CPU time and memory use
+For every server performance comparison, run A/B and B/A. Give each fresh JVM 7,200 warm-up ticks and 2,400 measured
+ticks. Start from the same world and change one thing. Check that the workload stays active for all 9,600 ticks
+
+Report both pairs separately. Include Minecraft and mod versions, work completed, throughput, p95, p99, max MSPT, CPU
+time and allocations per tick. Follow the [benchmark guide](docs/benchmarks/README.md#compare-builds-under-load)
 
 ## Investigate slower ticks
 
-If the slowest ticks get worse, keep the patch experimental. Line up the same event in both traces, such as a save
-deadline or a player entering a new chunk. Check the preceding ticks for a growing backlog, chunk waits and GC pauses
+Check the longest tick in each run, the ticks at or above p99 and any tick over 50 ms. Match the same event across
+traces, such as a save deadline or a player entering a new chunk. Look at the preceding ticks for a growing backlog,
+chunk waits, GC pauses and compilation work
 
 If the save worker falls behind, count the saves that fell back to the tick thread and time them. How much of the spike
 did they account for?
 
-Change one thing at a time and rerun in both orders (A/B and B/A). Check that the fix removes the spike and keeps the
-original gain. Record the repro, the cause and any open questions in
-[the relevant experiment](docs/README.md#experiments)
+Use the trace to pick a suspect. Change one thing and repeat both orders. Check whether the spike disappears and the
+gain holds. Keep all runs in the report. If the cause is still open, record what you ruled out and keep a regression
+experimental. Document the repro and the next check in [the relevant experiment](docs/README.md#experiments)
 
 ## Update the docs
 

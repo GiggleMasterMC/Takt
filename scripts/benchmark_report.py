@@ -47,6 +47,10 @@ class RunPath:
 class TickSample:
     nanos: int
     start_epoch_nanos: int
+    tick: int
+    movement_adds: int = 0
+    queue_peak: int = 0
+    queue_growths: int = 0
 
 
 @dataclass(frozen=True)
@@ -57,6 +61,7 @@ class Measurement:
     context: str
     epoch_window: tuple[int, int] | None = None
     slow_ticks: tuple[TickSample, ...] = ()
+    movement: tuple[str, ...] = ()
 
 
 class Arguments(argparse.Namespace):
@@ -162,25 +167,49 @@ def read_actions(path: Path, scenario: str | None, ticks: int) -> dict[str, int]
     return delta
 
 
-def read_tick_times(path: Path, expected_ticks: int) -> list[TickSample]:
+def read_tick_times(
+    path: Path, expected_ticks: int, movement_queue: bool = False
+) -> list[TickSample]:
     samples: list[TickSample] = []
     previous_tick: int | None = None
     with path.open(newline="", encoding="utf-8") as source:
         rows = csv.reader(source)
         header = next(rows, None)
-        if header != ["tick", "nanos", "startEpochNanos"]:
-            raise ValueError("Expected tick,nanos,startEpochNanos CSV header")
+        expected = ["tick", "nanos", "startEpochNanos"]
+        if movement_queue:
+            expected.extend(("movementAdds", "queuePeak", "queueGrowths"))
+        if header != expected:
+            raise ValueError(f"Expected CSV header {expected}, got {header}")
         for row in rows:
-            if len(row) != 3:
+            if len(row) != len(expected):
                 raise ValueError("Tick sample has the wrong number of fields")
             tick, nanos = map(int, row[:2])
             if nanos < 0 or (previous_tick is not None and tick != previous_tick + 1):
                 raise ValueError("Invalid tick duration or discontinuous tick numbers")
             previous_tick = tick
-            samples.append(TickSample(nanos, int(row[2])))
+            sample = TickSample(nanos, int(row[2]), tick, *map(int, row[3:]))
+            if not (
+                0 <= sample.queue_growths <= sample.movement_adds
+                and 0 <= sample.queue_peak <= 100
+                and bool(sample.queue_peak) == bool(sample.movement_adds)
+            ):
+                raise ValueError(f"Invalid movement counts at tick {tick}")
+            samples.append(sample)
     if len(samples) != expected_ticks:
         raise ValueError(f"Expected {expected_ticks} tick samples, got {len(samples)}")
     return sorted(samples, key=lambda tick: tick.nanos)
+
+
+def movement_summary(label: str, samples: list[TickSample]) -> str:
+    threshold = samples[ceil(len(samples) * 0.99) - 1].nanos
+    additions = sum(sample.movement_adds for sample in samples)
+    peak = max(sample.queue_peak for sample in samples)
+    growths = sum(sample.queue_growths for sample in samples)
+    slow_growths = sum(s.queue_growths for s in samples if s.nanos >= threshold)
+    return (
+        f"Movement {label}: {additions} adds, peak {peak}, {growths} growths, "
+        f"{slow_growths} at or above p99, longest tick {samples[-1].tick}"
+    )
 
 
 def sample_window(metrics: dict[str, object]) -> tuple[int, int]:
@@ -197,7 +226,8 @@ def tick_measurement(
     ticks = integer(metrics.get("ticks"), "ticks", minimum=1)
     if ticks != integer(manifest.get("measureTicks"), "measureTicks", minimum=1):
         raise ValueError(f"Probe measured {ticks} ticks instead of the planned count")
-    samples = read_tick_times(run.path / "taktbench-ticks.csv", ticks)
+    movement_queue = manifest.get("movementQueue") is True
+    samples = read_tick_times(run.path / "taktbench-ticks.csv", ticks, movement_queue)
     nanos = [sample.nanos for sample in samples]
     actions = read_actions(run.path / "taktbench-workload.json", scenario, ticks)
     if not scenario and any(count == 0 for count in actions.values()):
@@ -221,13 +251,26 @@ def tick_measurement(
     server_cpu = integer(metrics.get("serverCpuNanos"), "serverCpuNanos", minimum=-1)
     values.append(server_cpu / ticks / 1e6 if server_cpu >= 0 else None)
     wall = integer(metrics.get("wallNanos"), "wallNanos", minimum=1)
+    slow = tuple(sample for sample in samples if sample.nanos >= times[2])
+    movement: tuple[str, ...] = ()
+    if movement_queue:
+        warmup = read_tick_times(
+            run.path / "taktbench-warmup-ticks.csv",
+            integer(manifest.get("warmupTicks"), "warmupTicks", minimum=1),
+            movement_queue=True,
+        )
+        movement = (
+            movement_summary("warm-up", warmup),
+            movement_summary("measurement", samples),
+        )
     return Measurement(
         run,
         tuple(values),
         actions,
-        f"{ticks} ticks in {wall / 1e9:.2f} s",
+        f"{ticks} ticks in {wall / 1e9:.2f} s, {ticks * 1e9 / wall:.2f} TPS",
         sample_window(metrics),
-        tuple(samples[ceil(ticks * 0.99) - 1 :]),
+        slow,
+        movement,
     )
 
 
@@ -322,24 +365,21 @@ def jfr_summary(
         f"JFR ({scope}) heap after GC: {heap_text}; "
         f"GC pauses: {len(pauses)}, total {sum(pauses):.3f} ms, max {max_pause}"
     )
-    timed_ticks = [
-        (
-            sample.start_epoch_nanos / 1e6,
-            (sample.start_epoch_nanos + sample.nanos) / 1e6,
-        )
-        for sample in slow_ticks
-    ]
-    if timed_ticks:
-        overlaps = sum(
-            any(
-                start < pause_end and end > pause_start
+    if slow_ticks:
+        paused = [
+            sample
+            for sample in slow_ticks
+            if any(
+                sample.start_epoch_nanos / 1e6 < pause_end
+                and (sample.start_epoch_nanos + sample.nanos) / 1e6 > pause_start
                 for pause_start, pause_end in pause_windows
             )
-            for start, end in timed_ticks
-        )
+        ]
         summary += (
-            f" | GC overlap at or above p99 rank: {overlaps}/{len(timed_ticks)} ticks"
+            f" | GC overlap at or above p99: {len(paused)}/{len(slow_ticks)} ticks"
         )
+        if any(sample.queue_growths for sample in slow_ticks):
+            summary += f" | Growths on overlapping ticks: {sum(s.queue_growths for s in paused)}"
     return summary
 
 
@@ -412,6 +452,8 @@ def report(results: Path, tool: Path | None) -> int:
         measurements.append(measurement)
         print(f"{run.path.name} ({measurement.context})")
         print_values(columns, measurement.values)
+        for line in measurement.movement:
+            print("  " + line)
         print(
             "  Work: "
             + ", ".join(

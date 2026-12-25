@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterable
 
 EXTRA_SCENARIOS = ("hopper-transfer", "hopper-idle", "item-merging")
 HOPPER_CELLS = tuple((x, z) for x in range(-18, 22, 5) for z in range(-18, 22, 5))
-HOPPER_STACKS = 12
+HOPPER_STACKS = 24
 STACK_SIZE = 64
 HOPPER_STOCK = len(HOPPER_CELLS) * HOPPER_STACKS * STACK_SIZE
 HOPPER_OBJECTIVE = "tbs_hopper"
@@ -60,7 +60,7 @@ def hopper_banks(
     power = "redstone_block" if idle else "stone"
     enabled = "false" if idle else "true"
     hopper = f"minecraft:hopper[facing=east,enabled={enabled}]"
-    # Twelve stacks keep each lane supplied for the full benchmark at one item per eight ticks
+    # Each lane can transfer 1,200 items in 9,600 ticks. Leave stock for setup and probe boundaries
     contents = ",".join(
         f'{{Slot:{slot}b,id:"{HOPPER_ITEM}",count:{STACK_SIZE}}}'
         for slot in range(HOPPER_STACKS)
@@ -127,7 +127,8 @@ def merge_waves(
     # The drops land in separate clusters so distant sites cannot merge with each other
     wave = [
         f"summon minecraft:item {x + dx:.2f} {y + 0.25} {z + dz:.2f} "
-        '{Tags:["tbs_merge"],Motion:[0.0d,0.0d,0.0d],PickupDelay:40s,'
+        # A negative starting age extends the lifetime while keeping normal merging enabled
+        '{Tags:["tbs_merge"],Motion:[0.0d,0.0d,0.0d],Age:-6000s,PickupDelay:40s,'
         'Item:{id:"minecraft:netherrack",count:1}}'
         for x, z in MERGE_CELLS
         for dx in MERGE_OFFSETS

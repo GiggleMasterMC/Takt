@@ -11,6 +11,9 @@
 
 ## Compare builds under load
 
+Follow the [comparison rules](../../CONTRIBUTING.md#before-opening-a-pr). With two variants, `--repeats 2` runs
+A/B then B/A. Keep the four runs and their traces. Use shorter runs for checking the setup
+
 Start with a local [Fabric server](../server.md#install) with Carpet. Use separate directories for the source,
 fixture and output. The runner creates a fresh world and caps the heap at 8 GiB. Pick three CPU indexes on separate
 physical cores
@@ -28,10 +31,10 @@ python scripts/server_benchmark.py --java /jdk/bin/java --cpus 0,2,4 run \
 
 To compare the pack with and without Takt, copy the JAR to `/bench/takt.jar` and replace both `--variant` arguments
 with `--without-takt --variant takt=/bench/takt.jar`. The runner starts `control` with the probe and no Takt JAR.
-Use an even repeat count so each variant runs first equally often
 
-The mixed workload targets 20 TPS by default. Compare p99 and the longest tick against the 50 ms budget. Add `--sprint` to
-measure uncapped TPS. Background workers get less wall time between ticks. Use a new output directory for each mode
+Mixed and stress workloads target 20 TPS by default. Compare p99 and the longest tick against the 50 ms budget.
+Add `--sprint` to measure uncapped TPS. Background workers get less wall time between ticks. Use a new output
+directory for each mode
 
 Set per-variant switches with `--variant-config takt=/bench/takt.properties`. For the performance baseline, set
 `rule.netherfarm=false` and leave the default patches enabled. Each run starts from the same verified world and mod
@@ -50,6 +53,9 @@ For fresh chunk generation, install Chunky and use `--workload worldgen`. Pick a
 the mixed workload area and a separate output directory. Worldgen reports elapsed time and processed chunks separately
 
 ## Run a stress scenario
+
+The stress runner supports 7,200 warm-up ticks and 2,400 measured ticks. It checks populations and item counts at
+setup, after warm-up and at the end. Use shorter runs to check a new setup
 
 Use the same verified fixture. The runner builds an arena above prepared Overworld chunks and spawns entities in each
 run's copy. Only the bridge scenarios need a Carpet player to lure cows with wheat
@@ -71,8 +77,9 @@ python scripts/server_benchmark.py --java /jdk/bin/java --cpus 0,2,4 run \
   --fixture /bench/fixture --output /bench/item-stress \
   --probe build/libs/takt-benchmark-probe.jar \
   --workload stress --scenario moving-drops \
-  --variant A=/bench/control.jar --variant B=/bench/candidate.jar \
-  --warmup 1200 --ticks 2400 --repeats 2 --jfr
+  --variant A=/bench/takt.jar --variant B=/bench/takt.jar \
+  --variant-config A=/bench/queue-off.properties --variant-config B=/bench/queue-on.properties \
+  --warmup 7200 --ticks 2400 --repeats 2 --sprint --jfr --movement-queue
 ```
 
 The report compares populations before and after the sample. It counts crossings, distinct cows that crossed, hopper
@@ -82,5 +89,19 @@ transfers and merges. Fixed drop populations use Vanilla’s special pickup dela
 Each water channel returns drops to the same lane after the dry runout. The report counts passes, moving items and
 changes in item units or entity counts. Recycling commands run inside the sample
 
-Placements are fixed. Compare actual AI, falls and item movement across runs. Keep warm-up and measurement within 5,400
-ticks total so the drops and timed fire setup stay active
+Keep the combined duration within 9,600 ticks. Fixed drops use unlimited lifetime. Merge waves start at age -6,000
+so the items can still merge. Each hopper starts with 24 stacks in its supply barrel. Fire and regeneration last
+12,000 ticks
+
+## Trace movement queues
+
+For the example above, put `mixin.entitymovement=false` in A and `mixin.entitymovement=true` in B. Keep the remaining
+settings identical. Run both orders again without `--movement-queue` when comparing throughput
+
+The optional probe reads the actual backing array length after each movement on Java 25. It tracks capacity across
+clears and records additions, peak queue size and growths per server tick. The first addition establishes the initial
+capacity. The runner opens `java.util` only for this trace
+
+Read `taktbench-warmup-ticks.csv` and `taktbench-ticks.csv` separately. The report counts growths on ticks at or above
+p99 in each window. With `--jfr`, check which slow measurement ticks also overlap a GC pause. Inspect those ticks
+and the preceding work before attributing a spike to queue growth

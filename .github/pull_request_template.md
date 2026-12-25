@@ -27,7 +27,7 @@ Include in-game checks, reloads or GameTests where relevant -->
 ## A/B results
 
 <!-- Perf PRs only. Drop this section for other changes. Use the same starting world and workload.
-Include both run orders and link the raw results -->
+Run A/B and B/A with 7,200 warm-up ticks and 2,400 measured ticks per JVM. Link all four runs -->
 
 | Metric                      | Before | After |
 | --------------------------- | ------ | ----- |
@@ -37,5 +37,5 @@ Include both run orders and link the raw results -->
 | Allocations / memory use    |        |       |
 | GC pauses                   |        |       |
 
-<!-- Did the slowest ticks get worse? Line up the same event in both traces.
-What caused the spike, and what did the rerun show? -->
+<!-- Which events lined up with the slowest ticks? What did the rerun confirm or rule out?
+Include unresolved spikes and link the traces -->

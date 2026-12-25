@@ -69,6 +69,7 @@ class Arguments(argparse.Namespace):
     jfr: bool
     spark: bool
     sprint: bool
+    movement_queue: bool
     workload: str
     scenario: str | None
     dimension: str
@@ -224,9 +225,14 @@ def pinned_process(cpus: tuple[int, ...]) -> Generator[None]:
 @contextmanager
 def server(args: Arguments, directory: Path) -> Generator[Console]:
     apply_local_settings(directory)
+    options: list[str] = list(JVM)
+    if args.movement_queue:
+        options.extend(
+            ("--add-opens=java.base/java.util=ALL-UNNAMED", "-Dtaktbench.movement=true")
+        )
     with local_server(
         directory,
-        (args.java, *JVM, "-jar", "fabric-server-launcher.jar", "nogui"),
+        (args.java, *options, "-jar", "fabric-server-launcher.jar", "nogui"),
         "bench-console.log",
         startup_timeout=180,
         launch_context=pinned_process(args.cpus),
@@ -373,10 +379,8 @@ def spawn_stress(console: Console, scenario: str) -> dict[str, int]:
 
 
 def probe_ticks(console: Console, ticks: int, sprint: bool) -> None:
-    if sprint:
-        # Keep the probe's arming tick and the final sample inside the sprint
-        console.send(f"tick sprint {ticks + 2}")
-    console.command(f"taktbench start {ticks}", r"TAKT_BENCH_STARTED", 15)
+    mode = "sprint" if sprint else "start"
+    console.command(f"taktbench {mode} {ticks}", r"TAKT_BENCH_STARTED", 15)
     outcome = console.expect(r"TAKT_BENCH_(DONE|FAILED)", max(60, ticks / 8 + 30))
     if outcome[1] != "DONE":
         raise RuntimeError(f"The tick probe failed, see {console.log}")
@@ -439,6 +443,10 @@ def execute_workload(args: Arguments, directory: Path) -> None:
             sample = work_counts
         if args.probe:
             probe_ticks(console, args.warmup, args.sprint)
+            if args.movement_queue:
+                (directory / "taktbench-ticks.csv").rename(
+                    directory / "taktbench-warmup-ticks.csv"
+                )
         else:
             # Smoke mode checks in-world actions before the independent tick probe is installed
             sleep(args.warmup / 20)
@@ -527,8 +535,12 @@ def run(args: Arguments) -> None:
         and (args.repeats != 1 or len(variants) != 1)
     ):
         raise ValueError("The tick probe is required for measured comparisons")
-    if args.sprint and (not args.probe or args.workload != "mixed"):
-        raise ValueError("--sprint requires the mixed workload and a tick probe")
+    if (args.sprint or args.movement_queue) and (
+        not args.probe or args.workload == "worldgen"
+    ):
+        raise ValueError(
+            "Sprint and movement tracing require a tick probe and a mixed or stress workload"
+        )
     if args.scenario and args.workload != "stress":
         raise ValueError("--scenario requires --workload stress")
     if args.workload == "stress":
@@ -607,6 +619,7 @@ def run(args: Arguments) -> None:
             "probe": digest(probe) if probe else None,
             "spark": args.spark,
             "sprint": args.sprint,
+            "movementQueue": args.movement_queue,
             "jfr": args.jfr,
             **(
                 {
@@ -626,6 +639,7 @@ def run(args: Arguments) -> None:
             if jar is not None:
                 shutil.copy2(jar, target / "mods/takt.jar")
             if name in configs:
+                (target / "config").mkdir(exist_ok=True)
                 shutil.copy2(configs[name], target / "config/takt.properties")
             if probe:
                 shutil.copy2(probe, target / "mods/takt-benchmark-probe.jar")
@@ -689,7 +703,7 @@ def main() -> None:
         required=True,
         help="New directory for the sealed benchmark fixture",
     )
-    setup.set_defaults(action=prepare)
+    setup.set_defaults(action=prepare, movement_queue=False)
     bench = commands.add_parser(
         "run",
         help="Measure versions sequentially, resetting the same world before each run",
@@ -735,7 +749,7 @@ def main() -> None:
         help="Takt benchmark probe JAR. Omit only for a one-variant smoke run",
     )
     bench.add_argument(
-        "--warmup", type=positive_int, default=1200, help="Warm-up ticks"
+        "--warmup", type=positive_int, default=7200, help="Warm-up ticks"
     )
     bench.add_argument(
         "--ticks", type=positive_int, default=2400, help="Measured ticks"
@@ -743,7 +757,7 @@ def main() -> None:
     bench.add_argument(
         "--repeats",
         type=positive_int,
-        default=3,
+        default=2,
         help="Runs per variant, rotating order each round",
     )
     bench.add_argument(
@@ -757,7 +771,12 @@ def main() -> None:
         help="Save a local Spark execution profile for each measurement",
     )
     bench.add_argument(
-        "--sprint", action="store_true", help="Run mixed workload ticks without pacing"
+        "--sprint", action="store_true", help="Run mixed or stress ticks without pacing"
+    )
+    bench.add_argument(
+        "--movement-queue",
+        action="store_true",
+        help="Trace movement queue occupancy and growth per tick",
     )
     bench.set_defaults(action=run)
     args = parser.parse_args(namespace=Arguments())
