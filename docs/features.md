@@ -39,5 +39,8 @@ Set the feature ID in `config/takt.properties` and restart. Use `/takt status` t
 - `mixin.structurebounds` (On by default)
   Use verified template dimensions when loading saved jigsaw pieces
 
+- `mixin.watercurrent` (Off by default)
+  Read straight water currents for dropped items from one loaded section
+
 - `rule.netherfarm` (Off by default)
   Limit natural monster spawns below active farm stations

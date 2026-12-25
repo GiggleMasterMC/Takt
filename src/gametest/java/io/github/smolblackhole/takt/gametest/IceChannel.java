@@ -12,6 +12,19 @@ import net.minecraft.world.phys.Vec3;
 final class IceChannel {
     private IceChannel() {}
 
+    static BlockPos interiorCell(GameTestHelper helper) {
+        var origin = helper.absolutePos(BlockPos.ZERO);
+        return new BlockPos(localCell(origin.getX()), 1, localCell(origin.getZ()));
+    }
+
+    private static int localCell(int origin) {
+        int local = (origin + 2) & 15;
+        if (local == 0) {
+            return 3;
+        }
+        return local == 15 ? 1 : 2;
+    }
+
     static void buildEastbound(GameTestHelper helper, BlockPos start, int endX, Block southWall) {
         for (int x = start.getX(); x <= endX; x++) {
             var cell = new BlockPos(x, start.getY(), start.getZ());

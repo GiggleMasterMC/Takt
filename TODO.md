@@ -28,9 +28,10 @@
       a moving piston and a boat entering and leaving the drop's box
 - [x] Compare the [section shortcut](docs/experiments/item-transport.md#resting-item-block-sweeps) in both orders.
       The palette and counter paths each reduced server CPU and allocation against their own controls
-- [ ] Check whether drops in a straight water channel keep their spacing. Count consecutive ticks with the same
-      displacement and how often collisions, hoppers, players or chunk boundaries require individual positions.
-      If runs are long enough, compare a shared offset against per-item movement. Check pickup, merging and reload
+- [x] Check [spacing and water currents](docs/experiments/item-transport.md#spacing-and-water-currents) in a
+      straight channel. Keep individual positions and leave the flow shortcut off by default
+- [x] Align the five-tick return phase in the [water sprint](docs/experiments/item-transport.md#spacing-and-water-currents).
+      Both variants returned 55,296 drops. Keep `mixin.watercurrent` opt-in until the gain holds in both orders
 - [ ] Check how often mobs share a path segment. Test reuse only if navigation rules, goals and block changes
       allow the same route. Compare path results and cost per search
 - [x] Compare [block contacts](docs/experiments/entity-ticks.md#block-contacts-in-the-full-pack) in both orders.

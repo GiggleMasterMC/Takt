@@ -15,7 +15,7 @@ import net.minecraft.world.phys.Vec3;
 public final class RestingItemGameTests {
     @GameTest(maxTicks = 400)
     public void placingABlockInvalidatesTheRestingDropCheck(GameTestHelper helper) {
-        var cell = clearCell(helper);
+        var cell = IceChannel.interiorCell(helper);
         var drop = restOnFloor(helper, cell);
         var level = helper.getLevel();
         helper.startSequence()
@@ -50,7 +50,7 @@ public final class RestingItemGameTests {
     @GameTest
     public void sectionEdgesKeepTheAdjacentSweep(GameTestHelper helper) {
         var level = helper.getLevel();
-        var drop = restOnFloor(helper, clearCell(helper));
+        var drop = restOnFloor(helper, IceChannel.interiorCell(helper));
         var origin = helper.absolutePos(BlockPos.ZERO);
         var corner =
                 new BlockPos(origin.getX() & ~15, (origin.getY() & ~15) + 16, origin.getZ() & ~15);
@@ -88,7 +88,7 @@ public final class RestingItemGameTests {
 
     @GameTest
     public void movingPistonChangesShapeWithoutReplacingTheBlock(GameTestHelper helper) {
-        var cell = clearCell(helper);
+        var cell = IceChannel.interiorCell(helper);
         var drop = restOnFloor(helper, cell);
         var level = helper.getLevel();
         var pos = helper.absolutePos(cell.east());
@@ -116,7 +116,7 @@ public final class RestingItemGameTests {
 
     @GameTest
     public void movingBoatStillCollidesWithAStationaryDrop(GameTestHelper helper) {
-        var cell = clearCell(helper);
+        var cell = IceChannel.interiorCell(helper);
         var drop = restOnFloor(helper, cell);
         var level = helper.getLevel();
         var box = drop.getBoundingBox().deflate(1.0E-7);
@@ -134,25 +134,11 @@ public final class RestingItemGameTests {
         helper.succeed();
     }
 
-    private static BlockPos clearCell(GameTestHelper helper) {
-        var origin = helper.absolutePos(BlockPos.ZERO);
-        // Keep the entire sweep inside a section even when the test starts on a chunk border
-        return new BlockPos(localCell(origin.getX()), 1, localCell(origin.getZ()));
-    }
-
     private static ItemEntity restOnFloor(GameTestHelper helper, BlockPos cell) {
         helper.setBlock(cell.below(), Blocks.STONE);
         helper.setBlock(cell, Blocks.AIR);
         var drop = IceChannel.dropNetherrack(helper, Vec3.atBottomCenterOf(cell), 1);
         drop.setOnGround(true);
         return drop;
-    }
-
-    private static int localCell(int origin) {
-        int local = (origin + 2) & 15;
-        if (local == 0) {
-            return 3;
-        }
-        return local == 15 ? 1 : 2;
     }
 }

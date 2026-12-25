@@ -28,6 +28,55 @@ Both pairs lowered allocation and tick tails. Sampled long-array allocation in t
 saved 0.61 MB/tick in water, but p99 rose from 15.71 to 16.89 ms and flock p95 from 4.03 to 4.31 ms. Both variants
 remain archived
 
+## Spacing and water currents
+
+We recorded 160 ticks with 2,304 drops in 288 straight channels. After the first 60 ticks, we compared adjacent
+items in the same lane when both remained in the water. We excluded returns to the source. None of the 126,720
+pair observations kept the exact spacing. With a tolerance of 0.001 block, 30% matched for at most ten ticks
+in a row. The scenario disables merging and pickup
+
+All 155,808 in-water movements changed the vertical position. The current vector depends on the surrounding
+blocks, while the push also depends on immersion depth and velocity. Minecraft checks fluid interaction before
+and after moving the item. In 100 steady ticks, the probe counted 477,216 flow lookups at 132,480 distinct
+block and tick combinations
+
+The `mixin.watercurrent` prototype reads the four neighbours in one loaded section. Two matching water
+states or two matching walls that block fluid flow cancel on one axis. When both neighbours on the other
+axis are water, the level difference gives the direction. The regular calculation handles falling water,
+diagonal currents, open edges and chunk boundaries
+
+The first version required water on all four sides and missed every lookup in the glass channels. Accounting
+for the walls reduced calls to `FluidState.getFlow` to 153,900 in the same 100-tick window. The first
+implementation allocated extra MixinExtras local references, so we tested a direct redirect at the call site
+
+The direct version matched the original vector on all 323,316 shortcut hits out of 477,216 calls.
+The [full pack](../benchmarks/mod-versions.md#full-pack) ran 480 warm-up and 360 measured ticks uncapped
+per JVM. All runs retained 2,304 moving items. The control recorded 55,296 returns and the direct version
+recorded 56,160. The return function runs every five ticks, so the two windows covered different work
+
+| Variant | TPS | Server CPU ms/tick | Server MB/tick | p99 ms | Returns |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Control | 138.07 | 6.64 | 8.43 | 13.44 | 55,296 |
+| Four water neighbours | 136.48 | 6.90 | 8.73 | 14.71 | 56,160 |
+| Glass walls with WrapOperation | 146.31 | 6.60 | 9.15 | 13.90 | 55,296 |
+| Glass walls with Redirect | 145.74 | 6.21 | 8.11 | 14.00 | 56,160 |
+
+### Synchronized returns
+
+The runner froze the world before spawning the drops. Both runs started at elapsed game tick zero and
+reached ticks 481 and 842 at the two sprint boundaries. Each sprint had one extra transition tick outside
+the measurement. Neither transition coincided with a return. Both runs measured 360 ticks with 72 scheduled
+returns, 55,296 returned drops and all 2,304 items moving at both boundaries
+
+| Variant | TPS | Server CPU ms/tick | Server MB/tick | p99 ms | Max ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Control | 150.46 | 6.21 | 8.52 | 12.42 | 28.38 |
+| Direct shortcut | 155.63 | 5.73 | 8.61 | 11.01 | 38.10 |
+
+Server CPU fell by 7.8% and throughput rose by 3.4%. Server allocation rose by 1.0%. The longest ticks
+overlapped GC pauses of 20.42 and 31.22 ms respectively. The longest ticks outside GC fell from 12.92 to
+11.01 ms. Keep the shortcut opt-in pending a reverse comparison
+
 ## Item merge queries in dense and spread drops
 
 Both layouts added 5,184 single drops over 960 measured ticks after 600 warm-up ticks and retained all 8,640 item units.
