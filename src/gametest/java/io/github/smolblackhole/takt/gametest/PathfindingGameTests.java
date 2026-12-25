@@ -26,6 +26,46 @@ public final class PathfindingGameTests {
         new Detour(helper).run();
     }
 
+    @GameTest
+    public void equivalentMobFixturesChooseTheSameSeededRoute(GameTestHelper helper) {
+        buildPen(helper);
+        var first = spawnCow(helper);
+        var second = spawnCow(helper);
+        helper.startSequence()
+                .thenWaitUntil(
+                        () ->
+                                helper.assertTrue(
+                                        first.onGround() && second.onGround(),
+                                        "Both cows stand on the floor"))
+                .thenExecute(() -> compareRoutes(helper, first, second))
+                .thenSucceed();
+    }
+
+    private static Cow spawnCow(GameTestHelper helper) {
+        var cow = helper.spawn(EntityTypes.COW, START);
+        cow.removeAllGoals(goal -> true);
+        return cow;
+    }
+
+    private static void compareRoutes(GameTestHelper helper, Cow first, Cow second) {
+        var target = helper.absolutePos(DESTINATION);
+        first.getRandom().setSeed(41_209L);
+        second.getRandom().setSeed(41_209L);
+        var firstPath = first.getNavigation().createPath(target, 0);
+        var secondPath = second.getNavigation().createPath(target, 0);
+        helper.assertTrue(firstPath != null && firstPath.canReach(), "First route reaches target");
+        helper.assertTrue(
+                secondPath != null && secondPath.canReach(), "Second route reaches target");
+        helper.assertValueEqual(
+                secondPath.getNodeCount(), firstPath.getNodeCount(), "Route node count parity");
+        for (int index = 0; index < firstPath.getNodeCount(); index++) {
+            helper.assertValueEqual(
+                    secondPath.getNode(index).asBlockPos(),
+                    firstPath.getNode(index).asBlockPos(),
+                    "Seeded route node parity at index " + index);
+        }
+    }
+
     private static final class Detour {
         private final GameTestHelper test;
         private final Cow cow;
@@ -37,8 +77,7 @@ public final class PathfindingGameTests {
 
         Detour(GameTestHelper test) {
             this.test = test;
-            cow = test.spawn(EntityTypes.COW, START);
-            cow.removeAllGoals(goal -> true);
+            cow = spawnCow(test);
             target = test.absolutePos(DESTINATION);
             shortPassage = test.absolutePos(SHORT_PASSAGE);
             detour = test.absolutePos(DETOUR_PASSAGE);

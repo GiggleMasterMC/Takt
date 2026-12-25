@@ -11,6 +11,13 @@
 
 - [x] Remove the temporary file after a failed player write. The smoke tests verified the current save and backup
       byte for byte and checked the retry at the autosave deadline
+- [x] Support uncapped stress runs with 7,200 warm-up and 2,400 measured ticks. Check fixture counts at each boundary
+- [x] Add [queue tracing](docs/benchmarks/README.md#trace-movement-queues) and GameTests for movement folding, seeded
+      spawning, pathfinding, portal creation and 64 concurrent hopper lanes. Compare indexed and linear box checks
+- [ ] Start with `mixin.entitymovement`. Check growth in both windows against slow ticks and GC pauses. Compare
+      `mixin.blockcontacts` next, then autosave, portals and structure bounds in their own workloads
+- [ ] Apply the [comparison rules](CONTRIBUTING.md#before-opening-a-pr) to each patch. Investigate outliers and
+      repeat both orders after a fix. Wait for approval before starting benchmarks
 - [ ] Review startup, config, the public API, extensions and commands. Flatten builders and callbacks. Check permissions
       and ownership of mutable state
 - [ ] Review each optimization, integration and rule with its mixins. Trace how state is created, used and released.

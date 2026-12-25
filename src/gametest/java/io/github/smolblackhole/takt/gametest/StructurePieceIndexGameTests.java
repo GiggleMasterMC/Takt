@@ -15,6 +15,7 @@ public final class StructurePieceIndexGameTests {
     @GameTest
     public void largeJigsawChecksTheSameBlocksAsTheLinearSearch(GameTestHelper helper) {
         var fixture = new JigsawFixture(helper.getLevel());
+        var checks = new JigsawFixture.BoxChecks();
         var random = new Random(91812);
         var pieces = new ArrayList<StructurePiece>();
         for (int i = 0; i < 700; i++) {
@@ -29,7 +30,7 @@ public final class StructurePieceIndexGameTests {
                             x + random.nextInt(19),
                             y + random.nextInt(12),
                             z + random.nextInt(19));
-            pieces.add(fixture.piece(box));
+            pieces.add(fixture.piece(box, checks));
         }
 
         var start = fixture.village(pieces);
@@ -37,15 +38,34 @@ public final class StructurePieceIndexGameTests {
                 ((StructurePieceIndex.Source) (Object) start).takt$pieceIndex() != null,
                 "The fixture must exercise the index");
         var pos = new BlockPos.MutableBlockPos();
+        long linearChecks = 0;
+        long indexedChecks = 0;
         for (int i = 0; i < 4_000; i++) {
             pos.set(random.nextInt(-112, 120), random.nextInt(-8, 80), random.nextInt(-112, 120));
-            assertPieceMatch(helper, start, pos);
+            var work = assertPieceMatch(helper, start, pos, checks);
+            linearChecks += work.linearChecks();
+            indexedChecks += work.indexedChecks();
         }
         for (var piece : pieces) {
             var box = piece.getBoundingBox();
-            assertPieceMatch(helper, start, pos.set(box.minX(), box.minY(), box.minZ()));
-            assertPieceMatch(helper, start, pos.set(box.maxX(), box.maxY(), box.maxZ()));
+            var minimum =
+                    assertPieceMatch(
+                            helper, start, pos.set(box.minX(), box.minY(), box.minZ()), checks);
+            linearChecks += minimum.linearChecks();
+            indexedChecks += minimum.indexedChecks();
+            var maximum =
+                    assertPieceMatch(
+                            helper, start, pos.set(box.maxX(), box.maxY(), box.maxZ()), checks);
+            linearChecks += maximum.linearChecks();
+            indexedChecks += maximum.indexedChecks();
         }
+        helper.assertTrue(linearChecks > 0, "The baseline must inspect structure-piece boxes");
+        helper.assertTrue(
+                indexedChecks * 4 < linearChecks,
+                "The index must reduce box checks by at least 75%: "
+                        + indexedChecks
+                        + " / "
+                        + linearChecks);
         helper.succeed();
     }
 
@@ -74,12 +94,23 @@ public final class StructurePieceIndexGameTests {
         helper.succeed();
     }
 
-    private static void assertPieceMatch(
-            GameTestHelper helper, StructureStart start, BlockPos pos) {
+    private static Work assertPieceMatch(
+            GameTestHelper helper,
+            StructureStart start,
+            BlockPos pos,
+            JigsawFixture.BoxChecks checks) {
         var manager = helper.getLevel().structureManager();
+        checks.reset();
         boolean linear = manager.structureHasPieceAt(pos.getX(), pos.getY(), pos.getZ(), start);
+        int linearChecks = checks.count();
+        checks.reset();
+        boolean indexed = manager.structureHasPieceAt(pos, start);
+        int indexedChecks = checks.count();
         helper.assertTrue(
-                manager.structureHasPieceAt(pos, start) == linear,
+                indexed == linear,
                 "Structure piece result differs from the linear search at " + pos);
+        return new Work(linearChecks, indexedChecks);
     }
+
+    private record Work(int linearChecks, int indexedChecks) {}
 }

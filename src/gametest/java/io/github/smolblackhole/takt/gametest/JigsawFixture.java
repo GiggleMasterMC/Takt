@@ -17,13 +17,18 @@ import net.minecraft.world.level.levelgen.structure.templatesystem.LiquidSetting
 
 record JigsawFixture(ServerLevel level) {
     StructurePiece piece(BoundingBox box) {
+        return piece(box, null);
+    }
+
+    StructurePiece piece(BoundingBox box, BoxChecks checks) {
+        var trackedBox = checks == null ? box : new CountingBox(box, checks);
         return new PoolElementStructurePiece(
                 level.getServer().getStructureTemplateManager(),
                 EmptyPoolElement.INSTANCE,
                 new BlockPos(box.minX(), box.minY(), box.minZ()),
                 0,
                 Rotation.NONE,
-                box,
+                trackedBox,
                 LiquidSettings.IGNORE_WATERLOGGING);
     }
 
@@ -34,5 +39,36 @@ record JigsawFixture(ServerLevel level) {
                         .getOrThrow(BuiltinStructures.VILLAGE_PLAINS)
                         .value();
         return new StructureStart(village, new ChunkPos(0, 0), 0, new PiecesContainer(pieces));
+    }
+
+    static final class BoxChecks {
+        private int count;
+
+        void record() {
+            count++;
+        }
+
+        int count() {
+            return count;
+        }
+
+        void reset() {
+            count = 0;
+        }
+    }
+
+    private static final class CountingBox extends BoundingBox {
+        private final BoxChecks checks;
+
+        CountingBox(BoundingBox box, BoxChecks checks) {
+            super(box.minX(), box.minY(), box.minZ(), box.maxX(), box.maxY(), box.maxZ());
+            this.checks = checks;
+        }
+
+        @Override
+        public boolean isInside(int x, int y, int z) {
+            checks.record();
+            return super.isInside(x, y, z);
+        }
     }
 }

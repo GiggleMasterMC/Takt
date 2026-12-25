@@ -42,7 +42,9 @@ Use one sequence per scenario. Keep shared setup in fixtures and expected result
 for a condition that may take several ticks. Minecraft can run the next step on the same tick after a failed
 `thenExecute` assertion, so check prerequisites before creating objects that later steps need
 
-See [item transport](experiments/item-transport.md#sorter-checks) for the sorter cases
+See [item transport](experiments/item-transport.md#sorter-checks) for the sorter cases. The transport stress test
+uses a 64 by 64 block arena with 16 regions, 400 chickens and 64 water channels. Check each hopper's stack size,
+the flock count and whether any drops remain
 
 ## Run a local server smoke test
 
