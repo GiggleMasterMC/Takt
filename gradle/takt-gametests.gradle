@@ -1,0 +1,47 @@
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+import java.lang.classfile.Attributes
+import java.lang.classfile.ClassFile
+import java.nio.file.Files
+
+def gameTests = sourceSets.gametest
+def compiledClasses = gameTests.output.classesDirs.asFileTree.matching {
+    include '**/*.class'
+}
+def annotation = 'Lnet/fabricmc/fabric/api/gametest/v1/GameTest;'
+def template = layout.projectDirectory.file('src/gametest/templates/fabric.mod.json')
+def descriptor = layout.buildDirectory.file('generated/takt-gametests/fabric.mod.json')
+
+def generateGameTestRegistration = tasks.register('generateGameTestRegistration') {
+    dependsOn tasks.named(gameTests.compileJavaTaskName)
+    inputs.files(compiledClasses).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(template).withPathSensitivity(PathSensitivity.RELATIVE)
+    outputs.file(descriptor)
+
+    doLast {
+        def parser = ClassFile.of()
+        def testClasses = []
+        for (def file : compiledClasses.files) {
+            def model = parser.parse(file.toPath())
+            def hasTest = model.methods().any { method ->
+                def annotations = method.findAttribute(Attributes.runtimeVisibleAnnotations())
+                annotations.isPresent() && annotations.get().annotations().any {
+                    it.className().stringValue() == annotation
+                }
+            }
+            if (hasTest) {
+                testClasses.add(model.thisClass().asInternalName().replace('/', '.'))
+            }
+        }
+
+        def metadata = new JsonSlurper().parse(template.asFile, 'UTF-8')
+        metadata.entrypoints['fabric-gametest'] = testClasses.sort()
+        def output = descriptor.get().asFile
+        Files.createDirectories(output.parentFile.toPath())
+        output.setText(JsonOutput.prettyPrint(JsonOutput.toJson(metadata)) + '\n', 'UTF-8')
+    }
+}
+
+tasks.named(gameTests.processResourcesTaskName) {
+    from(generateGameTestRegistration)
+}

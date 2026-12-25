@@ -1,0 +1,267 @@
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+import groovy.text.SimpleTemplateEngine
+import java.lang.classfile.Attributes
+import java.lang.classfile.ClassFile
+import java.lang.reflect.AccessFlag
+import java.nio.file.Files
+
+def basePackage = 'io.github.smolblackhole.takt'
+def featureKinds = [
+    MixinOption: [root: "${basePackage}.features", prefix: 'mixin.'],
+    Integration: [root: "${basePackage}.integrations", prefix: 'integration.'],
+    Rule: [root: "${basePackage}.rules", prefix: 'rule.'],
+]
+def packagePath = basePackage.replace('.', '/')
+def extensionInterface = packagePath + '/api/TaktExtension'
+def annotationPrefix = 'L' + packagePath + '/config/'
+def compiledClasses = sourceSets.main.output.classesDirs.asFileTree.matching {
+    include packagePath + '/**/*.class'
+}
+def template = layout.projectDirectory.file('src/main/templates/fabric.mod.json')
+def resources = layout.buildDirectory.dir('generated/takt-registration')
+def modProperties = [
+    version: project.version.toString(),
+    minecraftVersion: minecraftVersion,
+    fabricLoaderVersion: fabricLoaderVersion,
+]
+
+def readClasses = { files ->
+    def parser = ClassFile.of()
+    return files.collect { file ->
+        def model = parser.parse(file.toPath())
+        def annotations = model.findAttribute(Attributes.runtimeInvisibleAnnotations())
+            .orElse(null)
+        [
+            file: file,
+            name: model.thisClass().asInternalName().replace('/', '.'),
+            model: model,
+            annotations: annotations?.annotations()?.collectEntries {
+                [(it.className().stringValue()): it.elements().collectEntries { element ->
+                    [(element.name().stringValue()): element.value()]
+                }]
+            } ?: [:],
+        ]
+    }.sort { it.name }
+
+}
+
+def discoverFeatures = { classes ->
+    def groups = [:]
+    def owners = [:]
+    classes.findAll { it.name.endsWith('.package-info') }.each { info ->
+        def namespace = info.name.substring(0, info.name.lastIndexOf('.'))
+        def declarations = featureKinds.keySet().findAll { name ->
+            info.annotations.containsKey(annotationPrefix + name + ';')
+        }
+        if (declarations.isEmpty()) {
+            return
+        }
+        if (declarations.size() > 1) {
+            throw new GradleException("Conflicting feature declarations on ${namespace}: ${declarations}")
+        }
+
+        def kind = declarations.first()
+        def declaration = info.annotations[annotationPrefix + kind + ';']
+        def root = featureKinds[kind].root
+        def name = namespace.startsWith(root + '.')
+            ? namespace.substring(root.length() + 1)
+            : ''
+        if (name.isEmpty() || name.contains('.')) {
+            throw new GradleException(
+                "@${kind} belongs on an immediate package under ${root}: ${namespace}"
+            )
+        }
+        def id = featureKinds[kind].prefix + name
+        if (owners.containsKey(id)) {
+            throw new GradleException(
+                "Duplicate feature ID ${id} in ${owners[id]} and ${info.file}"
+            )
+        }
+        owners[id] = info.file
+
+        def requiredMods = []
+        if (kind == 'Integration') {
+            requiredMods.add(declaration.modId.stringValue())
+            declaration.requires?.values()?.each { requiredMods.add(it.stringValue()) }
+        }
+        groups[namespace] = [
+            id: id,
+            description: declaration.description.stringValue(),
+            enabledByDefault: kind != 'Rule' &&
+                (!declaration.containsKey('enabledByDefault') || declaration.enabledByDefault.booleanValue()),
+            settingsLoader: declaration.settings?.classSymbol()?.descriptorString()
+                ?.replace('/', '.')?.replaceFirst(/^L(.*);$/, '$1'),
+            requiredMods: requiredMods,
+            mixinPackage: namespace + '.mixins',
+            mixins: [],
+            extensions: [],
+        ]
+    }
+
+    return groups
+}
+
+def assignClasses = { classes, groups ->
+    classes.each { candidate ->
+        def isMixin = candidate.annotations.containsKey('Lorg/spongepowered/asm/mixin/Mixin;')
+        def model = candidate.model
+        def isExtension = model.interfaces().any { it.asInternalName() == extensionInterface }
+        if (!isMixin && !isExtension) {
+            return
+        }
+        def owner = groups.keySet().find { candidate.name.startsWith(it + '.') }
+        def group = groups[owner]
+        if (isMixin) {
+            if (group == null || !candidate.name.startsWith(group.mixinPackage + '.')) {
+                throw new GradleException(
+                    "Unassigned mixin ${candidate.name}. " +
+                        "Place it in the mixins package of a declared feature, integration or rule"
+                )
+            }
+            group.mixins.add(candidate.name)
+        }
+        if (isExtension) {
+            if (group == null) {
+                throw new GradleException(
+                    "Takt extension ${candidate.name} " +
+                        "needs a declared feature, integration or rule package"
+                )
+            }
+            def publicConstructor = model.methods().any {
+                it.methodName().stringValue() == '<init>' &&
+                    it.methodType().stringValue() == '()V' &&
+                    it.flags().has(AccessFlag.PUBLIC)
+            }
+            if (model.flags().has(AccessFlag.ABSTRACT) ||
+                !model.flags().has(AccessFlag.PUBLIC) ||
+                !publicConstructor ||
+                candidate.name.startsWith(group.mixinPackage + '.')) {
+                throw new GradleException(
+                    "Takt extension ${candidate.name} must be a public concrete class " +
+                        "outside the mixins package with a public no-argument constructor"
+                )
+            }
+            group.extensions.add(candidate.name)
+        }
+    }
+
+}
+
+def generateTaktRegistration = tasks.register('generateTaktRegistration') {
+    dependsOn tasks.named('compileJava')
+    inputs.files(compiledClasses).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(template).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.properties(modProperties)
+    outputs.dir(resources)
+
+    doLast {
+        def classes = readClasses(compiledClasses.files)
+        def groups = discoverFeatures(classes)
+        assignClasses(classes, groups)
+        def features = groups.values().sort { it.id }
+        def configurations = [:]
+        features.findAll { !it.mixins.isEmpty() }.each { group ->
+            def name = "takt.${group.id}.mixins.json".toString()
+            configurations[name] = [
+                required: true,
+                package: group.mixinPackage,
+                plugin: basePackage + '.config.TaktMixinPlugin',
+                injectors: [defaultRequire: 1],
+            ]
+        }
+        def descriptor = new SimpleTemplateEngine()
+            .createTemplate(template.asFile)
+            .make(modProperties)
+            .toString()
+        def metadata = new JsonSlurper().parseText(descriptor)
+        metadata.entrypoints['takt:extension'] = features.collectMany { it.extensions }.sort()
+        metadata.mixins = configurations.keySet().sort()
+        metadata.suggests = features.collectMany { it.requiredMods }
+            .sort()
+            .collectEntries { [(it): '*'] }
+
+        def directory = resources.get().asFile
+        Files.createDirectories(directory.toPath())
+        directory.eachFileMatch(~/takt(?:\..+)?\.mixins\.json/) { file ->
+            if (file.isFile()) {
+                Files.delete(file.toPath())
+            }
+        }
+        ([
+            'fabric.mod.json': metadata,
+            'takt-features.json': features,
+        ] + configurations).each { name, contents ->
+            new File(directory, name).setText(
+                JsonOutput.prettyPrint(JsonOutput.toJson(contents)) + '\n',
+                'UTF-8'
+            )
+        }
+    }
+}
+
+tasks.named('processResources') {
+    from(generateTaktRegistration)
+}
+
+def featureIndex = resources.map { it.file('takt-features.json') }
+def generatedDocs = layout.buildDirectory.file('generated/feature-docs/features.md')
+def publishedDocs = layout.projectDirectory.file('docs/features.md')
+
+def generateFeatureDocs = tasks.register('generateFeatureDocs') {
+    dependsOn generateTaktRegistration
+    inputs.file(featureIndex)
+    outputs.file(generatedDocs)
+    doLast {
+        def features = new JsonSlurper().parse(featureIndex.get().asFile, 'UTF-8')
+        def lines = [
+            '# Takt features',
+            '',
+            'Parent: [Documentation index](README.md)',
+            '',
+            'Gradle generates this list from the package annotations. ' +
+                'Run `./gradlew updateFeatureDocs` after changing a feature',
+            '',
+            'Set the feature ID in `config/takt.properties` and restart. ' +
+                'Use `/takt status` to check what loaded',
+        ]
+        features.each { feature ->
+            def description = feature.description.readLines().join(' ')
+            def state = feature.enabledByDefault ? 'On' : 'Off'
+            lines.add('')
+            lines.add("- `${feature.id}` (${state} by default)")
+            lines.add("  ${description}")
+            if (feature.requiredMods) {
+                def mods = feature.requiredMods.collect { "`${it}`" }.join(', ')
+                lines.add("  Requires ${mods}")
+            }
+        }
+        def output = generatedDocs.get().asFile
+        Files.createDirectories(output.parentFile.toPath())
+        output.setText(lines.join('\n') + '\n', 'UTF-8')
+    }
+}
+
+tasks.register('updateFeatureDocs', Copy) {
+    from(generateFeatureDocs)
+    into(publishedDocs.asFile.parentFile)
+}
+
+tasks.register('checkFeatureDocs') {
+    dependsOn generateFeatureDocs
+    inputs.file(generatedDocs)
+    doLast {
+        def page = publishedDocs.asFile
+        def expected = generatedDocs.get().asFile.getText('UTF-8')
+        if (!page.isFile() || page.getText('UTF-8').replace('\r\n', '\n') != expected) {
+            throw new GradleException(
+                'docs/features.md is out of date. ' +
+                    'Run ./gradlew updateFeatureDocs and review the diff'
+            )
+        }
+    }
+}
+
+tasks.named('check') {
+    dependsOn tasks.named('checkFeatureDocs')
+}

@@ -1,0 +1,39 @@
+# Takt features
+
+Parent: [Documentation index](README.md)
+
+Gradle generates this list from the package annotations. Run `./gradlew updateFeatureDocs` after changing a feature
+
+Set the feature ID in `config/takt.properties` and restart. Use `/takt status` to check what loaded
+
+- `integration.carpet` (On by default)
+  Initialize the Fabric packet context for Carpet players
+  Requires `carpet`, `fabric-networking-api-v1`
+
+- `integration.spark` (On by default)
+  Show Spark tick statistics when Spark is installed
+  Requires `spark`
+
+- `mixin.autosave` (On by default)
+  Spread periodic player saves and flush player data before replacing it
+
+- `mixin.blockcontacts` (On by default)
+  Reduce allocations when checking stationary and moving block contacts
+
+- `mixin.diagnostics` (On by default)
+  Measure completed ticks and structure template loads on demand
+
+- `mixin.entitymovement` (On by default)
+  Reduce the initial allocation for entity movement records
+
+- `mixin.portals` (On by default)
+  Reuse the current chunk while reading portal creation candidates
+
+- `mixin.spawning` (On by default)
+  Skip redundant lookups during natural spawning
+
+- `mixin.structurebounds` (On by default)
+  Use verified template dimensions when loading saved jigsaw pieces
+
+- `rule.netherfarm` (Off by default)
+  Limit natural monster spawns below active farm stations

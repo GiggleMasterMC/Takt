@@ -1,0 +1,12 @@
+{
+    "required": true,
+    "package": "verification",
+    "mixins": [
+        "ForceFailureMixin",
+        "PeriodicSaveTraceMixin",
+        "PlayerSaveTraceMixin"
+    ],
+    "injectors": {
+        "defaultRequire": 1
+    }
+}
