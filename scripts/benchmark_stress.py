@@ -209,10 +209,17 @@ def add_flow_channels(
                 for index, block in enumerate(FLOW_BLOCKS)
             )
         # Return only drops that reached the ice runout. The simulator still supplies all in-channel motion
-        recycle.append(
-            f"execute as @e[tag=tbs_item,x={ARENA_MIN},y={y},z={runout},"
-            f"dx={ARENA_MAX - ARENA_MIN},dy=2,dz={FLOW_ICE_RUNOUT - 1}] at @s "
-            f"positioned ~ {y} {z + 0.5} run function takt_stress:flow/recycle"
+        arrivals = (
+            f"@e[type=minecraft:item,tag=tbs_item,x={ARENA_MIN},y={y},z={runout},"
+            f"dx={ARENA_MAX - ARENA_MIN},dy=2,dz={FLOW_ICE_RUNOUT - 1}]"
+        )
+        # Count before teleporting. Relative coordinates preserve horizontal momentum across the return.
+        recycle.extend(
+            [
+                f"execute store result score #batch tbs_flow if entity {arrivals}",
+                f"execute as {arrivals} at @s positioned ~ {y} {z + 0.5} run tp @s ~ ~ ~",
+                "scoreboard players operation #recycled tbs_flow += #batch tbs_flow",
+            ]
         )
     function(
         "flow/start",
@@ -225,13 +232,6 @@ def add_flow_channels(
     function(
         "flow/tick",
         [*recycle, f"schedule function takt_stress:flow/tick {FLOW_POLL_TICKS}t"],
-    )
-    function(
-        "flow/recycle",
-        [
-            "tp @s ~ ~ ~",
-            "scoreboard players add #recycled tbs_flow 1",
-        ],
     )
     function(
         "flow/count_unit",

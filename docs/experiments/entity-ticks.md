@@ -2,6 +2,99 @@
 
 [Documentation index](../README.md)
 
+## Movement queue with 2,304 (36 stacks) moving drops
+
+We toggled only `mixin.entitymovement` in the [full pack](../benchmarks/mod-versions.md#full-pack). Each fresh JVM
+ran 7,200 warm-up ticks and 2,400 measured ticks uncapped on three physical cores. The same saved world, probe and
+Takt JAR ran in A/B then B/A order. Gameplay rules were off. JFR covered the measurement window
+
+The [water channels](item-transport.md#moving-drops) kept all 2,304 drops moving through the measurement. Each run
+recorded 5,529,600 movement additions. Peak occupancy was one in both windows and **no queue grew**. The smaller
+backing array saves about 810 KiB across these drops with compressed references
+
+### With queue tracing
+
+CPU and allocations are process-wide per tick. The last column counts channel returns during measurement
+
+| Run | Variant |    TPS | p95 / p99 / max (ms) | CPU (ms) |   MB | GC pauses / ms | Returns |
+| --- | ------- | -----: | -------------------: | -------: | ---: | -------------: | ------: |
+| 1   | Off     | 150.08 | 9.60 / 13.31 / 22.40 |     8.73 | 8.83 |    27 / 130.43 | 369,504 |
+| 2   | On      | 157.18 |  8.63 / 9.54 / 11.89 |     7.10 | 8.70 |     17 / 47.52 | 368,640 |
+| 3   | On      | 158.77 |  8.49 / 9.52 / 12.34 |     6.91 | 8.73 |     17 / 55.87 | 369,504 |
+| 4   | Off     | 166.23 |  8.15 / 9.26 / 12.89 |     6.59 | 8.57 |     16 / 53.44 | 368,640 |
+
+The first pair favored the smaller queue. In reverse order, the control was faster. Three of the four longest ticks
+overlapped GC. The first control had five G1 mixed collections, with an 8.20 ms pause in its 22.40 ms tick
+
+Of the 100 ticks at or above p99, 38 overlapped GC. Of the remaining 62, 55 fell on the five-tick phase with the most
+command samples. The test teleports items back to the source every five ticks. JFR sampled `TeleportCommand` and
+`Entity.sendTeleportTransitionToPlayers` during that phase. Its median took 7.66 to 8.06 ms across the four runs.
+The other phases had medians of 5.08 to 6.33 ms without GC
+
+### Without queue tracing
+
+All four runs returned 368,640 items. The smaller queue was slower in both pairs, by 8.6% and 0.4% in TPS.
+The second pair had a 24.14 ms GC pause inside the 33.95 ms maximum with the smaller queue
+
+| Run | Variant |    TPS | p95 / p99 / max (ms) | CPU (ms) |   MB | GC pauses / ms | Returns |
+| --- | ------- | -----: | -------------------: | -------: | ---: | -------------: | ------: |
+| 1   | Off     | 164.74 |  8.06 / 9.31 / 12.28 |     6.91 | 9.01 |     17 / 47.94 | 368,640 |
+| 2   | On      | 150.49 | 9.35 / 12.79 / 31.58 |     7.15 | 8.67 |     15 / 52.20 | 368,640 |
+| 3   | On      | 157.41 | 8.78 / 10.96 / 33.95 |     7.34 | 8.72 |     19 / 77.63 | 368,640 |
+| 4   | Off     | 158.10 |  8.40 / 9.73 / 13.21 |     6.79 | 8.71 |     17 / 51.49 | 368,640 |
+
+Of the 100 ticks at or above p99, 20 overlapped GC and 65 of the other 80 fell on the return phase. JFR recorded
+103 command samples in that phase and 13 across the other four. The 31.58 ms tick had no GC pause or recorded
+server-thread wait. Three samples showed command execution, a chunk lookup and fluid interaction. The cause of
+that individual spike remains open
+
+### Five Carpet players
+
+The mixed workload had no channel returns. Queue occupancy still peaked at one with zero growth in either window.
+Each walker reached 27 waypoints, the farmer harvested 240 wheat and the builder placed 240 blocks per run.
+Husk kills varied (60, 58, 45, 57). Movement additions also varied, so the TPS comparison is less controlled
+
+| Run | Variant |    TPS | p95 / p99 / max (ms) | CPU (ms) |   MB | GC pauses / ms |  Moves |
+| --- | ------- | -----: | -------------------: | -------: | ---: | -------------: | -----: |
+| 1   | Off     | 394.40 |  3.08 / 4.20 / 29.47 |     3.53 | 2.18 |      5 / 84.41 | 23,352 |
+| 2   | On      | 379.53 |  3.39 / 4.66 / 16.90 |     4.27 | 2.18 |      8 / 61.78 | 19,863 |
+| 3   | On      | 393.51 |  3.22 / 4.33 / 12.97 |     3.00 | 2.15 |      4 / 39.28 | 23,076 |
+| 4   | Off     | 419.50 |  2.88 / 3.92 / 23.14 |     3.15 | 2.16 |      4 / 50.14 | 23,301 |
+
+Three of the four maxima overlapped GC, including 25.91 ms of the 29.47 ms control tick. Of the 82 slow ticks
+without GC, 71 fell on a single phase per run in a 40-tick cycle. The test checks and respawns the husk on that
+interval. The timing matches, but the samples do not isolate the cost of the summon. The 12.97 ms peak in the
+second enabled run had a single server sample in XaeroLib's player tick, too little to assign a cause
+
+The queue saves retained memory. With tracing, the TPS difference changed sign between pairs. Without tracing,
+both water runs with the smaller queue were slower. The mixed runs showed the same direction with different work
+counts. Keep the existing capacity for now
+
+## Water channel returns
+
+The [moving drops](item-transport.md#moving-drops) scenario returns items to the source every five ticks.
+With `mixin.entitymovement` on, we compared the original per-item function with a single count per row and
+a direct teleport for each arrival. Both pairs matched the number of returns and kept 2,304 drops moving.
+The batch variant checks the six rows twice, once for the count and once to select the teleport targets
+
+An early version used absolute Y and Z in the teleport. This reset forward momentum and halved the number
+of returns to 184,320. We discarded those timings. The revised command uses `positioned` for the target
+and `tp @s ~ ~ ~` to preserve horizontal motion
+
+| Run | Variant  |    TPS | p95 / p99 / max (ms) | CPU (ms) |   MB | GC pauses / ms | Returns |
+| --- | -------- | -----: | -------------------: | -------: | ---: | -------------: | ------: |
+| 1   | Batch    | 162.62 |  7.99 / 8.76 / 45.96 |     6.36 | 8.80 |     18 / 70.84 | 369,504 |
+| 2   | Original | 164.61 |  8.10 / 8.89 / 13.04 |     6.85 | 8.82 |     17 / 47.70 | 369,504 |
+| 3   | Original | 161.83 |  8.24 / 8.99 / 13.25 |     6.00 | 8.77 |     16 / 47.25 | 368,640 |
+| 4   | Batch    | 164.37 |  8.02 / 8.73 / 12.46 |     6.62 | 8.62 |     16 / 43.99 | 368,640 |
+
+The median return tick excluding GC fell from 7.82 to 7.73 ms and from 7.96 to 7.71 ms. The batch variant
+lowered p99 in both pairs. TPS changed direction between pairs. We kept the batch version in the runner
+
+The 45.96 ms tick included a 24.75 ms G1 remark pause, with 24.04 ms spent unloading classes. The code cache
+threshold triggered the collection. JFR did not explain the rest of that tick. The other three peaks did
+not overlap GC. Samples covered teleport notifications, entity selection and fluid checks
+
 ## Code paths
 
 - **Walk both block-contact boxes directly**
