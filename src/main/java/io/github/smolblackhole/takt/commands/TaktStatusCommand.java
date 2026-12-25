@@ -22,8 +22,9 @@ public final class TaktStatusCommand {
     public static LiteralArgumentBuilder<CommandSourceStack> create(
             TaktConfig config, List<Function<MinecraftServer, Component>> status) {
         var features = config.features();
+        long active = features.stream().filter(Feature::enabled).count();
         var command = Commands.literal("status");
-        command.executes(ctx -> showOverview(ctx.getSource(), features, status));
+        command.executes(ctx -> showOverview(ctx.getSource(), features, active, status));
         command.then(createFilter("active", features, true));
         command.then(createFilter("inactive", features, false));
         for (var feature : features) {
@@ -39,21 +40,22 @@ public final class TaktStatusCommand {
         var selected = features.stream().filter(feature -> feature.enabled() == active).toList();
         var title = "Takt " + name;
         var filter = Commands.literal(name);
-        filter.executes(ctx -> showFeatureList(ctx.getSource(), title, selected));
+        int activeCount = active ? selected.size() : 0;
+        filter.executes(ctx -> showFeatureList(ctx.getSource(), title, selected, activeCount));
         return filter;
     }
 
     private static int showOverview(
             CommandSourceStack source,
             List<Feature> features,
+            long active,
             List<Function<MinecraftServer, Component>> status) {
-        showFeatureList(source, "Takt features", features);
+        showFeatureList(source, "Takt features", features, active);
         return CommandOutput.showContributions(source, status);
     }
 
     private static int showFeatureList(
-            CommandSourceStack source, String title, List<Feature> features) {
-        long active = features.stream().filter(Feature::enabled).count();
+            CommandSourceStack source, String title, List<Feature> features, long active) {
         var counts = active + " active, " + (features.size() - active) + " inactive";
         send(source, Component.literal(title + " | " + counts).withStyle(ChatFormatting.AQUA));
         for (var feature : features) {

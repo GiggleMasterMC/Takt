@@ -45,20 +45,7 @@ public final class TaktCommandRegistry {
         for (var entry : entries) {
             try {
                 var command = entry.factory.apply(context).build();
-                if (entry.modId.equals("takt")) {
-                    if (command.getName().equals(extensions.getName())) {
-                        LOGGER.warn("Ignoring the reserved Takt extensions command");
-                        continue;
-                    }
-                    addChild(root, command, entry.modId);
-                } else {
-                    var namespace = extensions.getChild(entry.modId);
-                    if (namespace == null) {
-                        namespace = Commands.literal(entry.modId).build();
-                        extensions.addChild(namespace);
-                    }
-                    addChild(namespace, command, entry.modId);
-                }
+                registerCommand(root, extensions, entry.modId, command);
             } catch (RuntimeException | LinkageError failure) {
                 LOGGER.warn(
                         "Could not register a Takt command contributed by {}",
@@ -70,6 +57,28 @@ public final class TaktCommandRegistry {
             root.addChild(extensions);
         }
         dispatcher.getRoot().addChild(root);
+    }
+
+    private static void registerCommand(
+            LiteralCommandNode<CommandSourceStack> root,
+            LiteralCommandNode<CommandSourceStack> extensions,
+            String modId,
+            LiteralCommandNode<CommandSourceStack> command) {
+        if (modId.equals("takt")) {
+            if (command.getName().equals(extensions.getName())) {
+                LOGGER.warn("Ignoring the reserved Takt extensions command");
+                return;
+            }
+            addChild(root, command, modId);
+            return;
+        }
+
+        var namespace = extensions.getChild(modId);
+        if (namespace == null) {
+            namespace = Commands.literal(modId).build();
+            extensions.addChild(namespace);
+        }
+        addChild(namespace, command, modId);
     }
 
     private static void addChild(

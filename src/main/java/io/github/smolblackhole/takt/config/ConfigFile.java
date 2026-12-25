@@ -32,14 +32,13 @@ final class ConfigFile {
             Path path, String content, Properties properties, List<FeatureSpec> features)
             throws IOException {
         var known = new HashSet<>(properties.stringPropertyNames());
-        content.lines()
-                .forEach(
-                        line -> {
-                            var match = COMMENTED_KEY.matcher(line);
-                            if (match.find()) {
-                                known.add(match.group(1));
-                            }
-                        });
+        var lines = content.lines().iterator();
+        while (lines.hasNext()) {
+            var match = COMMENTED_KEY.matcher(lines.next());
+            if (match.find()) {
+                known.add(match.group(1));
+            }
+        }
 
         var additions = new StringBuilder();
         for (var feature : features) {

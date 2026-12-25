@@ -46,10 +46,11 @@ public final class TaktConfigCommand {
         for (int i = 0; i < preview.size(); i++) {
             var current = running.get(i);
             var next = preview.get(i);
+            boolean settingsChanged = current.settingsChanged(next);
             if (current.enabled() == next.enabled()
                     && next.invalidValue() == null
                     && current.reason().equals(next.reason())
-                    && !current.settingsChanged(next)) {
+                    && !settingsChanged) {
                 continue;
             }
             if (!changed) {
@@ -59,7 +60,7 @@ public final class TaktConfigCommand {
             var change = stateLabel(current) + " -> " + stateLabel(next);
             var transition = next.id() + " " + change;
             var reason = next.reason();
-            if (current.enabled() && next.enabled() && current.settingsChanged(next)) {
+            if (current.enabled() && next.enabled() && settingsChanged) {
                 reason = "settings changed";
             }
             if (next.invalidValue() != null) {
