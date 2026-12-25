@@ -77,6 +77,116 @@ That spread is larger than the 516 ms median process CPU difference in the short
 recorded compilation durations in JFR. Direct thread CPU counters were available only for the longer runs, so the
 earlier CPU increase remains unattributed
 
+## Worst tick follow-up
+
+The original long warm-up runs had a G1 pause in all four maxima. With Takt, the 13.25 and 23.01 ms ticks
+included 10.10 and 20.46 ms of young collections. The two control peaks included 6.52 and 9.02 ms.
+The longest ticks outside GC were 7.98 and 5.37 ms without Takt and 5.13 and 5.01 ms with Takt
+
+We repeated the comparison with the same world and 152 mods, the current Takt and probe builds and the same
+JVM limits. The Takt build included the spawning refactor and the failed save cleanup fix. Queue tracing was off.
+Each series used four fresh JVMs, 7,200 warm-up ticks and 2,400 measured ticks per run, in A/B then B/A order
+
+Each walker reached 27 waypoints in every run. Harvest and placement counts matched per run. Kills varied,
+so the workloads were close but not identical. CPU columns are process and server thread ms/tick. MB is
+process allocation per tick. No measured tick exceeded 50 ms
+
+### Default JVM settings
+
+| Run | Takt |    TPS | p50 / p95 / p99 / max (ms) |  CPU | Server |    MB | Kills |
+| --- | ---- | -----: | -------------------------: | ---: | -----: | ----: | ----: |
+| 1   | Off  | 386.75 | 2.33 / 2.94 / 4.32 / 21.66 | 3.96 |   2.51 | 2.346 |    60 |
+| 2   | On   | 415.73 | 2.15 / 2.85 / 4.13 / 24.86 | 3.07 |   2.11 | 2.291 |    56 |
+| 3   | On   | 423.76 | 2.09 / 2.92 / 4.14 / 19.67 | 3.48 |   2.29 | 2.159 |    60 |
+| 4   | Off  | 390.42 | 2.30 / 3.11 / 4.35 / 13.90 | 3.61 |   2.47 | 2.351 |    59 |
+
+All four runs recorded 240 harvests and placements. Takt improved TPS by 7.5% and 8.5%. The maximum rose
+by 3.20 and 5.77 ms. The longest ticks without GC rose by 0.29 and 0.65 ms
+
+| Run | Tick | Peak GC phase | Pause (ms) | GC total (ms) | p99 with GC | Max without GC (ms) |
+| --- | ---: | ------------- | ---------: | ------------: | ----------: | ------------------: |
+| 1   | 7546 | Remark        |      16.36 |            74 |      7 / 25 |                6.26 |
+| 2   | 7675 | Evacuation    |      21.79 |            38 |      4 / 25 |                6.55 |
+| 3   | 7915 | Evacuation    |      14.50 |            65 |      5 / 25 |                7.00 |
+| 4   | 7496 | Evacuation    |      11.10 |            32 |      4 / 25 |                6.35 |
+
+The first control spent 15.61 ms unloading classes during G1 remark. The other three peaks coincided with
+young collections. The ticks immediately before and after the peak were under 6 ms
+in every run. Both Takt runs allocated less per tick and had a longer single GC pause
+
+### G1 age and copy logs
+
+We repeated the comparison with detailed G1 logs. Harvests and placements were 240, 241, 240 and 240.
+In the first Takt run, 64.0 MiB of live objects reached age 15. At the next collection, the old generation
+grew by 68.3 MiB. The slowest worker spent 17.81 ms copying objects in a 22.33 ms pause. The two controls
+had 26.2 and 24.9 MiB at age 15
+
+| Run | Takt |    TPS | p50 / p95 / p99 / max (ms) |  CPU | Server |    MB | Kills |
+| --- | ---- | -----: | -------------------------: | ---: | -----: | ----: | ----: |
+| 1   | Off  | 397.90 | 2.25 / 2.95 / 4.33 / 18.91 | 3.65 |   2.37 | 2.338 |    57 |
+| 2   | On   | 432.66 | 2.08 / 2.60 / 3.85 / 25.01 | 3.13 |   2.26 | 2.163 |    45 |
+| 3   | On   | 408.03 | 2.18 / 3.12 / 4.38 / 10.52 | 3.26 |   2.36 | 2.156 |    56 |
+| 4   | Off  | 382.88 | 2.37 / 3.03 / 4.42 / 14.70 | 3.57 |   2.53 | 2.358 |    45 |
+
+In the second Takt run, a similar 66.2 MiB group moved into the old generation before measurement. The
+maximum was 10.52 ms. The first control also had an 18.82 ms tick without GC. A C2 compilation of
+`MinecraftServer.tickServer` overlapped that tick. The trace did not establish the cause
+
+### Earlier promotion
+
+We changed only `-XX:MaxTenuringThreshold` from 15 to 8, keeping the GC logging on. Harvests and placements
+were 240 per run. The two Takt runs reached age eight with 67.1 and 63.5 MiB of survivors during warm-up
+
+| Run | Takt |    TPS | p50 / p95 / p99 / max (ms) |  CPU | Server |    MB | Kills |
+| --- | ---- | -----: | -------------------------: | ---: | -----: | ----: | ----: |
+| 1   | Off  | 387.84 | 2.33 / 3.00 / 4.30 / 18.29 | 3.65 |   2.48 | 2.361 |    57 |
+| 2   | On   | 416.14 |  2.17 / 2.82 / 4.06 / 9.64 | 3.51 |   2.36 | 2.186 |    57 |
+| 3   | On   | 423.19 |  2.13 / 2.78 / 4.01 / 8.19 | 3.33 |   2.31 | 2.153 |    57 |
+| 4   | Off  | 386.41 | 2.35 / 3.00 / 4.33 / 18.96 | 3.71 |   2.51 | 2.476 |    58 |
+
+Both Takt maxima fell below 10 ms. The controls still had class unloading pauses during the sample.
+The longest warm-up GC pauses with Takt were 83.78 and 73.93 ms. This test shifted the copy work earlier.
+The setting was used only for diagnosis. We matched pauses to ticks by timestamp and excluded the 12.09 ms
+remark before the last control sample from the measured total
+
+### Recording from JVM startup
+
+We kept the default age limit and recorded from JVM startup as well as during the sprint. All runs had 240
+harvests and placements. The larger groups of surviving objects now appeared in the two controls. The largest
+groups at age ten or above were 61.5, 25.0, 24.6 and 60.2 MiB in run order
+
+| Run | Takt |    TPS | p50 / p95 / p99 / max (ms) |  CPU | Server |    MB | Kills |
+| --- | ---- | -----: | -------------------------: | ---: | -----: | ----: | ----: |
+| 1   | Off  | 382.74 | 2.36 / 3.23 / 4.69 / 10.11 | 3.54 |   2.49 | 2.479 |    51 |
+| 2   | On   | 395.64 | 2.24 / 3.28 / 4.39 / 16.01 | 3.45 |   2.43 | 2.211 |    45 |
+| 3   | On   | 397.67 | 2.25 / 2.90 / 4.43 / 38.06 | 3.88 |   2.34 | 2.154 |    57 |
+| 4   | Off  | 399.15 | 2.27 / 2.83 / 4.20 / 24.60 | 3.25 |   2.42 | 2.371 |    57 |
+
+The allocation windows for these groups fell during world startup. JFR sampled chunk reads, ScalableLux light
+data and VMP tracking structures in those windows. The samples do not account for all retained bytes
+
+The 38.06 ms tick in the third run had no recorded GC pause, server-thread wait, compilation or execution
+sample. Concurrent marking overlapped the tick. Its neighbours were both below 3 ms. The cause remains open
+
+### Age limit with Takt held constant
+
+We compared the two age limits directly with Takt enabled in all four runs. Harvests and placements were
+240 per run. Both orders gave similar TPS. The lower limit raised peak time in the first pair and lowered
+it in the second. It also raised allocation in both pairs
+
+| Run | Age limit |    TPS | p50 / p95 / p99 / max (ms) |  CPU | Server |    MB | Kills |
+| --- | --------: | -----: | -------------------------: | ---: | -----: | ----: | ----: |
+| 1   |        15 | 426.03 |  2.13 / 2.71 / 4.01 / 8.92 | 3.32 |   2.29 | 2.176 |    60 |
+| 2   |         8 | 420.99 |  2.14 / 2.79 / 3.97 / 9.78 | 3.44 |   2.29 | 2.325 |    47 |
+| 3   |         8 | 406.02 | 2.17 / 3.27 / 4.70 / 18.34 | 3.33 |   2.40 | 2.294 |    59 |
+| 4   |        15 | 400.80 | 2.21 / 3.20 / 4.47 / 19.16 | 3.72 |   2.42 | 2.150 |    60 |
+
+The third run peaked at 18.34 ms without a GC pause. JFR sampled a scoreboard selector and a light lookup
+during a Rascal spawn check. The fourth run peaked at 19.16 ms with a 15.61 ms G1 remark pause
+
+The timing of collections accounts for the higher maxima in the original comparison. The repeat runs give
+no consistent benefit from lowering the age limit. We kept the default JVM settings and the Takt patches
+
 ## Run the comparison
 
 Follow the [benchmark setup](README.md) with a local pack. Use `--without-takt --variant takt=/bench/takt.jar`
