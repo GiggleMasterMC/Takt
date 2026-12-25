@@ -23,18 +23,31 @@ Players can join without installing Takt
 
 ## Benchmarks
 
-| Workload                                          | Metric               |  Before |       After |
-| ------------------------------------------------- | -------------------- | ------: | ----------: |
-| Five Carpet players, full pack                    | p99 tick time        | 4.56 ms | **4.02 ms** |
-| Five Carpet players, full pack                    | Process CPU per tick | 3.80 ms | **3.13 ms** |
-| [Piglin Donjon](docs/benchmarks/piglin-donjon.md) | Uncapped TPS         |    39.4 |   **534.8** |
+### Full modpack
 
-The [full-pack benchmark](docs/benchmarks/full-pack.md) compared 152 mod JARs with and without Takt. After 7,200
-warm-up ticks, p99 fell in both runs and the longest tick grew in both. With 1,200 warm-up ticks, p99 rose from
-5.49 to 5.70 ms
+We ran five Carpet players on a server with [152 mod JARs](docs/benchmarks/mod-versions.md#full-pack), including
+Lithium, C2ME, FerriteCore, ModernFix and VMP. Each run used a fresh JVM, 7,200 warm-up ticks and 2,400 uncapped
+ticks. We reversed the order for the second pair
 
-The Donjon test isolated the structure index in a Dungeons and Taverns dungeon with 14,867 pieces. The index and
-linear search agreed on piece hits and monster spawn lists at all 2,500 test positions
+| Pair | Takt |    TPS | p99 (ms) | Max (ms) | CPU (ms/tick) |
+| ---- | ---- | -----: | -------: | -------: | ------------: |
+| 1    | Off  | 386.75 |     4.32 |    21.66 |          3.96 |
+| 1    | On   | 415.73 |     4.13 |    24.86 |          3.07 |
+| 2    | On   | 423.76 |     4.14 |    19.67 |          3.48 |
+| 2    | Off  | 390.42 |     4.35 |    13.90 |          3.61 |
+
+Takt raised throughput by **7.5% and 8.5%**. The longest tick grew in both pairs. All four peaks overlapped GC.
+The [full report](docs/benchmarks/full-pack.md#worst-tick-follow-up) covers the follow-up runs and the GC timings
+
+### Piglin Donjon
+
+The [structure index test](docs/benchmarks/piglin-donjon.md) used a Dungeons and Taverns dungeon with 14,867 pieces.
+The index and linear search agreed on piece hits and monster spawn lists at all 2,500 test positions
+
+| Search     | Uncapped TPS | Time per query |
+| ---------- | -----------: | -------------: |
+| Linear     |         39.4 |        65.7 µs |
+| Takt index |    **534.8** |    **0.39 µs** |
 
 The [server mod test plan](docs/benchmarks/server-mods.md) covers capped and uncapped runs with and without Lithium,
 C2ME, FerriteCore, ModernFix and VMP
