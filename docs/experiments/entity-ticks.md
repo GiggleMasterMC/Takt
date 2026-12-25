@@ -31,6 +31,94 @@ but kills fell from 56 to 2 and from 60 to 15. The second test supplied a fresh 
 confirmed the target was still in reach at the end. The change in combat activity prevents attributing the
 peak to the timer alone
 
+## Husk timer and combat
+
+We logged health before and after each hit, damage passed to the target, armor and sword wear. After 800 warm-up
+ticks the fighter killed 12 husks in 480 ticks on the original schedule and 4 in 480 ticks after the shift
+
+The summon set health to 1. In the shifted window two husks still had 1 health when hit. Two others had 30 health
+and 7 armor. Each took 17 successful attacks. The first hit dealt 5.04 of 6 damage. At the 10-tick attack interval
+the sword usually dealt 3.72 of 4.59. Both targets went from 2.62 to 18.62 health between attacks. The next four
+hits spent durability without reducing health. A living target blocked the next summon. We also saw attacks on
+dying targets return false
+
+For the control we fixed the target UUID in the local datapack. The low two bits were zero, which skips the
+Overworld buff under the pack's Buff Mobs rules. We kept the 40-tick period and the same five Carpet players.
+After 1,200 warm-up ticks we ran two uncapped windows of 1,200 ticks in one JVM. The first pair yielded 29 and
+30 kills. We repeated it with 40 ticks without new summons before each window to clear the previous target
+
+Both windows then had 30 kills, 30 points of sword wear, 120 harvests and 120 placements. Each walker reached
+13 and 14 waypoints respectively. The timer moved from phase 9 to 28 of world game time modulo 40. The slowest
+median phase moved from 12 to 32. We excluded ticks overlapping JFR GC pauses
+
+| Timer phase | Slow phase | Median at timer (ms) | Median at peak (ms) | Peak phase in top 25 |
+| ----------: | ---------: | -------------------: | ------------------: | -------------------: |
+|           9 |         12 |                 3.28 |                5.43 |                   11 |
+|          28 |         32 |                 2.61 |                4.37 |                   20 |
+
+The scheduled function itself took a median of 0.34 and 0.30 ms. The recurring peak came 3 and 4 ticks later,
+at the next attack interval. The first pair showed the same pattern with delays of 4 and 6 ticks. JFR sampled
+`Player.attack` in the first pair and natural spawning and inventory criteria on the slow phase in the second.
+The samples cover several paths. The 61.72 ms maximum in the first matched window fell one tick after the timer
+
+## Inventory checks after a hit
+
+`Player.attack` handles damage, knockback, sweep attacks, item effects, stats and exhaustion. The weapon loses
+durability in `itemAttackInteraction`. Later, the menu broadcasts the changed stack. The player's slot listener
+calls `InventoryChangeTrigger`, which counts slots and checks active criteria. FriendStats also runs at trigger entry
+
+The fighter had 43 slots and 4,368 active inventory criteria. Of these, 4,334 had a single item predicate. None
+matched the damaged sword. Another 32 tested multiple items and two had no item predicate. One criterion constrained
+slot counts. A durability change can satisfy a component predicate, so the trigger still needs to run
+
+The first version of `mixin.inventory` counted direct single-item listeners as Minecraft registered and removed
+them. If the changed item had a listener, the full traversal ran. Otherwise the trigger checked the remaining
+criteria, including tags, item lists and slot conditions. The filter left the trigger entry and slot count intact
+
+We ran the full pack uncapped with the patch on first and then off, in separate JVMs. Each window had 1,200 warm-up
+ticks, 40 ticks to clear the last target and 1,200 measured ticks. Both runs had 30 kills, 13 waypoints per walker,
+120 harvests and 120 placements. The table covers the 30 sword durability changes per run
+
+| Filter | Median trigger (ms) | Median hit tick (ms) | Other fighter changes |
+| ------ | ------------------: | -------------------: | --------------------: |
+| Off    |               0.644 |                 6.01 |                     9 |
+| On     |               0.188 |                 6.27 |                    10 |
+
+The fighter picked up a carrot with the filter on and unlocked nine additional recipes. Before that pickup,
+the first 14 hits with 4,368 active criteria took 0.194 ms per trigger at the median. The GameTests covered
+listener replacement, removal, clearing, and awarding Stone Age again after revocation
+
+### Award order and fixed loot
+
+The original filter used a second hash map for general criteria. Its traversal order could differ from Minecraft's.
+The new filter collects candidates in the order of the active map. The GameTest compares the sequence after
+resizing the map, removing a listener and replacing a criterion
+
+In the first order check we fixed the husk loot table to one rotten flesh per kill. The fighter collected 9 drops
+with the filter and 13 without it. The eight simultaneous test awards matched in order, but the pickup timing
+changed the sequence of other grants. The trigger median rose from 0.640 to 0.786 ms with the ordered filter
+
+Cauldron Concrete Powder grants `cauldron_concrete_powder:inventory_changed` on each inventory change. Its reward
+function immediately revokes the advancement, registering the listener again. This forced a rebuild on every hit.
+The filter now uses the full map on the first check after a change. It builds the ordered subset only if the
+listeners stay the same until the next check
+
+We repeated B/A with the same warm-up and measurement windows. The local datapack suppressed random husk drops
+and gave the fighter one rotten flesh per spawn. Both runs had 30 kills and 30 loot additions in the measured
+window. All 124 fighter inventory changes matched across the run, including stack counts and sword wear
+
+The probe recorded successful inventory awards in order for each player. All 180 fighter grants and 68 builder
+grants matched, including repeated grants after revocation. The eight simultaneous test criteria fired in the
+same order in both runs
+
+| Filter | Median trigger (ms) | Median hit tick (ms) |
+| ------ | ------------------: | -------------------: |
+| On     |               0.568 |                 4.99 |
+| Off    |               0.579 |                 5.06 |
+
+Keep the filter opt-in. The repeated revocations keep the full traversal active in this pack. The short comparison
+shows no clear gain for this workload
+
 ## Movement queue with 2,304 (36 stacks) moving drops
 
 We toggled only `mixin.entitymovement` in the [full pack](../benchmarks/mod-versions.md#full-pack). Each fresh JVM

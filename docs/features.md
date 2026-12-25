@@ -30,6 +30,9 @@ Set the feature ID in `config/takt.properties` and restart. Use `/takt status` t
 - `mixin.entitymovement` (On by default)
   Reduce the initial allocation for entity movement records
 
+- `mixin.inventory` (Off by default)
+  Skip unrelated single-item advancement checks on inventory changes
+
 - `mixin.portals` (On by default)
   Reuse the current chunk while reading portal creation candidates
 
