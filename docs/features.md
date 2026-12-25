@@ -10,6 +10,10 @@ Set the feature ID in `config/takt.properties` and restart. Use `/takt status` t
   Initialize the Fabric packet context for Carpet players
   Requires `carpet`, `fabric-networking-api-v1`
 
+- `integration.lithium` (On by default)
+  Use Lithium's section counts to skip block sweeps for resting items
+  Requires `lithium`
+
 - `integration.spark` (On by default)
   Show Spark tick statistics when Spark is installed
   Requires `spark`
@@ -18,7 +22,7 @@ Set the feature ID in `config/takt.properties` and restart. Use `/takt status` t
   Spread periodic player saves and flush player data before replacing it
 
 - `mixin.blockcontacts` (On by default)
-  Reduce allocations when checking stationary and moving block contacts
+  Reduce block contact allocations and skip clear block sweeps for resting items
 
 - `mixin.diagnostics` (On by default)
   Measure completed ticks and structure template loads on demand

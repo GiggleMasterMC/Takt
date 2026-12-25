@@ -5,6 +5,13 @@ plugins {
 
 repositories {
     maven {
+        name = 'Modrinth'
+        url = 'https://api.modrinth.com/maven'
+        content {
+            includeModule 'maven.modrinth', 'lithium'
+        }
+    }
+    maven {
         name = 'spark'
         url = 'https://repo.lucko.me/'
         content {
@@ -25,6 +32,7 @@ dependencies {
     compileOnly fabricApi.module('fabric-networking-api-v1', fabricApiVersion)
 
     compileOnly "me.lucko:spark-api:${sparkApiVersion}"
+    compileOnly "maven.modrinth:lithium:${lithiumVersion}"
 }
 
 java {
@@ -45,6 +53,9 @@ apply from: 'gradle/takt-gametests.gradle'
 
 dependencies {
     gametestImplementation fabricApi.module('fabric-gametest-api-v1', fabricApiVersion)
+    if (providers.gradleProperty('withLithium').isPresent()) {
+        gametestRuntimeOnly "maven.modrinth:lithium:${lithiumVersion}"
+    }
 }
 
 sourceSets {

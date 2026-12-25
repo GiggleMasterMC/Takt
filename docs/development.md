@@ -30,6 +30,9 @@ On Windows, use `./gradlew.bat` in PowerShell or Command Prompt. The build write
 ./gradlew runGameTest
 ```
 
+Run `./gradlew runGameTest -PwithLithium` to exercise the same cases with the optional Lithium integration.
+The default test server runs without Lithium
+
 Add a public class under `src/gametest/java` with a public no-argument constructor and a public instance method
 annotated with `@GameTest`. Gradle scans compiled methods and lists each test class once under `fabric-gametest` in
 `build/generated/takt-gametests/fabric.mod.json`. The template at `src/gametest/templates/fabric.mod.json` declares the

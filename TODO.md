@@ -9,6 +9,10 @@
 
 ## Phase 6. Review production code
 
+- [x] Review [natural spawning](docs/experiments/worldgen.md#natural-spawning-in-the-full-modpack) after the
+      refactor. The patch cut server CPU and allocation in both pairs
+- [x] Check the [structure index](docs/benchmarks/piglin-donjon.md) against linear search in the Piglin Donjon.
+      The lookup results matched at all 2,500 test positions
 - [x] Remove the temporary file after a failed player write. The smoke tests verified the current save and backup
       byte for byte and checked the retry at the autosave deadline
 - [x] Support uncapped stress runs with 7,200 warm-up and 2,400 measured ticks. Check fixture counts at each boundary
@@ -16,6 +20,14 @@
       spawning, pathfinding, portal creation and 64 concurrent hopper lanes. Compare indexed and linear box checks
 - [x] Measure [movement queues](docs/experiments/entity-ticks.md#movement-queue-with-2304-36-stacks-moving-drops)
       with moving drops and Carpet players. Peak occupancy was one in both windows. No queues grew
+- [x] Review [water channel returns](docs/experiments/entity-ticks.md#water-channel-returns). The return command
+      runs outside the movement queue. Keep the current capacity and the batch return
+- [x] Check [resting item collisions](docs/experiments/item-transport.md#resting-item-block-sweeps) with and without
+      Lithium. Use its incremental section counts or the vanilla palette. Keep entity and border checks live
+- [x] Run the sorter and resting drop GameTests with and without Lithium. Cover all six section faces,
+      a moving piston and a boat entering and leaving the drop's box
+- [ ] Confirm the section shortcut in both orders before merging. Compare the palette and counter paths
+      against their own controls
 - [ ] Check whether drops in a straight water channel keep their spacing. Count consecutive ticks with the same
       displacement and how often collisions, hoppers, players or chunk boundaries require individual positions.
       If runs are long enough, compare a shared offset against per-item movement. Check pickup, merging and reload
@@ -25,17 +37,25 @@
       The peak without GC changed direction. The 40-tick pattern also occurred with the patch off
 - [x] Measure [autosave](docs/experiments/player-saves.md#five-player-autosave-deadline) at a fixed deadline.
       Five early writes reduced the deadline peak in both pairs and raised overall p99
+- [ ] Check what happens when an early save replaces NBT but a stats or advancement write fails. Verify whether
+      the deadline retries the failed write before changing save scheduling or durability
 - [x] Check [portal creation](docs/experiments/server-workloads.md#portal-creation-on-loaded-chunks) on loaded
       platforms. Both settings chose the same portals after confirming that the search area was ready
 - [x] Compare [structure bounds](docs/experiments/worldgen.md#saved-nether-fortress-chunks) on saved chunks.
       Geometry matched. The first peak did not recur in the warmed run
 - [ ] Keep combat activity fixed when shifting the husk timer. Record target health and weapon damage for each
       missed kill before attributing the 40-tick peak to the scheduled function
-- [ ] Trace the entire chunk-loading window, including startup, before attributing the cold peak to a patch.
-      Compare tick times at the same stage of the load and record whether each template is cached
-- [ ] Apply the [comparison rules](CONTRIBUTING.md#before-opening-a-pr) to each patch. Investigate outliers and
-      repeat both orders after a fix. If throughput improves but max MSPT rises, trace the longest tick and fix
-      any repeatable regression before accepting the change. Wait for approval before starting benchmarks
+- [x] Trace [cold fortress loads](docs/experiments/worldgen.md#cold-load-with-path-and-wait-tracing) from the
+      first request to completion. The 145 override checks took under 4 ms on one worker. Keep the checks
+- [x] Compare [fortress entry](docs/experiments/worldgen.md#carpet-approach-without-chunky) with a single Carpet
+      player and no Chunky task. Separate the load tick, the crossing and the time between tick starts
+- [x] Report tick start intervals alongside tick durations. Repeat the
+      [fortress route](docs/experiments/worldgen.md#tick-start-intervals) and compare gaps with JFR and chunk arrivals
+- [ ] If the long park recurs outside GC, correlate the server thread's wake-up and scheduling times with JFR
+- [ ] Follow the [profiling workflow](CONTRIBUTING.md#investigate-slower-ticks). Trace the caller and the work
+      after each patch. Compare calls per tick and cost per call before choosing a change
+- [ ] Wait for approval before starting benchmarks. Use the [comparison rules](CONTRIBUTING.md#before-opening-a-pr)
+      to verify a candidate once the profile identifies the bottleneck
 - [x] Review startup, config, the public API, extensions and commands. Check operator permissions, extension
       isolation, status output and config preview across restarts
 - [x] Review the mixin entry points, integrations and farm rule. Check ownership of the per-world farm state,

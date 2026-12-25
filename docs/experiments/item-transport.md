@@ -52,13 +52,65 @@ and the next five-block stack
 
 See [contact sets and movement queues](entity-ticks.md#contact-set-and-queue-together) for the combined trials
 
+## Resting item block sweeps
+
+In the existing full-pack dry trace, 62 of 241 server-thread samples under `ItemEntity.tick` included
+`Level.noCollision`. Lithium spent 38 of those samples in the block check, 19 in hard entity checks and
+five at the world border. The block check constructed a `ChunkAwareBlockCollisionSweeperVoxelShape` on
+each call. Its constructor accounted for 24 samples. The corresponding water trace had 69 of 897 item
+tick samples in `noCollision`
+
+Minecraft checks for collisions before deciding whether to move a grounded item this tick. For a drop in one air
+cell, the expanded sweep must fit in one loaded section. Takt can then rule out the block sweep if no shape in
+that section extends into the cell. The normal entity and world border checks still run
+
+Without Lithium, `mixin.blockcontacts` checks the section palette. With Lithium, `integration.lithium` reads
+the oversized shape count. Lithium updates the count on block changes by XORing the old and new flags.
+Moving pistons have dynamic shapes and count as oversized. The regular sweep handles section edges, missing
+chunks and ambiguous shapes
+
+The experimental vicinity cache was off in the default Lithium setup. A direct section listener per stationary
+drop passed the placement test but increased server CPU in the short run. The section count needs no per-item
+state. The final lookup uses `getChunkNow` after eight of nine samples in the first count implementation reached
+C2ME's `getChunk` wrapper
+
+The short comparison used the full pack and 2,304 resting drops. Each fresh JVM ran 600 warm-up ticks and
+480 measured ticks uncapped. The control had Lithium installed with `integration.lithium=false`. Each
+candidate ran once against that control. All four runs retained every drop
+
+| Variant                        |    TPS | Server CPU ms/tick | Server MB/tick | p99 ms | Max ms |
+| ------------------------------ | -----: | -----------------: | -------------: | -----: | -----: |
+| Control                        | 371.36 |               2.57 |           3.26 |   3.97 |  16.69 |
+| Direct check and listener      | 340.67 |               2.77 |           2.75 |   4.32 |  23.35 |
+| Section count                  | 423.18 |               2.18 |           2.82 |   3.00 |  17.81 |
+| Section count with getChunkNow | 415.26 |               2.25 |           3.00 |   3.01 |  15.25 |
+
+The last profile sampled two calls to the new check, both reading the block palette. The short runs do not
+isolate the effect of the lookup change
+
+### Without Lithium
+
+We copied the same fixture without the Lithium JAR. The control disabled only the new `CollisionGetterMixin`
+in the local test JAR. Each run used 600 warm-up ticks and 480 measured ticks uncapped. Both retained all
+2,304 drops
+
+| Variant | TPS | Server CPU ms/tick | Server MB/tick | p99 ms | Max ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Control | 161.57 | 6.02 | 4.50 | 10.26 | 22.61 |
+| Palette | 200.49 | 4.82 | 3.76 | 7.37 | 30.23 |
+
+The original block sweep appeared in 76 of 278 server samples in the control and 12 of 222 with the shortcut.
+The longest ticks overlapped GC pauses of 13.98 and 24.93 ms respectively. This single pair measures the
+change within the pack without Lithium. The pack with Lithium still had lower absolute tick costs
+
+All 34 GameTests passed with and without Lithium. The tests cover the three honey sorters, 64 water channels,
+all six section faces and a fence extending from the section below. A moving piston changes the collision
+shape while the block stays in place. A boat enters and leaves the same drop box while its block check stays clear
+
 ## Next tests
 
-Vanilla phases ground movement over four ticks. Count block, hard-entity and border checks in `ItemEntity.noCollision`
-before the first move. Check Lithium's `VicinityCache` and section change trackers for an unchanged-region check
-
-Test chunk readiness, new water, pistons, moving colliders, the border, pickup delay and item age. A resting drop can
-still meet a moving collider. For a long sorter, count repeated block and fluid reads. Verify movement, stack merging,
+Test chunk readiness, new water, the border, pickup delay and item age. For a long sorter, count repeated block
+and fluid reads. Verify movement, stack merging,
 pickup order and hopper timing
 
 - **Farm timing and lighting**
