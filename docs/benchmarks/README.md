@@ -11,8 +11,10 @@
 
 ## Compare builds under load
 
-Follow the [comparison rules](../../CONTRIBUTING.md#before-opening-a-pr). With two variants, `--repeats 2` runs
-A/B then B/A. Keep the four runs and their traces. Use shorter runs for checking the setup
+Start with the [existing traces](../../CONTRIBUTING.md#investigate-slower-ticks). For a specific open question,
+use a short profile with the relevant workload. Once you have a candidate, follow the
+[comparison rules](../../CONTRIBUTING.md#before-opening-a-pr). With two variants, `--repeats 2` runs
+A/B then B/A. Keep the four runs and their traces
 
 Start with a local [Fabric server](../server.md#install) with Carpet. Use separate directories for the source,
 fixture and output. The runner creates a fresh world and caps the heap at 8 GiB. Pick three CPU indexes on separate
@@ -42,8 +44,13 @@ files. The fixture manifest records each JAR's SHA-256 and the world hash. Keep 
 Compare waypoint arrivals, kills, harvests and placements before comparing tick times. If the source server has
 Spark, add `--spark` for a local profile
 
-The probe records tick durations, start times, allocations and CPU time. For runs with `--jfr`, compare heap after GC
-and pause duration. Check how many ticks at or above p99 overlap a GC pause
+The probe records tick durations, start times, allocations and CPU time. The report calculates 479 intervals
+from 480 measured ticks. Each interval runs from one tick start to the next and includes time spent waiting.
+The report shows p50, p95, p99, the longest interval with its tick numbers and the first tick's duration,
+and the count of intervals at least 100 ms long. At 20 TPS that covers two tick periods
+
+For runs with `--jfr`, compare heap after GC and pause duration. Check how many ticks at or above p99 overlap
+a GC pause
 
 ```sh
 python scripts/benchmark_report.py /bench/mixed-run --jfr-tool /jdk/bin/jfr

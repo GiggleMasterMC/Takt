@@ -11,6 +11,9 @@ Check Java, Minecraft and `takt.math` first. A custom implementation is fine for
 speeds up that path. Document the assumptions and check parity at the boundaries. For block coordinates, test negative
 positions and exact block edges
 
+Use a cache only after checking whether an early return or an existing incremental counter can skip the work. If a
+cache still helps, identify its owner, invalidation events and cost on misses
+
 Benchmark bit tricks and sorted arrays against the existing code. Count the sort, cache builds and invalidations. For
 async work, include the copy, queue time and the cost of applying the result on the owning thread
 
@@ -76,7 +79,7 @@ Run the [project checks](docs/development.md#run-the-project-checks). Use the
 [PR template](.github/pull_request_template.md) to describe the change, how you tested it in-game or after reloading the
 world, and what still needs a test
 
-For every server performance comparison, run A/B and B/A. Give each fresh JVM 7,200 warm-up ticks and 2,400 measured
+To verify a patch, run A/B and B/A. Give each fresh JVM 7,200 warm-up ticks and 2,400 measured
 ticks. Start from the same world and change one thing. Check that the workload stays active for all 9,600 ticks
 
 Report both pairs separately. Include Minecraft and mod versions, work completed, throughput, p95, p99, max MSPT, CPU
@@ -84,16 +87,20 @@ time and allocations per tick. Follow the [benchmark guide](docs/benchmarks/READ
 
 ## Investigate slower ticks
 
-Check the longest tick in each run, the ticks at or above p99 and any tick over 50 ms. Match the same event across
-traces, such as a save deadline or a player entering a new chunk. Look at the preceding ticks for a growing backlog,
-chunk waits, GC pauses and compilation work
+Start with the call site and an existing profile. Follow the work through Minecraft and the other mods. Check how
+often the caller reaches the next step and how much time that step takes per call. A faster search can reach more
+candidates per second even when the number of checks per tick stays flat
 
-If the save worker falls behind, count the saves that fell back to the tick thread and time them. How much of the spike
-did they account for?
+If the profile leaves a specific question open, capture one short run with the workload active. Use Spark for
+call stacks and JFR for waits. Match the same event across traces, such as a save deadline or a player entering
+a new chunk. For a delayed save, count and time the writes that fell back to the tick thread
 
-Use the trace to pick a suspect. Change one thing and repeat both orders. Check whether the spike disappears and the
-gain holds. Keep all runs in the report. If the cause is still open, record what you ruled out and keep a regression
-experimental. Document the repro and the next check in [the relevant experiment](docs/README.md#experiments)
+Use one focused comparison to test the suspected cause. Check the work completed and the time per tick before
+choosing a fix. If the result is unclear, record the missing evidence in the [experiment](docs/README.md#experiments)
+and stop until you have a check that can distinguish the causes
+
+Investigate a slower peak when it recurs at the same event or follows the patch across both orders. Keep all runs
+in the report and keep a repeatable regression experimental until the fix passes both orders
 
 ## Update the docs
 

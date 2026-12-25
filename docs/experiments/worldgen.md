@@ -28,6 +28,79 @@ The audit continued to completion. The sprint maxima were 12.12 ms on and 65.80 
 server-thread sample, wait or GC pause at the 65.80 ms peak. The first pair had no JFR, so the 207.53 ms
 peak remains unexplained. Keep the patch for the verified geometry and lower allocations
 
+### Cold load with path and wait tracing
+
+We repeated the saved-region test in B/A then A/B order with a fresh JVM and world copy each time.
+Only `mixin.structurebounds` changed. We started the audit before Chunky requested the chunks and stopped it
+after completion. All four runs loaded 749 chunks, generated none and matched the hash of all 2,815 pieces
+
+| Run | Patch | File checks | Unique files | Directory checks | File ms | Directory ms | Max tick ms |
+| --- | ----- | ----------: | -----------: | ---------------: | ------: | -----------: | ----------: |
+| 1   | On    |         145 |           39 |               90 |    3.72 |         6.28 |      135.36 |
+| 2   | Off   |           0 |            0 |              129 |       0 |        11.60 |      111.22 |
+| 3   | Off   |           0 |            0 |              129 |       0 |         8.44 |      134.56 |
+| 4   | On    |         145 |           39 |               90 |    3.42 |         8.94 |      116.22 |
+
+File checks count `Files.notExists` for generated template overrides. The most frequent path was checked 30 times.
+All 145 calls ran on one C2ME worker. The 106 repeats cost at most the total shown above. The control checked
+the generated directory with `Files.isDirectory` for each template load. The directory was absent in this fixture
+
+No server-thread chunk wait entered `managedBlock` in the audit window. JFR recorded a 3.49 ms park in C2ME's
+save codec in the third run. The first run had 67.65 ms of monitor contention in `Chunky.GenerationTask.update`.
+The other runs did not repeat that wait. The peak changed direction across pairs
+
+Keep the per-path check. A cached absence could hide a new generated template. Even eliminating every check
+would save less than 4 ms of worker time over the full load. Both patched runs still avoided 39 template loads
+
+### Carpet approach without Chunky
+
+The full modpack ran at 20 TPS with view and simulation distance four. A single Carpet spectator moved west
+one block every three ticks along a fixed route from (-39.5, 65, 80.5) to (-151.5, 65, 80.5). The test used
+fresh copies of the saved Nether region, in A/B then B/A order. Chunky was installed and idle
+
+All four 480-tick runs matched the player positions and the 91 loaded chunk coordinates. Of those chunks,
+32 were new at the edge of the region. The saved fortress at chunk (-10, 5) was cold at the start. All
+2,815 pieces matched the geometry hash. The player received the fortress advancement in each run
+
+| Run | Patch | Load tick ms | Entry max ms | p99 ms | Max ms | Longest tick gap ms |
+| --- | ----- | -----------: | -----------: | -----: | -----: | ------------------: |
+| 1   | Off   |        12.00 |         7.01 |  10.17 |  12.73 |               58.80 |
+| 2   | On    |         9.68 |         7.43 |   6.01 |   9.70 |              118.19 |
+| 3   | On    |         9.60 |         6.36 |  13.01 |  32.04 |              190.17 |
+| 4   | Off   |         8.88 |         4.33 |   8.46 |  11.74 |               85.60 |
+
+The fortress chunk loaded at offset 44, when the player was still at X = -48.5. Thirteen chunks arrived in
+that tick. The player's first tick inside the chunk was at offset 332. Entry max covers five ticks on either
+side of that crossing. Tick times come from the benchmark probe. The chunk audit also includes older ring
+entries, so its reported maximum is unsuitable for this route
+
+JFR sampled player ticket updates in three of the four load ticks. The fourth sampled the route function.
+There were no synchronous chunk waits in the audit window. The patch checked 19 generated paths 100 times
+per run, taking 3.42 and 2.64 ms in total on background threads
+
+The largest interval between tick starts came later at offset 265. The server requested a 38.98 ms park in
+`MinecraftServer.waitUntilNextTick` and returned after 188.88 ms. The tick itself took 1.14 ms. No GC pause
+overlapped the interval. JFR did not establish why the park lasted so long. The second and fourth runs had
+GC pauses between ticks at offset 101. The evidence leaves the effect of the patch on these gaps open
+
+### Tick start intervals
+
+The runner now reports 479 start-to-start intervals per 480 ticks. Two more local runs used fresh JVMs,
+the same modpack and the same route. The first attempt with the patch off checked the spawn chunk before it
+was ready. The retry allowed six more seconds before checking that the spawn chunk was loaded and the
+fortress was still cold. All six completed runs matched positions, chunk coordinates and geometry
+
+| Patch | p99 gap ms | Max gap ms | Tick work ms | Offset | GC pause ms |
+| ----- | ---------: | ---------: | -----------: | -----: | ----------: |
+| On    |      51.63 |     120.34 |         1.21 |    102 |       69.85 |
+| Off   |      51.44 |      78.71 |         1.17 |    101 |       44.03 |
+
+Both peaks overlapped GC pauses. Across all six runs, four intervals reached 100 ms. Three overlapped GC.
+The 190.17 ms gap occurred once, at X = -121.5, 67 ticks before entry. No chunk arrived in that tick.
+The server thread returned from its timed park 149.90 ms later than requested. JFR sampled a C2ME worker
+during the wait. The chunk audit recorded zero synchronous chunk waits. To identify the cause of the late
+return, correlate the next occurrence with OS thread scheduling and wake-up events
+
 ## Code paths
 
 - **Broader ready-chunk shortcut for spawning**

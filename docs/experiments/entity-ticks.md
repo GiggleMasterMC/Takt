@@ -124,6 +124,10 @@ The 45.96 ms tick included a 24.75 ms G1 remark pause, with 24.04 ms spent unloa
 threshold triggered the collection. JFR did not explain the rest of that tick. The other three peaks did
 not overlap GC. Samples covered teleport notifications, entity selection and fluid checks
 
+Across the four return traces, 18 of 4,614 server-thread samples included `sendTeleportTransitionToPlayers`.
+Skipping the passenger list for items would only affect that part of the teleport. The return command runs
+outside the movement queue
+
 ## Code paths
 
 - **Walk both block-contact boxes directly**

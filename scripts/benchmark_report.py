@@ -8,6 +8,7 @@ import argparse
 import csv
 from dataclasses import dataclass
 from datetime import datetime
+from itertools import pairwise
 import json
 from math import ceil
 from pathlib import Path
@@ -35,6 +36,7 @@ MIXED_COLUMNS = (
     "server CPU ms/tick",
 )
 WORLDGEN_COLUMNS = ("chunks", "wall s", "chunks/s")
+LONG_INTERVAL_NANOS = 100_000_000
 
 
 @dataclass(frozen=True)
@@ -62,6 +64,7 @@ class Measurement:
     epoch_window: tuple[int, int] | None = None
     slow_ticks: tuple[TickSample, ...] = ()
     movement: tuple[str, ...] = ()
+    tick_starts: str = ""
 
 
 class Arguments(argparse.Namespace):
@@ -197,18 +200,51 @@ def read_tick_times(
             samples.append(sample)
     if len(samples) != expected_ticks:
         raise ValueError(f"Expected {expected_ticks} tick samples, got {len(samples)}")
-    return sorted(samples, key=lambda tick: tick.nanos)
+    return samples
+
+
+def timing_stats(nanos: list[int]) -> tuple[float, int, int, int]:
+    ordered = sorted(nanos)
+    count = len(ordered)
+    return (
+        median(ordered),
+        ordered[ceil(count * 0.95) - 1],
+        ordered[ceil(count * 0.99) - 1],
+        ordered[-1],
+    )
+
+
+def tick_start_summary(samples: list[TickSample]) -> str:
+    gaps: list[int] = []
+    for current, following in pairwise(samples):
+        gap = following.start_epoch_nanos - current.start_epoch_nanos
+        if gap <= 0:
+            raise ValueError(f"Tick start did not advance at tick {following.tick}")
+        gaps.append(gap)
+    if not gaps:
+        return "Tick starts: no intervals"
+
+    p50, p95, p99, longest = timing_stats(gaps)
+    start = samples[gaps.index(longest)]
+    long_intervals = sum(gap >= LONG_INTERVAL_NANOS for gap in gaps)
+    return (
+        f"Tick starts: {len(gaps)} intervals, p50 {p50 / 1e6:.2f} ms, "
+        f"p95 {p95 / 1e6:.2f} ms, p99 {p99 / 1e6:.2f} ms, "
+        f"max {longest / 1e6:.2f} ms (ticks {start.tick} -> {start.tick + 1}, "
+        f"first tick {start.nanos / 1e6:.2f} ms), "
+        f"{long_intervals} at least {LONG_INTERVAL_NANOS / 1e6:g} ms"
+    )
 
 
 def movement_summary(label: str, samples: list[TickSample]) -> str:
-    threshold = samples[ceil(len(samples) * 0.99) - 1].nanos
+    _, _, threshold, _ = timing_stats([sample.nanos for sample in samples])
     additions = sum(sample.movement_adds for sample in samples)
     peak = max(sample.queue_peak for sample in samples)
     growths = sum(sample.queue_growths for sample in samples)
     slow_growths = sum(s.queue_growths for s in samples if s.nanos >= threshold)
     return (
         f"Movement {label}: {additions} adds, peak {peak}, {growths} growths, "
-        f"{slow_growths} at or above p99, longest tick {samples[-1].tick}"
+        f"{slow_growths} at or above p99, longest tick {max(samples, key=lambda s: s.nanos).tick}"
     )
 
 
@@ -228,16 +264,10 @@ def tick_measurement(
         raise ValueError(f"Probe measured {ticks} ticks instead of the planned count")
     movement_queue = manifest.get("movementQueue") is True
     samples = read_tick_times(run.path / "taktbench-ticks.csv", ticks, movement_queue)
-    nanos = [sample.nanos for sample in samples]
     actions = read_actions(run.path / "taktbench-workload.json", scenario, ticks)
     if not scenario and any(count == 0 for count in actions.values()):
         raise ValueError(f"Workload actions did not run: {actions}")
-    times = (
-        median(nanos),
-        nanos[ceil(ticks * 0.95) - 1],
-        nanos[ceil(ticks * 0.99) - 1],
-        nanos[-1],
-    )
+    times = timing_stats([sample.nanos for sample in samples])
     values: list[float | None] = [time / 1e6 for time in times]
     for key, units in (
         ("processCpuNanos", 1e6),
@@ -271,6 +301,7 @@ def tick_measurement(
         sample_window(metrics),
         slow,
         movement,
+        tick_start_summary(samples),
     )
 
 
@@ -452,6 +483,8 @@ def report(results: Path, tool: Path | None) -> int:
         measurements.append(measurement)
         print(f"{run.path.name} ({measurement.context})")
         print_values(columns, measurement.values)
+        if measurement.tick_starts:
+            print(measurement.tick_starts)
         for line in measurement.movement:
             print("  " + line)
         print(
