@@ -32,8 +32,12 @@
       straight channel. Keep individual positions
 - [x] Align the five-tick return phase in the [water sprint](docs/experiments/item-transport.md#spacing-and-water-currents).
       Each run returned 55,296 drops. Keep `mixin.watercurrent` opt-in. Server CPU fell in A/B and rose in B/A
-- [ ] Check how often mobs share a path segment. Test reuse only if navigation rules, goals and block changes
-      allow the same route. Compare path results and cost per search
+- [x] Check [shared routes](docs/experiments/pathfinding.md#shared-routes-between-zombies) across mobs.
+      Two of 223 searches shared three steps with another mob. No two mobs made matching requests
+- [x] Check [Nether roof farm paths](docs/experiments/pathfinding.md#nether-roof-gold-farm).
+      No repeats at the entrances. The 34 repeats below them took 1.62 ms across 480 ticks. Keep the retries
+- [x] Trace [first searches](docs/experiments/pathfinding.md#first-searches-at-the-entrances) at the farm.
+      Neighbour checks took 83% of the six searches. Earlier limits changed partial routes. Keep the existing budget
 - [x] Compare [block contacts](docs/experiments/entity-ticks.md#block-contacts-in-the-full-pack) in both orders.
       The peak without GC changed direction. The 40-tick pattern also occurred with the patch off
 - [x] Measure [autosave](docs/experiments/player-saves.md#five-player-autosave-deadline) at a fixed deadline.
