@@ -2,6 +2,35 @@
 
 [Documentation index](../README.md)
 
+## Block contacts in the full pack
+
+We toggled only `mixin.blockcontacts` with the [full pack](../benchmarks/mod-versions.md#full-pack) and five
+Carpet players. Each fresh JVM ran 7,200 warm-up ticks and 2,400 measured ticks uncapped. Both walkers reached
+27 waypoints, the fighter killed 57 husks, and the farmer and builder each completed 240 actions in every run
+
+CPU and server columns give ms/tick. MB is process allocation per tick
+
+| Run | Patch |    TPS | p50 / p95 / p99 / max (ms) |  CPU | Server |    MB | Kills |
+| --- | ----- | -----: | -------------------------: | ---: | -----: | ----: | ----: |
+| 1   | Off   | 406.20 | 2.19 / 3.11 / 4.29 / 12.38 | 3.44 |   2.38 | 2.188 |    57 |
+| 2   | On    | 422.75 | 2.11 / 2.81 / 4.03 / 14.70 | 3.44 |   2.32 | 2.192 |    57 |
+| 3   | On    | 412.16 | 2.16 / 3.02 / 4.13 / 25.21 | 3.61 |   2.37 | 2.165 |    57 |
+| 4   | Off   | 420.17 |  2.14 / 2.83 / 4.06 / 9.30 | 3.24 |   2.32 | 2.187 |    57 |
+
+The first pair gained 4.1% TPS with the patch. The second lost 1.9%. The longest ticks without GC were
+7.60, 5.19, 6.07 and 5.40 ms. None of the samples from the 25 slowest non-GC ticks per run included
+the block-contact traversal. The full trace contained only 7, 3, 3 and 2 such samples
+
+In each run the slow ticks clustered on one phase of a 40-tick cycle. That accounted for 94 of the 100
+slowest non-GC ticks. The workload checks for a husk on that interval. Samples also showed natural spawning,
+chunk access and Lithium collision checks. The evidence supports keeping the current patch. For a closer
+look at contact costs, use the water channels where every drop moves each tick
+
+We shifted the husk timer in two diagnostic runs with the patch enabled. The original 40-tick peak dispersed,
+but kills fell from 56 to 2 and from 60 to 15. The second test supplied a fresh sword for each window and
+confirmed the target was still in reach at the end. The change in combat activity prevents attributing the
+peak to the timer alone
+
 ## Movement queue with 2,304 (36 stacks) moving drops
 
 We toggled only `mixin.entitymovement` in the [full pack](../benchmarks/mod-versions.md#full-pack). Each fresh JVM
@@ -323,9 +352,13 @@ fallback sweeps
 
 - **Reuse block-contact geometry**
 
-  Measure reuse of floored endpoint bounds in the two-cell fallback and a separate one-block horizontal rejection in
-  `VoxelCrossing`. Check exact boundaries and visitor aborts, resting and moving items, and mobs with larger boxes. Keep
-  the existing traversal loops separate
+  A one-block horizontal rejection in `VoxelCrossing` matched the current predicate on 8,192 inputs per case,
+  including the values immediately around one block. Four JVMs tested both orders. Long moves fell from
+  5.77-6.39 ns/call to 4.06-4.49 ns/call. Short moves rose from 7.97-8.77 ns/call to 9.18-9.44 ns/call
+  in every JVM. Keep the current guard
+
+  Measure reuse of floored endpoint bounds in the two-cell fallback. Check exact boundaries and visitor aborts,
+  resting and moving items, and mobs with larger boxes
 
 - **Single-box fluid collision**
 

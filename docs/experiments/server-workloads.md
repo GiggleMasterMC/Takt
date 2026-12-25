@@ -4,6 +4,25 @@
 
 See the [full-pack benchmark](../benchmarks/full-pack.md) for the comparison with and without Takt
 
+## Portal creation on loaded chunks
+
+With the full pack and C2ME, we toggled `mixin.portals` on four Overworld platforms, alternating X and Z.
+An initial control failed to clear two sites because Minecraft reported an unloaded position. Both portals
+landed one block away from the candidate results. We repeated the checks with the whole search area force-loaded
+
+All four runs of the portal search per setting agreed on the corner, axis, size and frame hash. The probe
+counted requests to `getChunk` and `getChunkNow`. The latter checks only ready chunks
+
+| Site | Off, getChunk | On, getChunk | On, getChunkNow |
+| ---- | ------------: | -----------: | --------------: |
+| 1    |       489,499 |        6,394 |           5,092 |
+| 2    |       494,296 |        6,431 |           5,129 |
+| 3    |       496,844 |        6,418 |           5,116 |
+| 4    |       498,988 |        6,556 |           5,254 |
+
+The control made no `getChunkNow` calls. Each search touched nine chunks. The combined request count fell
+by about 98%. These are request counts from two fresh servers. The first call in each JVM included cold code
+
 ## Code paths
 
 - **Packed and bitwise portal-cache chunk keys**

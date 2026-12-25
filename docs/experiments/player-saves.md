@@ -2,6 +2,34 @@
 
 [Documentation index](../README.md)
 
+## Five player autosave deadline
+
+We toggled `mixin.autosave` in the [full pack](../benchmarks/mod-versions.md#full-pack) with the save trace probe.
+Each fresh JVM ran 7,200 warm-up ticks and 2,400 measured ticks uncapped. The probe armed one autosave before
+the sprint. The deadline was 598 ticks after the first measured tick in every run
+
+Both walkers reached 27 waypoints. Harvests and placements were 240, 241, 240 and 240 in run order. CPU and
+server columns give ms/tick. MB is process allocation per tick
+
+| Run | Patch |    TPS | p50 / p95 / p99 / max (ms) |  CPU | Server |    MB | Kills |
+| --- | ----- | -----: | -------------------------: | ---: | -----: | ----: | ----: |
+| 1   | Off   | 402.73 | 2.16 / 3.24 / 4.29 / 38.86 | 3.24 |   2.43 | 2.161 |    58 |
+| 2   | On    | 392.94 | 2.23 / 3.22 / 4.74 / 25.32 | 3.50 |   2.45 | 2.180 |    58 |
+| 3   | On    | 407.47 | 2.13 / 3.23 / 4.41 / 15.23 | 3.33 |   2.40 | 2.156 |    57 |
+| 4   | Off   | 407.17 | 2.16 / 2.91 / 4.08 / 40.88 | 3.25 |   2.38 | 2.299 |    59 |
+
+| Run | Save ticks | Deadline (ms) | Six ticks total (ms) | Max outside GC (ms) |
+| --- | ---------: | ------------: | -------------------: | ------------------: |
+| 1   |          1 |         38.86 |                49.71 |               38.86 |
+| 2   |          5 |         17.36 |                46.00 |               17.36 |
+| 3   |          5 |         15.23 |                46.54 |               15.23 |
+| 4   |          1 |         40.88 |                56.22 |               40.88 |
+
+With the patch on, each of the five preceding ticks saved one player. Both deadline ticks were shorter, by
+55% and 63%. The six-tick window includes the deadline and the five preceding ticks. Overall p99 rose in both
+pairs because the five early saves now occupied separate ticks in the tail. The second run's 25.32 ms peak
+occurred after the save window during GC. Keep the current scheduling
+
 ## Code paths
 
 - **Cursor for player saves**

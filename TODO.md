@@ -21,14 +21,27 @@
       If runs are long enough, compare a shared offset against per-item movement. Check pickup, merging and reload
 - [ ] Check how often mobs share a path segment. Test reuse only if navigation rules, goals and block changes
       allow the same route. Compare path results and cost per search
-- [ ] Compare `mixin.blockcontacts` next, then autosave, portals and structure bounds in their own workloads
+- [x] Compare [block contacts](docs/experiments/entity-ticks.md#block-contacts-in-the-full-pack) in both orders.
+      The peak without GC changed direction. The 40-tick pattern also occurred with the patch off
+- [x] Measure [autosave](docs/experiments/player-saves.md#five-player-autosave-deadline) at a fixed deadline.
+      Five early writes reduced the deadline peak in both pairs and raised overall p99
+- [x] Check [portal creation](docs/experiments/server-workloads.md#portal-creation-on-loaded-chunks) on loaded
+      platforms. Both settings chose the same portals after confirming that the search area was ready
+- [x] Compare [structure bounds](docs/experiments/worldgen.md#saved-nether-fortress-chunks) on saved chunks.
+      Geometry matched. The first peak did not recur in the warmed run
+- [ ] Keep combat activity fixed when shifting the husk timer. Record target health and weapon damage for each
+      missed kill before attributing the 40-tick peak to the scheduled function
+- [ ] Trace the entire chunk-loading window, including startup, before attributing the cold peak to a patch.
+      Compare tick times at the same stage of the load and record whether each template is cached
 - [ ] Apply the [comparison rules](CONTRIBUTING.md#before-opening-a-pr) to each patch. Investigate outliers and
       repeat both orders after a fix. If throughput improves but max MSPT rises, trace the longest tick and fix
       any repeatable regression before accepting the change. Wait for approval before starting benchmarks
-- [ ] Review startup, config, the public API, extensions and commands. Flatten builders and callbacks. Check permissions
-      and ownership of mutable state
-- [ ] Review each optimization, integration and rule with its mixins. Trace how state is created, used and released.
-      Move repeated validation out of tick paths when inputs stay valid
+- [x] Review startup, config, the public API, extensions and commands. Check operator permissions, extension
+      isolation, status output and config preview across restarts
+- [x] Review the mixin entry points, integrations and farm rule. Check ownership of the per-world farm state,
+      the per-server save window, the template cache and the per-structure piece index
+- [ ] Measure repeated checks in the hot paths before moving validation out of a tick. Preserve the generated
+      structure override check across resource reloads
 - [ ] Share operations with the same contract. Keep feature-specific decisions in the owning module. Check `takt.math`
       before adding another calculation
 - [ ] Count redundant lookups, allocations, copies and synchronization. Preserve game results, order, random draws

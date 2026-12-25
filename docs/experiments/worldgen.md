@@ -4,6 +4,30 @@
 
 See the [Piglin Donjon benchmark](../benchmarks/piglin-donjon.md) for the structure index comparison
 
+## Saved Nether fortress chunks
+
+We toggled `mixin.structurebounds` on copies of the same Nether region with the full pack and C2ME.
+Chunky processed the same circle in both runs. The audit recorded 749 loaded chunks, zero newly generated
+chunks and identical geometry for all 2,815 fortress pieces, including their junctions
+
+| Run | Patch | Template loads | Conversions | Allocated GB | Max (ms) |
+| --- | ----- | -------------: | ----------: | -----------: | -------: |
+| 1   | Off   |            129 |         114 |        16.92 |   132.03 |
+| 2   | On    |             90 |          75 |        12.72 |   207.53 |
+
+The patch avoided 39 template loads and conversions. Allocation covers the chunk audit window across JVM
+threads. The higher maximum prompted a second check in reverse order with JFR and a 7,200-tick warm-up
+
+| Run | Patch | Template loads | Conversions | Allocated GB | Audit max (ms) |
+| --- | ----- | -------------: | ----------: | -----------: | -------------: |
+| 3   | On    |              9 |           0 |        12.75 |          23.87 |
+| 4   | Off   |             11 |           0 |        17.24 |          65.80 |
+
+The warm-up populated the template cache. The 2,400-tick sprint ended before Chunky finished in both runs.
+The audit continued to completion. The sprint maxima were 12.12 ms on and 65.80 ms off. JFR showed no
+server-thread sample, wait or GC pause at the 65.80 ms peak. The first pair had no JFR, so the 207.53 ms
+peak remains unexplained. Keep the patch for the verified geometry and lower allocations
+
 ## Code paths
 
 - **Broader ready-chunk shortcut for spawning**
@@ -30,16 +54,16 @@ five Carpet players and the same tick probe. Each JVM ran 7,200 warm-up ticks fo
 rules were off. TPS uses measured ticks divided by elapsed seconds. CPU times are per tick, with C2 read from Windows
 thread counters
 
-| Build     | Order | Spawning patch |    TPS | p99 / max (ms) | Process CPU | Server CPU | C2 CPU | JVM MB/tick |
-| --------- | ----: | -------------- | -----: | -------------: | ----------: | ---------: | -----: | ----------: |
-| Original  |     1 | Off            | 385.50 |   4.41 / 13.23 |       3.346 |      2.493 |  0.566 |       2.360 |
-| Original  |     2 | On             | 416.45 |   3.97 / 11.41 |       3.034 |      2.298 |  0.508 |       2.160 |
-| Original  |     3 | On             | 418.00 |   4.07 / 23.10 |       3.268 |      2.292 |  0.664 |       2.171 |
-| Original  |     4 | Off            | 396.10 |   4.27 / 17.10 |       3.717 |      2.396 |  0.710 |       2.320 |
-| Refactor  |     1 | Off            | 382.92 |   4.37 / 14.41 |       3.288 |      2.572 |  0.410 |       2.503 |
-| Refactor  |     2 | On             | 428.36 |   3.88 / 12.47 |       3.105 |      2.279 |  0.508 |       2.177 |
-| Refactor  |     3 | On             | 414.91 |   4.21 / 17.53 |       3.509 |      2.344 |  0.553 |       2.157 |
-| Refactor  |     4 | Off            | 396.06 |   4.25 / 12.18 |       3.353 |      2.461 |  0.469 |       2.343 |
+| Build    | Order | Spawning patch |    TPS | p99 / max (ms) | Process CPU | Server CPU | C2 CPU | JVM MB/tick |
+| -------- | ----: | -------------- | -----: | -------------: | ----------: | ---------: | -----: | ----------: |
+| Original |     1 | Off            | 385.50 |   4.41 / 13.23 |       3.346 |      2.493 |  0.566 |       2.360 |
+| Original |     2 | On             | 416.45 |   3.97 / 11.41 |       3.034 |      2.298 |  0.508 |       2.160 |
+| Original |     3 | On             | 418.00 |   4.07 / 23.10 |       3.268 |      2.292 |  0.664 |       2.171 |
+| Original |     4 | Off            | 396.10 |   4.27 / 17.10 |       3.717 |      2.396 |  0.710 |       2.320 |
+| Refactor |     1 | Off            | 382.92 |   4.37 / 14.41 |       3.288 |      2.572 |  0.410 |       2.503 |
+| Refactor |     2 | On             | 428.36 |   3.88 / 12.47 |       3.105 |      2.279 |  0.508 |       2.177 |
+| Refactor |     3 | On             | 414.91 |   4.21 / 17.53 |       3.509 |      2.344 |  0.553 |       2.157 |
+| Refactor |     4 | Off            | 396.06 |   4.25 / 12.18 |       3.353 |      2.461 |  0.469 |       2.343 |
 
 Each walker reached 27 waypoints. Every run had 241 harvests and 241 placements. Husk kills in run order were 60, 60,
 60, 58 before and 59, 57, 57, 57 after
