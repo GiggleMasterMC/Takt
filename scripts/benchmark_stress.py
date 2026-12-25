@@ -226,6 +226,7 @@ def add_flow_channels(
         [
             "scoreboard objectives add tbs_flow dummy",
             "scoreboard players set #recycled tbs_flow 0",
+            "execute store result score #start tbs_flow run time query gametime",
             f"schedule function takt_stress:flow/tick {FLOW_POLL_TICKS}t",
         ],
     )
@@ -250,6 +251,9 @@ def add_flow_channels(
             "execute as @e[type=minecraft:item,tag=tbs_item] run function takt_stress:flow/count_unit",
             "execute store result storage takt_stress:work counts.item_units int 1 run scoreboard players get #units tbs_flow",
             "execute store result storage takt_stress:work counts.flow_recycled int 1 run scoreboard players get #recycled tbs_flow",
+            "execute store result score #elapsed tbs_flow run time query gametime",
+            "scoreboard players operation #elapsed tbs_flow -= #start tbs_flow",
+            "execute store result storage takt_stress:work counts.flow_elapsed int 1 run scoreboard players get #elapsed tbs_flow",
         ]
     )
 

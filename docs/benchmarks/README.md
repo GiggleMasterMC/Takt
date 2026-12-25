@@ -96,6 +96,11 @@ transfers and merges. Fixed drop populations use Vanilla’s special pickup dela
 Each water channel returns drops to the same lane after the dry runout. The report counts passes, moving items and
 changes in item units or entity counts. Recycling commands run inside the sample
 
+For `moving-drops` with `--sprint`, the runner freezes the world before spawning items. Each sprint advances
+the world for its requested ticks plus one transition tick before the freeze resumes. The runner checks the
+elapsed game time at all three boundaries and rejects a return on either transition tick. Use warm-up and
+measurement lengths divisible by five. Compare `flow_recycled` across variants before interpreting throughput
+
 Keep the combined duration within 9,600 ticks. Fixed drops use unlimited lifetime. Merge waves start at age -6,000
 so the items can still merge. Each hopper starts with 24 stacks in its supply barrel. Fire and regeneration last
 12,000 ticks

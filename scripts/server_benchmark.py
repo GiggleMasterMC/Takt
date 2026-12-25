@@ -23,6 +23,7 @@ from typing import cast
 
 from benchmark_stress import (
     BRIDGE_PLAYER,
+    FLOW_POLL_TICKS,
     MAX_STRESS_TICKS,
     SCENARIOS,
     create_stress_pack,
@@ -343,13 +344,18 @@ def stress_counts(console: Console) -> dict[str, int]:
     return read_counts(console, "takt_stress", "work")
 
 
-def spawn_stress(console: Console, scenario: str) -> dict[str, int]:
+def spawn_stress(
+    console: Console, scenario: str, *, freeze_flow: bool = False
+) -> dict[str, int]:
     console.send("execute in minecraft:overworld run function takt_stress:load")
     wait_for_sites(console, "takt_stress", "TAKT_STRESS_LOADED")
     console.command(
         "execute in minecraft:overworld run function takt_stress:build",
         r"TAKT_STRESS_BUILT",
     )
+    if freeze_flow:
+        # A sprint restores the frozen state. Console and profiler delays cannot advance the flow.
+        console.send("tick freeze")
     console.command(
         "execute in minecraft:overworld run function takt_stress:spawn",
         r"TAKT_STRESS_SPAWNED",
@@ -435,8 +441,9 @@ def stop_profiles(args: Arguments, directory: Path, console: Console) -> None:
 def execute_workload(args: Arguments, directory: Path) -> None:
     with server(args, directory) as console:
         initial: dict[str, int] | None = None
+        freeze_flow = args.scenario == "moving-drops" and args.sprint
         if args.scenario:
-            initial = spawn_stress(console, args.scenario)
+            initial = spawn_stress(console, args.scenario, freeze_flow=freeze_flow)
             sample = stress_counts
         else:
             spawn_workload(console)
@@ -477,6 +484,22 @@ def execute_workload(args: Arguments, directory: Path) -> None:
                 validate_stress_counts(
                     args.scenario, initial, before, after, args.ticks
                 )
+            if freeze_flow:
+                elapsed = (
+                    initial["flow_elapsed"],
+                    before["flow_elapsed"],
+                    after["flow_elapsed"],
+                )
+                # Vanilla restores the frozen state one game tick after the sprint ends.
+                expected = (0, args.warmup + 1, args.warmup + args.ticks + 2)
+                if elapsed != expected:
+                    raise ValueError(
+                        f"Flow clock drifted: expected {expected}, got {elapsed}"
+                    )
+                if any(tick % FLOW_POLL_TICKS == 0 for tick in elapsed[1:]):
+                    raise ValueError(
+                        "A return fell on an unmeasured sprint transition tick"
+                    )
         else:
             print(f"{directory.name}: {counts}", flush=True)
 
