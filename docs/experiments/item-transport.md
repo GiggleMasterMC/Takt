@@ -74,9 +74,12 @@ drop passed the placement test but increased server CPU in the short run. The se
 state. The final lookup uses `getChunkNow` after eight of nine samples in the first count implementation reached
 C2ME's `getChunk` wrapper
 
-The short comparison used the full pack and 2,304 resting drops. Each fresh JVM ran 600 warm-up ticks and
-480 measured ticks uncapped. The control had Lithium installed with `integration.lithium=false`. Each
-candidate ran once against that control. All four runs retained every drop
+### With Lithium
+
+The [full pack](../benchmarks/mod-versions.md#full-pack) ran 2,304 resting drops in fresh JVMs. Each run used
+600 warm-up ticks and 480 measured ticks uncapped. Every run retained all drops. The control used
+`integration.lithium=false`. The first control used the listener prototype JAR with the integration disabled.
+The reverse pair used the same final JAR for both runs and changed only `integration.lithium`
 
 | Variant                        |    TPS | Server CPU ms/tick | Server MB/tick | p99 ms | Max ms |
 | ------------------------------ | -----: | -----------------: | -------------: | -----: | -----: |
@@ -85,13 +88,19 @@ candidate ran once against that control. All four runs retained every drop
 | Section count                  | 423.18 |               2.18 |           2.82 |   3.00 |  17.81 |
 | Section count with getChunkNow | 415.26 |               2.25 |           3.00 |   3.01 |  15.25 |
 
-The last profile sampled two calls to the new check, both reading the block palette. The short runs do not
-isolate the effect of the lookup change
+The final shortcut reduced server CPU and allocation in both orders. The reverse pair had a higher p99
+with the shortcut. Its longest tick overlapped a 14.08 ms GC pause. The control had no GC pause in its
+longest tick. The two short pairs leave the effect on tail latency open
+
+| B/A order | TPS | Server CPU ms/tick | Server MB/tick | p99 ms | Max ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Section count with getChunkNow | 353.61 | 2.38 | 3.07 | 5.04 | 16.97 |
+| Control | 346.09 | 2.70 | 3.42 | 4.79 | 5.21 |
 
 ### Without Lithium
 
 We copied the same fixture without the Lithium JAR. The control disabled only the new `CollisionGetterMixin`
-in the local test JAR. Each run used 600 warm-up ticks and 480 measured ticks uncapped. Both retained all
+in the local test JAR. Each run used 600 warm-up ticks and 480 measured ticks uncapped. All four retained all
 2,304 drops
 
 | Variant | TPS | Server CPU ms/tick | Server MB/tick | p99 ms | Max ms |
@@ -100,8 +109,19 @@ in the local test JAR. Each run used 600 warm-up ticks and 480 measured ticks un
 | Palette | 200.49 | 4.82 | 3.76 | 7.37 | 30.23 |
 
 The original block sweep appeared in 76 of 278 server samples in the control and 12 of 222 with the shortcut.
-The longest ticks overlapped GC pauses of 13.98 and 24.93 ms respectively. This single pair measures the
-change within the pack without Lithium. The pack with Lithium still had lower absolute tick costs
+The longest ticks overlapped GC pauses of 13.98 and 24.93 ms respectively
+
+| B/A order | TPS | Server CPU ms/tick | Server MB/tick | p99 ms | Max ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Palette | 216.45 | 4.36 | 3.56 | 6.62 | 22.59 |
+| Control | 127.16 | 7.03 | 4.53 | 12.87 | 22.85 |
+
+The reverse pair reused both original JARs. The longest ticks overlapped GC pauses of 17.84 and 15.65 ms
+respectively. The palette reduced server CPU, allocation and p99 in both orders. The longest tick outside
+GC fell from 11.13 to 7.66 ms in A/B and from 13.45 to 8.80 ms in B/A
+
+Keep both paths. The pack with Lithium had lower absolute tick costs. The short comparisons show the
+direction of the CPU change in this workload and give two different estimates of its size
 
 All 34 GameTests passed with and without Lithium. The tests cover the three honey sorters, 64 water channels,
 all six section faces and a fence extending from the section below. A moving piston changes the collision

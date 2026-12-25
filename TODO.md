@@ -26,8 +26,8 @@
       Lithium. Use its incremental section counts or the vanilla palette. Keep entity and border checks live
 - [x] Run the sorter and resting drop GameTests with and without Lithium. Cover all six section faces,
       a moving piston and a boat entering and leaving the drop's box
-- [ ] Confirm the section shortcut in both orders before merging. Compare the palette and counter paths
-      against their own controls
+- [x] Compare the [section shortcut](docs/experiments/item-transport.md#resting-item-block-sweeps) in both orders.
+      The palette and counter paths each reduced server CPU and allocation against their own controls
 - [ ] Check whether drops in a straight water channel keep their spacing. Count consecutive ticks with the same
       displacement and how often collisions, hoppers, players or chunk boundaries require individual positions.
       If runs are long enough, compare a shared offset against per-item movement. Check pickup, merging and reload
