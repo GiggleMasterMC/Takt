@@ -30,6 +30,16 @@ With the patch on, each of the five preceding ticks saved one player. Both deadl
 pairs because the five early saves now occupied separate ticks in the tail. The second run's 25.32 ms peak
 occurred after the save window during GC. Keep the current scheduling
 
+## Failed JSON writes
+
+Minecraft logs stats and advancement write failures and returns normally. Takt now checks both writers after
+the early save. A failed write leaves that player eligible for one retry when the regular autosave runs
+
+Two GameTests block one JSON path at a time with a directory. Before the fix, both tests recorded zero
+deadline attempts despite a successful NBT write. After the fix, the next early tick saves the second player
+and the deadline retries the first. The tests read the new XP level, jump count and advancement criterion
+from disk before disconnecting either player
+
 ## Code paths
 
 - **Cursor for player saves**

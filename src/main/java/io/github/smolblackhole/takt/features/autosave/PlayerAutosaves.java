@@ -133,10 +133,16 @@ public final class PlayerAutosaves {
         playerNbtReplaced = false;
         try {
             invoker.takt$savePlayer(player);
-            return playerNbtReplaced;
+            return playerNbtReplaced
+                    && !((JsonSaveResult) player.getStats()).takt$saveFailed()
+                    && !((JsonSaveResult) player.getAdvancements()).takt$saveFailed();
         } finally {
             savingPlayer = null;
         }
+    }
+
+    public interface JsonSaveResult {
+        boolean takt$saveFailed();
     }
 
     public interface Source {

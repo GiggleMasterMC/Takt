@@ -37,8 +37,8 @@
       The peak without GC changed direction. The 40-tick pattern also occurred with the patch off
 - [x] Measure [autosave](docs/experiments/player-saves.md#five-player-autosave-deadline) at a fixed deadline.
       Five early writes reduced the deadline peak in both pairs and raised overall p99
-- [ ] Check what happens when an early save replaces NBT but a stats or advancement write fails. Verify whether
-      the deadline retries the failed write before changing save scheduling or durability
+- [x] Retry failed [stats and advancement writes](docs/experiments/player-saves.md#failed-json-writes) at the
+      autosave deadline. Verify the current NBT and both JSON files and skip players already saved successfully
 - [x] Check [portal creation](docs/experiments/server-workloads.md#portal-creation-on-loaded-chunks) on loaded
       platforms. Both settings chose the same portals after confirming that the search area was ready
 - [x] Compare [structure bounds](docs/experiments/worldgen.md#saved-nether-fortress-chunks) on saved chunks.
