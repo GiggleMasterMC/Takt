@@ -54,6 +54,8 @@
       Keep `mixin.inventory` opt-in. The trigger got faster while the median hit tick rose
 - [x] Verify [award order and fixed loot](docs/experiments/entity-ticks.md#award-order-and-fixed-loot) in B/A.
       All 248 grants matched in order. Keep the filter opt-in because recurring revocations keep the full scan active
+- [x] Compare the [Cauldron fix](docs/experiments/entity-ticks.md#inventory-filter-with-the-cauldron-fix)
+      in both orders. The trigger median fell by 73% while hit p95 rose in both pairs. Keep `mixin.inventory` opt-in
 - [x] Trace [cold fortress loads](docs/experiments/worldgen.md#cold-load-with-path-and-wait-tracing) from the
       first request to completion. The 145 override checks took under 4 ms on one worker. Keep the checks
 - [x] Compare [fortress entry](docs/experiments/worldgen.md#carpet-approach-without-chunky) with a single Carpet

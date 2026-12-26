@@ -116,8 +116,41 @@ same order in both runs
 | On     |               0.568 |                 4.99 |
 | Off    |               0.579 |                 5.06 |
 
-Keep the filter opt-in. The repeated revocations keep the full traversal active in this pack. The short comparison
-shows no clear gain for this workload
+With the original Cauldron Concrete Powder advancement, each revocation forced the next check to use the full map
+
+### Inventory filter with the Cauldron fix
+
+We ran the full pack in A/B and B/A order with a fresh JVM for each run. All four used the same Cauldron Concrete
+Powder datapack override. It checks the player drop statistic once a second and disables the inventory advancement.
+Only `mixin.inventory` changed between runs
+
+Each run used 1,200 warm-up ticks, 40 ticks to clear the last target and 1,200 uncapped measurement ticks. Each
+walker reached 13 waypoints. The farmer harvested 120 crops and the builder placed 120 blocks. The fighter killed
+30 husks and received one rotten flesh per spawn. The 60 measured inventory changes matched in order, stack size,
+durability and listener counts. Before the measured window the fighter landed 31, 29, 31 and 31 hits respectively
+
+The probe recorded 56 fighter and 67 builder grants across each run, including eight simultaneous test criteria.
+The order matched for each player. Cauldron Concrete Powder issued zero grants. The trigger timings cover the
+30 durability changes in each window. Tick timings include the rest of the server work
+
+| Run | Filter | Trigger median (ms) | Hit median (ms) | Hit p95 (ms) | Hit max (ms) |
+| --: | ------ | ------------------: | --------------: | -----------: | -----------: |
+|   1 | Off    |               0.540 |            5.53 |         8.01 |        20.61 |
+|   2 | On     |               0.146 |            5.63 |        22.48 |        39.70 |
+|   3 | On     |               0.148 |            6.08 |        13.36 |        15.49 |
+|   4 | Off    |               0.570 |            5.80 |         9.42 |         9.80 |
+
+| Run | TPS | Tick p95 (ms) | Tick p99 (ms) | Max (ms) | Other ticks over 10 ms |
+| --: | --: | ------------: | ------------: | -------: | ---------------------: |
+|   1 | 324 |          5.01 |          7.74 |    20.61 |                      7 |
+|   2 | 230 |         10.35 |         25.33 |    46.55 |                     55 |
+|   3 | 260 |          8.74 |         18.07 |    29.03 |                     37 |
+|   4 | 260 |          6.46 |         16.57 |   112.32 |                     19 |
+
+Other ticks exclude the fighter's recorded inventory changes. In run 2 the 39.70 ms hit spent 0.55 ms in the
+trigger. The longest tick in run 4 fell outside those changes. The filter cut median trigger cost by about 73%
+in both pairs. Median hit time and hit p95 rose in both pairs. The number of other ticks over 10 ms also rose.
+Keep `mixin.inventory` opt-in until a comparison shows a repeatable gain for the full tick
 
 ## Movement queue with 2,304 (36 stacks) moving drops
 
