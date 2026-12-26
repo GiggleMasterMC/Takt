@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Iterator;
 import net.minecraft.util.ClassInstanceMultiMap;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.item.PrimedTnt;
 import net.minecraft.world.level.entity.EntityAccess;
 import net.minecraft.world.level.entity.EntitySection;
@@ -19,8 +20,15 @@ import org.spongepowered.asm.mixin.injection.At;
 
 @Mixin(EntitySection.class)
 abstract class EntitySectionMixin {
-    @Unique private int takt$primedTnt;
-    @Unique private ArrayList<EntityAccess> takt$otherEntities;
+    @Unique private int takt$nonBlockers;
+    @Unique private ArrayList<EntityAccess> takt$potentialBlockers;
+
+    @Unique
+    private static boolean takt$cannotBlockTnt(EntityAccess entity) {
+        // Both inherit Entity.canBeCollidedWith. Subclasses can override it
+        var type = entity.getClass();
+        return type == PrimedTnt.class || type == ItemEntity.class;
+    }
 
     @ModifyExpressionValue(
             method = "add",
@@ -33,13 +41,13 @@ abstract class EntitySectionMixin {
         if (!added) {
             return false;
         }
-        if (entity.getClass() == PrimedTnt.class) {
-            takt$primedTnt++;
-        } else if (takt$otherEntities != null) {
-            if (takt$otherEntities.size() + 1 >= takt$primedTnt) {
-                takt$otherEntities = null;
+        if (takt$cannotBlockTnt(entity)) {
+            takt$nonBlockers++;
+        } else if (takt$potentialBlockers != null) {
+            if (takt$potentialBlockers.size() + 1 >= takt$nonBlockers) {
+                takt$potentialBlockers = null;
             } else {
-                takt$otherEntities.add(entity);
+                takt$potentialBlockers.add(entity);
             }
         }
         return true;
@@ -56,15 +64,16 @@ abstract class EntitySectionMixin {
         if (!removed) {
             return false;
         }
-        if (entity.getClass() == PrimedTnt.class) {
-            takt$primedTnt--;
-            if (takt$otherEntities != null && takt$otherEntities.size() >= takt$primedTnt) {
-                takt$otherEntities = null;
+        if (takt$cannotBlockTnt(entity)) {
+            takt$nonBlockers--;
+            if (takt$potentialBlockers != null
+                    && takt$potentialBlockers.size() >= takt$nonBlockers) {
+                takt$potentialBlockers = null;
             }
-        } else if (takt$otherEntities != null) {
-            takt$otherEntities.remove(entity);
-            if (takt$otherEntities.isEmpty()) {
-                takt$otherEntities = null;
+        } else if (takt$potentialBlockers != null) {
+            takt$potentialBlockers.remove(entity);
+            if (takt$potentialBlockers.isEmpty()) {
+                takt$potentialBlockers = null;
             }
         }
         return true;
@@ -84,28 +93,27 @@ abstract class EntitySectionMixin {
             ClassInstanceMultiMap<? extends EntityAccess> storage,
             Operation<Iterator<?>> original,
             @Local(argsOnly = true) AABB box) {
-        if (!(box instanceof TntCollisionBox) || takt$primedTnt == 0) {
+        if (!(box instanceof TntCollisionBox) || takt$nonBlockers == 0) {
             return original.call(storage);
         }
-        if (takt$otherEntities != null) {
-            return takt$otherEntities.iterator();
+        if (takt$potentialBlockers != null) {
+            return takt$potentialBlockers.iterator();
         }
-        int others = storage.size() - takt$primedTnt;
-        if (others == 0) {
+        int remaining = storage.size() - takt$nonBlockers;
+        if (remaining == 0) {
             return Collections.emptyIterator();
         }
-        if (others >= takt$primedTnt) {
+        if (remaining >= takt$nonBlockers) {
             return original.call(storage);
         }
 
-        // Keep section order. PrimedTnt subclasses can override canBeCollidedWith
-        var candidates = new ArrayList<EntityAccess>(others);
+        var candidates = new ArrayList<EntityAccess>(remaining);
         for (var entity : storage) {
-            if (entity.getClass() != PrimedTnt.class) {
+            if (!takt$cannotBlockTnt(entity)) {
                 candidates.add(entity);
             }
         }
-        takt$otherEntities = candidates;
+        takt$potentialBlockers = candidates;
         return candidates.iterator();
     }
 }

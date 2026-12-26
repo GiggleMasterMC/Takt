@@ -11,6 +11,7 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.MoverType;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.item.PrimedTnt;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
@@ -183,6 +184,51 @@ public final class PistonMovementTests {
             stack.forEach(Entity::discard);
             first.discard();
             second.discard();
+            drop.discard();
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void tntIgnoresReturningDropsButStopsForSolidItems(GameTestHelper helper) {
+        var cell = new BlockPos(2, 1, 2);
+        var source = PistonFixture.at(helper, cell).tnt();
+        var level = helper.getLevel();
+        var box = source.getBoundingBox();
+        var drop = helper.spawnItem(Items.NETHERRACK, Vec3.atBottomCenterOf(cell));
+        var solid =
+                new ItemEntity(
+                        level,
+                        source.getX(),
+                        source.getY(),
+                        source.getZ(),
+                        Items.STONE.getDefaultInstance()) {
+                    @Override
+                    public boolean canBeCollidedWith(Entity other) {
+                        return true;
+                    }
+                };
+        try {
+            helper.assertTrue(level.addFreshEntity(source), "Spawn TNT");
+            helper.assertTrue(level.getEntityCollisions(source, box).isEmpty(), "Ordinary drop");
+            drop.setPos(source.position().add(0, 16, 0));
+            helper.assertTrue(
+                    level.getEntityCollisions(source, box).isEmpty(), "Drop left the section");
+            drop.setPos(source.position());
+            helper.assertTrue(
+                    level.getEntities(source, box).contains(drop),
+                    "Ordinary lookup finds the returning drop");
+            helper.assertTrue(level.addFreshEntity(solid), "Spawn a solid item subclass");
+            var hits = level.getEntityCollisions(source, box);
+            helper.assertValueEqual(hits.size(), 1, "Only the solid item blocks TNT");
+            helper.assertValueEqual(
+                    hits.getFirst().bounds(), solid.getBoundingBox(), "Solid item bounds");
+            solid.discard();
+            helper.assertTrue(
+                    level.getEntityCollisions(source, box).isEmpty(), "Solid item removed");
+        } finally {
+            source.discard();
+            solid.discard();
             drop.discard();
         }
         helper.succeed();

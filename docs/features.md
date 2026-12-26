@@ -55,7 +55,7 @@ Set the feature ID in `config/takt.properties` and restart. Use `/takt status` t
   Skip unrelated single-item advancement checks on inventory changes
 
 - `mixin.pistonmovement` (On by default)
-  Skip TNT pairs in TNT-heavy sections and ground reads on clear horizontal pushes of airborne TNT
+  Skip TNT and item stacks in TNT collision queries and ground reads on clear horizontal pushes of airborne TNT
 
 - `mixin.portals` (On by default)
   Reuse the current chunk while reading portal creation candidates

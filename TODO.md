@@ -77,7 +77,9 @@
       Skip 17,994,000 TNT pair checks per two-tick push with 3,000 TNT. Cover boats, section changes
       and solid TNT subclasses in GameTests
 - [x] Check [mixed TNT sections](docs/experiments/entity-ticks.md#mixed-tnt-sections) with one dropped item.
-      Keep the other entities in section order while TNT holds the majority. All 6,000 item checks remain
+      Keep potential obstacles in section order and check boat movement across section boundaries
+- [x] Check [dropped items beside TNT](docs/experiments/entity-ticks.md#dropped-items-beside-a-tnt-stack).
+      Skip 384,000 item checks with 64 drops and 3,000 TNT. Keep solid item subclasses in the query
 - [x] Measure [VMP player tracking](docs/experiments/entity-ticks.md#vmp-player-tracking) with 3,000 TNT.
       Skip the second scan once VMP has handled all trackers in range
 - [x] Check [VMP staging](docs/experiments/entity-ticks.md#vmp-staging) with 3,000 TNT. Reuse unchanged sections

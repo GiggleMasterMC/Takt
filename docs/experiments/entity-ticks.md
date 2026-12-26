@@ -573,10 +573,9 @@ We repeated the two-tick test without Lithium and spawned one dropped stone half
 The item sat beside the piston in the same section. With the TNT-only shortcut, that one item brought back
 all 17,994,000 TNT pair checks and added 6,000 item bounding box checks
 
-When ordinary TNT outnumbers the other entities, the first TNT collision query walks the section once.
-Takt keeps references to the other entities in section order, including TNT subclasses. Each arrival or
-departure updates that list. We release it when the last other entity leaves or TNT loses its majority.
-Minecraft still checks current bounding boxes and collision rules on each query
+The first mixed-section patch counted ordinary TNT. Where it held a majority, the first TNT collision
+query collected the remaining entities in section order. Each arrival or departure updated that list.
+Minecraft checked current bounding boxes and collision rules on each query
 
 The local A/B used one fresh JVM per build, the same pack and the same timing window as the TNT-only test.
 Times are medians in ms per push. A used the TNT-only shortcut. B also filtered mixed sections
@@ -590,6 +589,29 @@ Both setups kept all 6,000 item checks and skipped every TNT pair check. Total a
 12.71 to 12.47 MB free and from 13.99 to 13.87 MB at the wall. The ordered state hashes matched in all
 26 push pairs, including the cold start and count round. A GameTest moves two boats into the stack, checks
 arrival order and position changes, then moves TNT out until the section goes back to the full scan
+
+### Dropped items beside a TNT stack
+
+When the last drop left a TNT stack, Takt released the list. The next drop made Takt walk the whole
+section again on the next TNT collision query. Both `ItemEntity` and `PrimedTnt` inherit
+`Entity.canBeCollidedWith`, which returns false in the local pack
+
+We now count both exact classes together. A section with just TNT and drops needs no list. When those
+two classes outnumber the remaining entities, Takt tracks the potential obstacles in section order.
+Subclasses stay eligible. At a tie or below, we release the list and use the original scan
+
+We repeated the local A/B without Lithium, this time with 64 full stacks of stone beside 3,000 TNT.
+Each build ran in a fresh JVM. The table shows median ms per two-tick push over the last eight of 12 rounds.
+A filtered TNT alone. B filtered TNT and drops
+
+| Setup | Lookup A | Lookup B | Total A | Total B |
+| :---- | -------: | -------: | ------: | ------: |
+| Free  |     2.92 |     0.30 |   19.18 |   14.34 |
+| Wall  |     2.35 |     0.32 |   17.69 |   16.24 |
+
+The count round went from 384,000 item bounding box checks to zero in both setups. All 26 pairs matched
+on the ordered state hashes. The drops stayed in place for timing. A separate GameTest moves a drop out
+and back, checks ordinary entity queries and adds a solid item subclass that must still block TNT
 
 ### Ground lookup after a piston push
 
