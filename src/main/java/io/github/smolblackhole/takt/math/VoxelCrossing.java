@@ -5,7 +5,6 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 public final class VoxelCrossing {
-    private static final double MAX_SHORT_BOX_HEIGHT = 0.5;
     // Keep a margin around the one-block crossing for Vanilla's reciprocal and multiplication
     // rounding
     private static final double FACE_DISTANCE_MARGIN = 1e-12;
@@ -25,7 +24,11 @@ public final class VoxelCrossing {
 
     public static boolean canSkipIntermediateCells(AABB destination, Vec3 movement) {
         double height = destination.getYsize();
-        if (height >= MAX_SHORT_BOX_HEIGHT || Math.abs(movement.y) >= 1) {
+        if (height >= 1 || Math.abs(movement.y) >= 1) {
+            return false;
+        }
+        // A piston moves a TNT-sized box along one axis. Keep diagonal sweeps on the old path
+        if (height >= 0.5 && !singleAxis(movement)) {
             return false;
         }
         double width = destination.getXsize();
@@ -73,6 +76,13 @@ public final class VoxelCrossing {
         return firstFaceBeyondEnd(startX, movement.x, absX)
                 && firstFaceBeyondEnd(startY, movement.y, absY)
                 && firstFaceBeyondEnd(startZ, movement.z, absZ);
+    }
+
+    private static boolean singleAxis(Vec3 movement) {
+        if (movement.x != 0) {
+            return movement.y == 0 && movement.z == 0;
+        }
+        return movement.y == 0 || movement.z == 0;
     }
 
     private static boolean firstFaceBeyondEnd(double start, double movement, double magnitude) {

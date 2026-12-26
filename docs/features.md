@@ -18,6 +18,10 @@ Set the feature ID in `config/takt.properties` and restart. Use `/takt status` t
   Show Spark tick statistics when Spark is installed
   Requires `spark`
 
+- `integration.vmp` (On by default)
+  Reuse unchanged staging sections and skip redundant player tracking scans
+  Requires `vmp`
+
 - `mixin.autosave` (On by default)
   Spread periodic player saves and flush player data before replacing it
 
@@ -29,6 +33,12 @@ Set the feature ID in `config/takt.properties` and restart. Use `/takt status` t
 
 - `mixin.entitymovement` (On by default)
   Reduce the initial allocation for entity movement records
+
+- `mixin.explosiondrops` (On by default)
+  Skip merge attempts against full explosion drop stacks
+
+- `mixin.explosionvisibility` (Off by default)
+  Skip clear TNT explosion rays and damage calculations between primed TNT
 
 - `mixin.inventory` (Off by default)
   Skip unrelated single-item advancement checks on inventory changes

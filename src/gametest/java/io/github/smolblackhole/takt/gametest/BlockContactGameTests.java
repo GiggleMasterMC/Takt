@@ -47,6 +47,32 @@ public final class BlockContactGameTests {
     }
 
     @GameTest
+    public void pistonSweepsPreserveTntContacts(GameTestHelper helper) {
+        double size = 0.98;
+        var left = new BlockPos(-SectionPos.SECTION_SIZE - 1, 0, 0);
+        var right = left.east();
+        for (var start : List.of(left, right)) {
+            int sign = start.equals(left) ? 1 : -1;
+            var from = Vec3.atCenterOf(start);
+            var to = from.add(sign * 0.4, 0, 0);
+            var box = AABB.ofSize(to, size, size, size);
+            helper.assertValueEqual(
+                    VoxelCrossing.canSkipIntermediateCells(box, to.subtract(from)),
+                    start.equals(right),
+                    "Only the westward push keeps the swept corner in its original cell");
+            var trace = sweep(from, to, box, Integer.MAX_VALUE);
+            helper.assertValueEqual(
+                    trace.blocks(), List.of(start, start.offset(sign, 0, 0)), "Order");
+            helper.assertValueEqual(trace.steps(), List.of(0, 1), "Steps");
+            helper.assertFalse(sweep(from, to, box, 1).completed(), "Visitor cancellation");
+            helper.assertFalse(
+                    VoxelCrossing.canSkipIntermediateCells(box, new Vec3(sign * 0.4, 0, 0.1)),
+                    "Diagonal sweep");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
     public void twoCellFallbackKeepsVanillaStepsAndCancellation(GameTestHelper helper) {
         // Cover the zero packed position and signed chunk boundaries in both directions
         for (int boundary : new int[] {-SectionPos.SECTION_SIZE, 0, SectionPos.SECTION_SIZE}) {

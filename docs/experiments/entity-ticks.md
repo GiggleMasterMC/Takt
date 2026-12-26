@@ -152,6 +152,192 @@ trigger. The longest tick in run 4 fell outside those changes. The filter cut me
 in both pairs. Median hit time and hit p95 rose in both pairs. The number of other ticks over 10 ms also rose.
 Keep `mixin.inventory` opt-in until a comparison shows a repeatable gain for the full tick
 
+## TNT explosion visibility
+
+We fired 100, 500 and 1,000 TNT in one tick each in a local Nether copy with the
+[full pack](../benchmarks/mod-versions.md#full-pack), Takt and two probes. Each burst used 49 positions
+in one section, an obsidian floor and three iron golems. A 20 TNT burst warmed up the explosion path
+
+The first probe counted rays with stone obstacles. Lithium resets its block shape cache per visibility
+check. The last column sums distinct block positions within each explosion. Collision context can depend
+on the target, so the position count alone cannot justify sharing shapes across entities
+
+|   TNT | Checks |      Rays | Shape misses | Positions |
+| ----: | -----: | --------: | -----------: | --------: |
+|   100 |  4,178 |   128,247 |       60,999 |     6,043 |
+|   500 | 65,547 | 1,810,304 |    1,386,762 |    17,487 |
+| 1,000 | 233,131 | 6,363,207 |    5,697,188 |    30,415 |
+
+With `mixin.explosionvisibility` enabled, a TNT explosion can skip the rays to another TNT when the
+center and target box fit inside the same loaded, empty section. A margin covers the ray endpoints.
+The section is checked again for each target, so a block change takes effect immediately
+
+For A/B we used glass obstacles, fixed entity IDs, zero initial motion and a fixed seed per explosion.
+We disabled block drops and cleared the previous golems before removing their drops. Earlier runs left
+iron and poppies in the arena, changing the target list. Each arm ran in a fresh JVM
+
+|   TNT | Checks off | Checks on | Visibility ms off / on | Tick ms off / on |
+| ----: | ---------: | --------: | ---------------------: | ---------------: |
+|   100 |      4,172 |       282 |           31.51 / 6.24 |   164.86 / 76.60 |
+|   500 |     65,542 |       977 |         306.38 / 20.34 | 886.90 / 1267.16 |
+| 1,000 |    233,126 |     1,808 |         645.00 / 21.76 | 1306.44 / 627.94 |
+
+The 302,840 ordered hit records matched byte for byte. Each record included the explosion number,
+target ID, damage, damage result, push vector and resulting velocity. Golem health and motion matched
+
+At 500 TNT, entity processing fell from 421 to 300 ms while the rest of the tick grew from 466 to 967 ms.
+Keep the feature opt-in. The single ticks include probe overhead and the total time varied across runs
+
+### Block rays and repeated distance checks
+
+We timed the call to `calculateExplodedPositions` from outside the method. Lithium replaces the vanilla
+loop, so counting vanilla block reads alone missed its work. With visibility enabled, 500 TNT sent
+676,000 block rays and reached 3,683,816 air checks. The two warm ticks took 188 and 184 ms, including
+86 and 88 ms to find the affected blocks. Applying the block changes took less than 1 ms in each tick
+
+Reusing the normalized distance for damage gave identical hit records at 1,000 TNT. The two middle runs
+with reuse took 123 and 78 ms in `hurtEntities`, followed by 74 ms without reuse. We kept the original
+calculator
+
+### Explosion drops
+
+We fired 12 TNT into Netherrack in the full pack with block drops on. Each burst used the same seeds.
+Of the first four bursts, two hit only 24 and 9 blocks. We used the last six bursts, three per variant,
+with 628 blocks each. The ordered hashes of item IDs, counts and drop positions matched for every explosion
+
+Minecraft caps combined explosion drops at 16. A full Netherrack stack can still pass the normal
+64-item merge check. The merge then copies the stack and transfers zero items. `mixin.explosiondrops`
+skips the merge at 16 and lets the collector continue to the next stack
+
+| Per burst | Off | On |
+| :-------- | --: | -: |
+| Merge attempts reaching the original method | 3,062 | 585 |
+| Median block interaction allocations | 3,511,864 B | 3,036,280 B |
+| Median block interaction time | 10.39 ms | 8.19 ms |
+
+One patched burst took 19.42 ms. The allocation reduction held across all three pairs. A GameTest
+checks that 27 Netherrack blocks still yield 27 items in two stacks. Of 240 explosions in a separate
+80 TNT test, 123 had no affected blocks. Their empty interaction calls took 49 µs in total
+
+### Primed TNT damage
+
+With the visibility patch enabled, 10,000 TNT on the same 49 positions produced 7,383,887 pushes and
+100,606 visibility checks. The first run made 7,383,887 damage calls. Primed TNT returned false on
+every call, so we tested skipping its damage calculation while keeping knockback and the normal
+damage path for other targets
+
+The probe compared a running hash of target IDs, push vectors and resulting velocities in hit order.
+It also compared the golem damage and motion records byte for byte. The first pair took 7.63 and
+3.85 seconds. Block ray time alone fell from 5.30 to 2.34 seconds. The first reverse run accidentally
+used the shortcut in both ticks, so we excluded it from the comparison
+
+After a 10,000 TNT warm-up we ran four bursts in A/B and B/A order in one JVM. The probe checked the
+damage count on every run. Only the 2,289 golem damage calls remained in B. All four push hashes and
+the golem records matched. Timings include the probe
+
+| Run | Skip TNT damage | Tick (s) | Server CPU (s) | Entities (s) | Block rays (s) |
+| --: | :-------------- | -------: | -------------: | -----------: | -------------: |
+|   1 | No              |    16.54 |           4.75 |         8.25 |           5.16 |
+|   2 | Yes             |     5.39 |           3.70 |         1.73 |           3.14 |
+|   3 | Yes             |     5.38 |           3.67 |         1.66 |           3.29 |
+|   4 | No              |    10.92 |           4.08 |         3.68 |           6.37 |
+
+Server CPU covers the interval from the first explosion to the end of the level tick. Wall time varied
+even in the block path. The CPU reduction was 22% and 10% in the two pairs. The patch targets primed TNT
+with the standard entity-based calculator. Keep it opt-in because other mods can inject damage callbacks
+
+### Piston movement during a sprint
+
+In a 30-second Spark profile of the server thread, `PistonMovingBlockEntity.moveCollidedEntities` took
+54.3% of samples. `Entity.move` accounted for 31.4% and `applyEffectsFromBlocks` for 15.7% through
+the piston caller. These include collision resolution and block contact checks. The piston invokes
+the latter even when the movement limit leaves the entity in place
+
+With 600 primed TNT against an obsidian stop, 300 of 1,200 pushes left the target in place. All 300
+still touched the moving piston. With fire beside the stack, some stationary checks also reached a
+second block. We kept the stationary path
+
+The moving sweep accounted for 10.7% of the profile. We extended the direct endpoint walk to boxes
+under one block tall on single-axis moves. The swept corner must stay inside its starting cell. A
+comparison against Vanilla covered 223,223 eligible sweeps, including visit order, steps and cancellation
+
+We ran two A/B pairs with 3,000 TNT in the full pack after four 600 TNT warm-ups. Each push used two
+ticks with fire beside the stack. Each pair covered free movement and an obsidian stop. The direct walk
+handled 4,500 of 6,000 pushes in both cases. The position, velocity and fire tick hashes matched
+
+| Setup | Pair | Contact ms A / B | Allocated MB A / B |
+| :---- | ---: | ---------------: | -----------------: |
+| Free  |    1 |    24.17 / 12.84 |        8.08 / 4.84 |
+| Stop  |    1 |     15.60 / 9.85 |        5.89 / 2.68 |
+| Free  |    2 |      9.31 / 5.50 |        6.01 / 3.78 |
+| Stop  |    2 |      7.78 / 3.13 |        4.84 / 2.50 |
+
+These are sums for `applyEffectsFromBlocks` across the two piston ticks. The JVM was still warming up,
+so the timings describe the tested path only
+
+### Ground lookup after a piston push
+
+The next Spark profile attributed 7.6% of the server thread to `Level.getBlockState` in `Entity.move`.
+In the full pack we counted 6,000 ground reads across two piston ticks with 3,000 primed TNT. All
+6,000 were eligible on the open path. An obsidian stop left 3,000 eligible and 3,000 horizontal
+collisions. These counts exclude the separate speed factor reads
+
+Primed TNT emits no movement sounds. Without a landing or collision, the horizontal push does not
+use the ground state. The shortcut leaves the collision path and speed factor intact. A GameTest checks
+the slowdown over soul sand and another checks the collision guard against obsidian
+
+The probe switched only this guard in one JVM. After two warm-up pairs we measured two more A/B pairs
+with fire beside the stack. The probe counted the calls that reached the original lookup and compared
+position, velocity, fire ticks, fall distance and collision flags in push order. All hashes matched
+
+| Setup | Pair | Reads A / B | Move ms A / B | Move bytes A / B |
+| :---- | ---: | ----------: | ------------: | ---------------: |
+| Free  |    1 |   6,000 / 0 |   4.82 / 5.17 | 7,092,000 / 6,948,000 |
+| Stop  |    1 | 6,000 / 3,000 | 5.10 / 4.50 | 7,536,000 / 7,464,000 |
+| Free  |    2 |   6,000 / 0 |   5.61 / 4.06 | 7,092,000 / 6,948,000 |
+| Stop  |    2 | 6,000 / 3,000 | 4.51 / 8.82 | 7,536,000 / 7,464,000 |
+
+Both pairs saved 24 bytes per skipped lookup. Time in `Entity.move` varied in both directions. Keep the
+guard for the reduced lookup count and allocation
+
+## VMP player tracking
+
+We pushed 3,000 primed TNT across an obsidian floor in the Nether with one Carpet player nearby.
+The [full pack](../benchmarks/mod-versions.md#full-pack) uses VMP beta.7.239 with staging enabled.
+VMP keeps new trackers in staging for 200 ticks. During that time the TNT bypasses the two player scans
+
+In `NearbyEntityTracking.tick0` VMP first handles known trackers and removes those outside the player's
+range. The second scan looks for additions. In 30 steady ticks it repeated 90,090 membership checks,
+including 90,000 for the TNT. All 30 scans found zero additions
+
+With `integration.vmp` enabled, VMP skips the second scan when the retained set has the same size as
+the in-range set. Every retained tracker already passed the range check. If a tracker leaves and a new
+one takes its place, the first pass removes the old tracker before the size comparison
+
+For the A/B check we switched the shortcut on alternate ticks in one JVM. After 200 staging ticks and
+60 more warm-up ticks, each variant ran for 30 ticks. The probe counted both scans, timed `tick0` and
+hashed the TNT UUIDs in `handleTracker` order
+
+| Shortcut | First scan | Repeat checks | Median tick0 |
+| :------- | ---------: | ------------: | -----------: |
+| Off      |     90,030 |        90,030 |      1.23 ms |
+| On       |     90,030 |             0 |      1.17 ms |
+
+All 60 ticks handled the same 3,000 TNT in the same order. With the shortcut on, VMP also handled the
+initial batch, dropped 500 trackers after removal and picked up a later TNT addition. In the first half
+of the comparison the median rose from 1.26 to 1.30 ms. In the second it fell from 1.20 to 1.16 ms.
+The lookup count is reproducible. The timing varies across these short samples
+
+### VMP staging
+
+The first 200 ticks use `tickStaging`. We alternated the section shortcut on consecutive ticks with
+3,000 TNT and one Carpet player. After 60 warm-up ticks we sampled 50 ticks per variant. All 150,050
+section checks per variant stayed in the same section. VMP reused the existing position on every
+patched check. A change on any axis falls back to the original lookup
+
+Median allocation per staging pass fell from 1,248,320 to 1,176,200 bytes. Median time moved from
+0.948 to 0.938 ms. The final 25 samples per variant went from 0.793 to 0.811 ms
+
 ## Movement queue with 2,304 (36 stacks) moving drops
 
 We toggled only `mixin.entitymovement` in the [full pack](../benchmarks/mod-versions.md#full-pack). Each fresh JVM

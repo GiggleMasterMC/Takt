@@ -56,6 +56,20 @@
       All 248 grants matched in order. Keep the filter opt-in because recurring revocations keep the full scan active
 - [x] Compare the [Cauldron fix](docs/experiments/entity-ticks.md#inventory-filter-with-the-cauldron-fix)
       in both orders. The trigger median fell by 73% while hit p95 rose in both pairs. Keep `mixin.inventory` opt-in
+- [x] Check [TNT visibility](docs/experiments/entity-ticks.md#tnt-explosion-visibility) at 100, 500 and 1,000 TNT.
+      Skip rays in empty sections. All 302,840 hits matched. Keep `mixin.explosionvisibility` opt-in
+- [x] Compare [primed TNT damage](docs/experiments/entity-ticks.md#primed-tnt-damage) at 10,000 TNT.
+      Skip ineffective damage calculations and keep the original knockback path
+- [x] Check [piston movement](docs/experiments/entity-ticks.md#piston-movement-during-a-sprint) with stacked TNT.
+      Keep stationary contacts and skip the intermediate sweep for eligible single-axis pushes
+- [x] Measure [piston ground reads](docs/experiments/entity-ticks.md#ground-lookup-after-a-piston-push)
+      with 3,000 TNT. Skip unused reads on free horizontal pushes and preserve the speed factor
+- [x] Measure [VMP player tracking](docs/experiments/entity-ticks.md#vmp-player-tracking) with 3,000 TNT.
+      Skip the second scan once VMP has handled all trackers in range
+- [x] Check [VMP staging](docs/experiments/entity-ticks.md#vmp-staging) with 3,000 TNT. Reuse unchanged sections
+- [x] Check [explosion drops](docs/experiments/entity-ticks.md#explosion-drops) with Netherrack and block drops on.
+      Skip full stacks and preserve drop order and positions
+- [ ] Measure Lithium block rays through empty sections. Preserve random draws, block order and damage
 - [x] Trace [cold fortress loads](docs/experiments/worldgen.md#cold-load-with-path-and-wait-tracing) from the
       first request to completion. The 145 override checks took under 4 ms on one worker. Keep the checks
 - [x] Compare [fortress entry](docs/experiments/worldgen.md#carpet-approach-without-chunky) with a single Carpet

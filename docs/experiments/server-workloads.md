@@ -170,7 +170,8 @@ outlive a loaded entity
 
 - **Player watches**
 
-  VMP owns `NearbyEntityTracking.tick0`. One allocation-stall stack showed 70 ms. Check whether the entry iterator
+  See [VMP player tracking](entity-ticks.md#vmp-player-tracking) for the repeated scan with 3,000 TNT.
+  One allocation-stall stack showed 70 ms in `NearbyEntityTracking.tick0`. Check whether the entry iterator
   allocates under sustained tracking churn before trying `fastIterator`. Preserve write-through updates and keep the
   reused entry within its iteration.
 
