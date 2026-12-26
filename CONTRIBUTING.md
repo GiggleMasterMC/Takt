@@ -1,123 +1,98 @@
 # Contributing to Takt
 
-Parent: [Project README](README.md)
+[Development](docs/development.md) | [Experiments](docs/README.md#experiments) | [Benchmarks](docs/benchmarks/README.md)
 
-## Find the hot path
+Takt borrows a few habits from C++. Give mutable state one owner, keep lifetimes short and make costs visible
+at the call site
 
-Profile the workload. Count calls and measure time per tick. Can we skip the chunk lookup or stop at the first match?
-Check that before tuning the loop or cutting allocations
+## Development principles
 
-Check Java, Minecraft and `takt.math` first. A custom implementation is fine for a single call site if it skips work or
-speeds up that path. Document the assumptions and check parity at the boundaries. For block coordinates, test negative
-positions and exact block edges
+Start with the simplest code that solves the current problem. Add an abstraction when it clarifies ownership
+or removes a repeated decision. On a tick path, check what the abstraction costs after warm-up
 
-Use a cache only after checking whether an early return or an existing incremental counter can skip the work. If a
-cache still helps, identify its owner, invalidation events and cost on misses
+Skip work whenever the result is already known. If one entity changes sections, update the affected counts.
+Use a cache as a last resort. Identify its owner and account for builds, misses and invalidation
 
-Benchmark bit tricks and sorted arrays against the existing code. Count the sort, cache builds and invalidations. For
-async work, include the copy, queue time and the cost of applying the result on the owning thread
+### Mechanical sympathy
 
-## Preserve game behavior
+Follow the data through the loop. If a scan chases references or boxes primitives, try a flat primitive array
+and check cache locality. When reordering branches, test the hit and miss rates the server actually sees
 
-Check the result and the order of operations. A spawn patch must preserve candidate order and random draws. For an item
-sorter, check which items reach each inventory. For saves, check what the player gets back after a reload
-
-Keep gameplay changes behind a rule that server operators explicitly enable. See
-[feature ownership](docs/development.md#feature-ownership) for where to put the code. Resolve dependencies and
-settings once at startup through `TaktConfig`. Check that `/takt status` explains why a feature is off
-
-Keep regression and boundary cases in GameTests. Run the A/B separately
-
-Keep the vanilla path usable on its own. If another mod replaces the loop, put the hook in its integration and share
-the calculation. Check which path actually runs when the mod disables that patch. Test each mod alone and together
-before relying on shared state
+Check what the JIT inlines and which allocations survive escape analysis. In the
+[piston sweep](docs/experiments/pistons.md#piston-sweep-geometry), HotSpot C2 eliminated the temporary boxes
+and iterator. Precomputing the boxes gave no consistent speedup across the full push
 
 ## Code conventions
 
-Keep ownership, lifetime and costs visible at the call site. Apply these C++ conventions in Java 25
-
-- After moving or removing files, remove empty source directories and check the parent packages for leftover folders
-- Name functions for their job at the call site. Use distinct verbs for distinct operations, such as
-  `createConfigCommand` and `previewRestart`. Avoid pairs that differ only in word order
-- Give each piece of mutable state one owner. Publish immutable values after validation. Use records for data, enums for
-  closed sets of states and named constants for limits and units
-- Prefer concrete types, composition and direct calls. Introduce an interface for a real boundary such as the public
-  `TaktExtension` API. Keep loggers local to the class that handles the failure
-- Use early returns for disabled features and errors. Keep the normal path flat. Use named locals for intermediate
-  results and extract a function when it owns a distinct operation
-- Keep callbacks short. A command builder declares the tree, arguments and permissions. A named handler does the work,
-  handles failures and returns the Brigadier result
-- Use try-with-resources for scoped cleanup. Validate external input once at the boundary. Keep structured failure
-  reasons until the log or chat output
-- Use direct data access in tick paths. Check copies, lookups, callbacks and synchronization
-- Keep world state on its owning thread. For async work, account for input copies, queue time and applying the result in
-  game order
+- Give distinct operations distinct verbs. Avoid pairs like `configCheck` and `checkConfig`
+- Prefer concrete types, composition and direct calls. Reserve interfaces for real boundaries such as `TaktExtension`
+- Validate input once, then publish immutable values. Use records for data, enums for closed sets and named
+  constants for units and limits
+- Keep control flow flat with early returns and named locals. In [TaktConfigCommand][command], `create` builds
+  the tree and `previewRestart` handles errors and returns the result
+- Use try-with-resources for cleanup. Keep failures structured until the owning class logs them or reports them in chat
+- Keep world state on its owning thread. For async work, measure copying, synchronization, queue time and the cost
+  of applying results in game order
 - Explain invariants and tradeoffs in comments
 
-### Command example
+## How we optimize a tick
 
-Use `TaktConfigCommand.create` as the pattern for new commands. Keep the callback to a single call after Spotless runs
+Pick one workload and one call site. Start with any profiles we already have
 
-```java
-public static LiteralArgumentBuilder<CommandSourceStack> create(TaktConfig config) {
-    var check = Commands.literal("check");
-    check.executes(ctx -> previewRestart(ctx.getSource(), config));
-    return Commands.literal("config").then(check);
-}
+1. **Trace Minecraft.** Follow the caller through the loop and the callbacks it triggers. Identify what runs
+   once per tick, per block and per entity. Note which callbacks can change the next iteration
+2. **Check the installed mods.** Read their mixins and settings. Inspect the transformed method if hooks overlap.
+   In the relevant [experiment](docs/README.md#experiments), note the versions, which mod handles each method
+   and what runs with its patch disabled. Keep observations separate from ideas for a patch
+3. **Find work we can drop.** Count calls and time the suspected operation. For a piston push, separate the
+   entity search, the shape tests and the cost of moving each target. Which calls can we skip entirely?
+4. **Stop early or update only what changed.** Can we reject the query before a chunk lookup, stop at the first
+   match or update a counter as entities enter and leave a section?
+5. **Check the algorithm and the math.** Look in Java, Minecraft and `takt.math` first. If a bit mask or sorted
+   array fits, compare it with the original code. Include sorting and updates
+6. **Add a permanent GameTest.** Cover the shortcut and the boundary where Minecraft takes over again.
+   Use [shared fixtures](docs/development.md#run-gametests) for setup. Keep the expected result in the test
+7. **Run one short comparison.** Change one thing. Check that both runs did the same work, then compare calls,
+   time per tick and allocations. Stop if the shortcut costs as much as it saves
+8. **Verify promising changes.** Run the [full A/B and B/A](docs/benchmarks/README.md#compare-builds-under-load)
+   from the same world. Give each fresh JVM 7,200 warm-up ticks and 2,400 measured ticks.
+   Check that the workload stays active for all 9,600 ticks
 
-private static int previewRestart(CommandSourceStack source, TaktConfig config) {
-    try {
-        var preview = config.preview();
-        return showChanges(source, config.features(), preview);
-    } catch (IOException | IllegalArgumentException failure) {
-        LOGGER.warn("Could not read takt.properties", failure);
-        source.sendFailure(Component.literal("Cannot read takt.properties. See the server log"));
-        return 0;
-    }
-}
-```
+## Preserve game behavior
 
-## Before opening a PR
+Check order as well as output. For spawning, compare candidate order and random draws. For a sorter, check each
+inventory. For saves, check what the player gets back after a reload. Test negative coordinates and exact block edges
 
-Run the [project checks](docs/development.md#run-the-project-checks). Use the
-[PR template](.github/pull_request_template.md) to describe the change, how you tested it in-game or after reloading the
-world, and what still needs a test
+Keep the vanilla path working. If a mod replaces the loop, put the hook in its integration and share the calculation.
+Test with the mod absent, with its patch disabled and with it enabled. Test interacting mods alone and together
 
-To verify a patch, run A/B and B/A. Give each fresh JVM 7,200 warm-up ticks and 2,400 measured
-ticks. Start from the same world and change one thing. Check that the workload stays active for all 9,600 ticks
-
-Report both pairs separately. Include Minecraft and mod versions, work completed, throughput, p95, p99, max MSPT, CPU
-time and allocations per tick. Follow the [benchmark guide](docs/benchmarks/README.md#compare-builds-under-load)
+Put gameplay changes behind an opt-in [rule](docs/development.md#feature-ownership). Resolve settings and dependencies
+once in `TaktConfig` at startup. Check that `/takt status` explains why a feature is off
 
 ## Investigate slower ticks
 
-Start with the call site and an existing profile. Follow the work through Minecraft and the other mods. Check how
-often the caller reaches the next step and how much time that step takes per call. A faster search can reach more
-candidates per second even when the number of checks per tick stays flat
+Follow a spike when it recurs at the same event or follows the patch across both run orders. Compare calls per tick
+and time per call downstream. A faster search can reach more candidates per second with the same checks per tick
 
-If the profile leaves a specific question open, capture one short run with the workload active. Use Spark for
-call stacks and JFR for waits. Match the same event across traces, such as a save deadline or a player entering
-a new chunk. For a delayed save, count and time the writes that fell back to the tick thread
+Start with existing traces. If a specific question remains, use Spark for stacks or JFR for waits. Match the same
+event across runs. For a delayed save, count and time writes that fell back to the tick thread
 
-Use one focused comparison to test the suspected cause. Check the work completed and the time per tick before
-choosing a fix. If the result is unclear, say what the measurements can't explain. Put a follow-up in
-[TODO](TODO.md) only when you can name a check that distinguishes the causes
+Keep all four runs. Report what remains unexplained. Keep a repeatable regression experimental until the fix passes
+both orders. Add a [follow-up](TODO.md) only if you can name a check that distinguishes the likely causes
 
-Investigate a slower peak when it recurs at the same event or follows the patch across both orders. Keep all runs
-in the report and keep a repeatable regression experimental until the fix passes both orders
+## Before opening a PR
 
-## Update the docs
+Run the [project checks](docs/development.md#run-the-project-checks). List versions, tests and gaps in the
+[PR template](.github/pull_request_template.md). For performance changes, report each pair separately.
+Include work completed, throughput, p95, p99 and max MSPT, CPU time and allocations per tick
 
-Give each result one home. Link to it wherever else it matters
+- Remove empty source directories after moving or deleting files
+- Record the decision, evidence and limits in the same experiment. Remove completed work from [TODO](TODO.md)
+- Keep setup and run tables in [benchmarks](docs/benchmarks/README.md). Link README numbers to the workload and baseline
+- Put commands and settings in the [server guide](docs/server.md). Edit feature descriptions in `package-info.java`
+  and run `./gradlew updateFeatureDocs`
 
-- Keep commands and settings in the [server guide](docs/server.md). Edit feature descriptions in
-  `package-info.java` and run `./gradlew updateFeatureDocs`
-- Keep setup, controls and full run tables in [benchmarks](docs/benchmarks/README.md). The project README
-  can quote a result with its baseline, workload and a link to the report
-- Update the relevant [experiment](docs/README.md#experiments) in place. Cover one question per section.
-  State the decision, the baseline and what changed. Report behavior checks separately from timing.
-  Keep the measurement that ruled out each alternative and any limits on the conclusion
-- Keep open work in [TODO](TODO.md). Remove completed entries once the result is documented
+Wrap Markdown at 120 characters. Keep links intact. Check table widths after alignment. Use short headers and values,
+put shared units above the table and move explanations below it
 
-Wrap Markdown at 120 characters. Keep links intact. Check table widths after alignment. Use short headers
-and values. Put shared units above the table and explain results below it. Use lists for full sentences
+[command]: src/main/java/io/github/smolblackhole/takt/commands/TaktConfigCommand.java
