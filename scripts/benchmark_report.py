@@ -18,9 +18,12 @@ import subprocess
 import sys
 from typing import cast
 
-from benchmark_stress import SCENARIOS, validate_stress_counts
+import benchmark_tnt as tnt
+from benchmark_stress import COUNTERS, SCENARIOS, validate_stress_counts
+from benchmark_workload import STATS
 
 
+COMPLETE = "taktbench-complete"
 RUN_NAME = re.compile(r"([0-9]+)-([0-9]+)-([A-Za-z0-9_-]+)")
 JFR_DURATION = re.compile(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?")
 MIXED_COLUMNS = (
@@ -126,36 +129,38 @@ def action_counts(value: object, label: str) -> dict[str, int]:
     return {key: integer(count, key) for key, count in as_object(value, label).items()}
 
 
-def read_actions(path: Path, scenario: str | None, ticks: int) -> dict[str, int]:
+def read_actions(
+    path: Path, scenario: str | None, ticks: int, warmup: int, sprint: bool
+) -> dict[str, int]:
     counts = read_json(path)
     before = action_counts(counts.get("before"), "before")
     after = action_counts(counts.get("after"), "after")
-    delta = action_counts(counts.get("delta"), "delta")
-    if (
-        not delta
-        or before.keys() != after.keys()
-        or {key: after[key] - before[key] for key in before} != delta
-    ):
+    recorded = as_object(counts.get("delta"), "delta")
+    if not before or before.keys() != after.keys():
+        raise ValueError("Work counters changed during measurement")
+    # Snapshots can decrease. Only cumulative counters have to advance
+    delta = {key: after[key] - before[key] for key in before}
+    if delta != recorded or any(type(value) is not int for value in recorded.values()):
         raise ValueError(
             "Work counters are missing or do not match the recorded before/after counts"
         )
     if scenario:
         initial = action_counts(counts.get("initial"), "initial")
-        validate_stress_counts(scenario, initial, before, after, ticks)
-        counters = {
-            "bridge_crossings",
-            "flow_recycled",
-            "hopper_transferred",
-            "merge_spawned",
-            "merge_collapsed",
-        }
+        validate_stress_counts(scenario, initial, before, after, ticks, warmup, sprint)
+        if scenario == "tnt":
+            explosions = action_counts(counts.get("explosions"), "explosions")
+            tnt.validate_interval(warmup, ticks, sprint)
+            tnt.validate_waves(before, warmup, explosions["warmup"])
+            tnt.validate_waves(delta, ticks, explosions["measurement"])
+            for label in tnt.BURSTS:
+                tnt.validate_burst(label, explosions[label])
         work: dict[str, int] = {}
         for label, snapshot in (("start", before), ("end", after)):
             work.update(
                 {
                     f"{label}_{key}": value
                     for key, value in snapshot.items()
-                    if key not in counters
+                    if key not in COUNTERS
                 }
             )
             if "item_units" in snapshot:
@@ -165,8 +170,11 @@ def read_actions(path: Path, scenario: str | None, ticks: int) -> dict[str, int]
                 work[f"{label}_lost_units"] = (
                     initial["item_units"] - snapshot["item_units"]
                 )
-        work.update({key: value for key, value in delta.items() if key in counters})
+        work.update({key: value for key, value in delta.items() if key in COUNTERS})
         return work
+    expected = {f"{name}_{label}" for (name, _), label in STATS.items()}
+    if delta.keys() != expected or any(value <= 0 for value in delta.values()):
+        raise ValueError(f"Workload actions missing or stalled: {delta}")
     return delta
 
 
@@ -255,20 +263,21 @@ def sample_window(metrics: dict[str, object]) -> tuple[int, int]:
     return first, integer(end, "endEpochMillis", minimum=first)
 
 
-def tick_measurement(
-    run: RunPath, manifest: dict[str, object], scenario: str | None
-) -> Measurement:
-    metrics = read_json(run.path / "taktbench-metrics.json")
+@dataclass(frozen=True)
+class ProbeMetrics:
+    wall_nanos: int
+    window: tuple[int, int]
+    values: tuple[float | None, ...]
+
+
+def read_metrics(path: Path, expected_ticks: int) -> ProbeMetrics:
+    metrics = read_json(path)
     ticks = integer(metrics.get("ticks"), "ticks", minimum=1)
-    if ticks != integer(manifest.get("measureTicks"), "measureTicks", minimum=1):
-        raise ValueError(f"Probe measured {ticks} ticks instead of the planned count")
-    movement_queue = manifest.get("movementQueue") is True
-    samples = read_tick_times(run.path / "taktbench-ticks.csv", ticks, movement_queue)
-    actions = read_actions(run.path / "taktbench-workload.json", scenario, ticks)
-    if not scenario and any(count == 0 for count in actions.values()):
-        raise ValueError(f"Workload actions did not run: {actions}")
-    times = timing_stats([sample.nanos for sample in samples])
-    values: list[float | None] = [time / 1e6 for time in times]
+    if ticks != expected_ticks:
+        raise ValueError(
+            f"{path.name} recorded {ticks} ticks, expected {expected_ticks}"
+        )
+    values: list[float | None] = []
     for key, units in (
         ("processCpuNanos", 1e6),
         ("serverAllocatedBytes", 1),
@@ -281,24 +290,48 @@ def tick_measurement(
     server_cpu = integer(metrics.get("serverCpuNanos"), "serverCpuNanos", minimum=-1)
     values.append(server_cpu / ticks / 1e6 if server_cpu >= 0 else None)
     wall = integer(metrics.get("wallNanos"), "wallNanos", minimum=1)
+    return ProbeMetrics(wall, sample_window(metrics), tuple(values))
+
+
+def tick_measurement(
+    run: RunPath, manifest: dict[str, object], scenario: str | None
+) -> Measurement:
+    ticks = integer(manifest.get("measureTicks"), "measureTicks", minimum=1)
+    warmup = integer(manifest.get("warmupTicks"), "warmupTicks", minimum=1)
+    movement_queue = manifest.get("movementQueue") is True
+    actions = read_actions(
+        run.path / "taktbench-workload.json",
+        scenario,
+        ticks,
+        warmup,
+        manifest.get("sprint") is True,
+    )
+    if scenario == "tnt":
+        for label in tnt.BURSTS:
+            read_metrics(run.path / f"{label}-metrics.json", 1)
+            read_tick_times(run.path / f"{label}-ticks.csv", 1, movement_queue)
+    metrics = read_metrics(run.path / "taktbench-metrics.json", ticks)
+    wall = metrics.wall_nanos
+    samples = read_tick_times(run.path / "taktbench-ticks.csv", ticks, movement_queue)
+    times = timing_stats([sample.nanos for sample in samples])
     slow = tuple(sample for sample in samples if sample.nanos >= times[2])
     movement: tuple[str, ...] = ()
     if movement_queue:
-        warmup = read_tick_times(
+        warmup_samples = read_tick_times(
             run.path / "taktbench-warmup-ticks.csv",
-            integer(manifest.get("warmupTicks"), "warmupTicks", minimum=1),
+            warmup,
             movement_queue=True,
         )
         movement = (
-            movement_summary("warm-up", warmup),
+            movement_summary("warm-up", warmup_samples),
             movement_summary("measurement", samples),
         )
     return Measurement(
         run,
-        tuple(values),
+        tuple(time / 1e6 for time in times) + metrics.values,
         actions,
         f"{ticks} ticks in {wall / 1e9:.2f} s, {ticks * 1e9 / wall:.2f} TPS",
-        sample_window(metrics),
+        metrics.window,
         slow,
         movement,
         tick_start_summary(samples),
@@ -445,6 +478,16 @@ def column_median(column: tuple[float | None, ...]) -> float | None:
     return median(measured) if len(measured) == len(column) else None
 
 
+def read_measurement(
+    run: RunPath, manifest: dict[str, object], scenario: str | None
+) -> Measurement:
+    if manifest.get("jfr") and not (run.path / "taktbench.jfr").stat().st_size:
+        raise ValueError("Empty JFR recording")
+    if manifest["workload"] == "worldgen":
+        return worldgen_measurement(run)
+    return tick_measurement(run, manifest, scenario)
+
+
 def report(results: Path, tool: Path | None) -> int:
     manifest = read_json(results / "benchmark.json")
     variants = set(as_object(manifest.get("variants"), "variants"))
@@ -472,11 +515,9 @@ def report(results: Path, tool: Path | None) -> int:
     measurements: list[Measurement] = []
     for run in runs:
         try:
-            measurement = (
-                worldgen_measurement(run)
-                if workload == "worldgen"
-                else tick_measurement(run, manifest, scenario)
-            )
+            if not (run.path / COMPLETE).is_file():
+                raise ValueError("Missing completion marker")
+            measurement = read_measurement(run, manifest, scenario)
         except (OSError, ValueError, KeyError, csv.Error) as error:
             issues.append(f"{run.path.name}: {error}")
             continue

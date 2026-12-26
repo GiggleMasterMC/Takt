@@ -9,6 +9,7 @@ from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 import ctypes
 from ctypes import wintypes
+from dataclasses import dataclass
 import hashlib
 import json
 import os
@@ -21,15 +22,14 @@ import sys
 from time import monotonic, monotonic_ns, sleep
 from typing import cast
 
+import benchmark_report as results
 import benchmark_tnt as tnt
 from benchmark_stress import (
     BRIDGE_PLAYER,
-    FLOW_POLL_TICKS,
     MAX_STRESS_TICKS,
     SCENARIOS,
     create_stress_pack,
     has_bridge,
-    validate_stress_counts,
     wanted_counts,
 )
 from benchmark_workload import BUILDER, FARMER, FIGHTER, STATS, WALKERS, create_pack
@@ -49,7 +49,7 @@ PACK_FILES = (
 )
 OLD_RECORDINGS = shutil.ignore_patterns("*.sparkprofile", "*.jfr")
 COPY_IGNORES = shutil.ignore_patterns(
-    "*.sparkprofile", "*.jfr", "session.lock", "bench-console.log"
+    "*.sparkprofile", "*.jfr", "session.lock", "bench-console.log", results.COMPLETE
 )
 
 
@@ -401,20 +401,22 @@ def probe_ticks(console: Console, ticks: int, sprint: bool) -> int:
     return int(outcome[2] or 0)
 
 
-def measure_bursts(console: Console, directory: Path) -> None:
+def measure_bursts(console: Console, directory: Path) -> dict[str, int]:
+    totals: dict[str, int] = {}
     console.send("schedule clear takt_stress:wave")
     console.send("gamerule block_drops false")
     tnt.copy_sample(directory, "taktbench", "waves")
-    for label in ("first", "repeat"):
+    for label in tnt.BURSTS:
         console.send(tnt.NETHER + "kill @e[tag=tb_victim]")
         console.send(tnt.NETHER + "kill @e[type=item,x=648,y=208,z=8,distance=..16]")
         probe_ticks(console, 25, True)
         tnt.arm_burst(console)
         explosions = probe_ticks(console, 1, True)
-        if explosions != tnt.BURST_SIZE:
-            raise ValueError(f"{label} burst ended after {explosions} explosions")
+        tnt.validate_burst(label, explosions)
+        totals[label] = explosions
         tnt.copy_sample(directory, "taktbench", label)
     tnt.copy_sample(directory, "waves", "taktbench")
+    return totals
 
 
 def jfr(java: Path, directory: Path, pid: int, *arguments: str) -> None:
@@ -496,38 +498,19 @@ def execute_workload(args: Arguments, directory: Path) -> None:
         observations = {"before": before, "after": after, "delta": counts}
         if initial is not None:
             observations["initial"] = initial
-        write_json(directory / "taktbench-workload.json", observations)
         stop_profiles(args, directory, console)
-        if initial is None and any(value <= 0 for value in counts.values()):
-            raise AssertionError(
-                f"A workload activity did not run: {counts}. See {console.log}"
-            )
+        if args.scenario == "tnt":
+            # Reject a failed wave before arming either large burst
+            tnt.validate_waves(before, args.warmup, warm_blasts)
+            tnt.validate_waves(counts, args.ticks, blasts)
+            observations["explosions"] = {
+                "warmup": warm_blasts,
+                "measurement": blasts,
+                **measure_bursts(console, directory),
+            }
+        write_json(directory / "taktbench-workload.json", observations)
         if initial is not None:
             print(f"{directory.name}: stress counts {before} -> {after}", flush=True)
-            if args.scenario:
-                validate_stress_counts(
-                    args.scenario, initial, before, after, args.ticks
-                )
-            if args.scenario == "tnt":
-                tnt.validate_waves(before, args.warmup, warm_blasts)
-                tnt.validate_waves(counts, args.ticks, blasts)
-                measure_bursts(console, directory)
-            elif freeze_flow:
-                elapsed = (
-                    initial["flow_elapsed"],
-                    before["flow_elapsed"],
-                    after["flow_elapsed"],
-                )
-                # Vanilla restores the frozen state one game tick after the sprint ends.
-                expected = (0, args.warmup + 1, args.warmup + args.ticks + 2)
-                if elapsed != expected:
-                    raise ValueError(
-                        f"Flow clock drifted: expected {expected}, got {elapsed}"
-                    )
-                if any(tick % FLOW_POLL_TICKS == 0 for tick in elapsed[1:]):
-                    raise ValueError(
-                        "A return fell on an unmeasured sprint transition tick"
-                    )
         else:
             print(f"{directory.name}: {counts}", flush=True)
 
@@ -567,6 +550,23 @@ def measure_worldgen(args: Arguments, directory: Path) -> None:
         )
 
 
+@dataclass(frozen=True)
+class BenchmarkInput:
+    path: Path
+    sha256: str
+
+    @classmethod
+    def snapshot(cls, source: Path, target: Path) -> "BenchmarkInput":
+        original = cls(source, digest(source))
+        original.install(target)
+        return cls(target, original.sha256)
+
+    def install(self, target: Path) -> None:
+        shutil.copy2(self.path, target)
+        if digest(target) != self.sha256:
+            raise ValueError(f"Benchmark input differs from its original: {target}")
+
+
 def run(args: Arguments) -> None:
     variants: dict[str, Path | None] = {"control": None} if args.without_takt else {}
     jars = dict(args.variant)
@@ -574,8 +574,12 @@ def run(args: Arguments) -> None:
     configs = dict(args.variant_config)
     if not variants:
         raise ValueError("Choose at least one variant or --without-takt")
-    if len(variants) != len(args.variant) + int(args.without_takt):
-        raise ValueError("Each variant needs a different label")
+    labels = list(variants)
+    names = {label.casefold() for label in labels}
+    if len(names) != len(args.variant) + int(args.without_takt) or "probe" in names:
+        raise ValueError(
+            "Variant labels must be unique ignoring case and cannot be 'probe'"
+        )
     if len(configs) != len(args.variant_config) or configs.keys() - jars.keys():
         raise ValueError(
             "Each config must match one variant, with at most one config per variant"
@@ -596,14 +600,8 @@ def run(args: Arguments) -> None:
         raise ValueError("--scenario requires --workload stress")
     if args.workload == "stress":
         args.scenario = args.scenario or "combined"
-        if args.scenario == "tnt" and (
-            not args.sprint
-            or args.warmup % tnt.WAVE_TICKS
-            or args.ticks % tnt.WAVE_TICKS
-        ):
-            raise ValueError(
-                "TNT needs --sprint and whole 20-tick waves in both intervals"
-            )
+        if args.scenario == "tnt":
+            tnt.validate_interval(args.warmup, args.ticks, args.sprint)
         if args.warmup + args.ticks > MAX_STRESS_TICKS:
             raise ValueError(
                 f"Stress warm-up and measurement together must fit in {MAX_STRESS_TICKS} ticks"
@@ -637,71 +635,62 @@ def run(args: Arguments) -> None:
     # Snapshot all variants before starting the first JVM so rebuilds cannot change a later run
     inputs = output / "inputs"
     inputs.mkdir()
-    variants = {
-        name: Path(shutil.copy2(jar, inputs / f"{name}.jar"))
-        if jar is not None
-        else None
-        for name, jar in variants.items()
+    builds = {
+        name: BenchmarkInput.snapshot(jar, inputs / f"{name}.jar")
+        for name, jar in jars.items()
     }
-    configs = {
-        name: Path(shutil.copy2(config, inputs / f"{name}.properties"))
+    settings = {
+        name: BenchmarkInput.snapshot(config, inputs / f"{name}.properties")
         for name, config in configs.items()
     }
-    probe: Path | None = None
+    probe: BenchmarkInput | None = None
     if args.probe and args.workload != "worldgen":
-        probe = Path(shutil.copy2(args.probe, inputs / "probe.jar"))
+        probe = BenchmarkInput.snapshot(args.probe, inputs / "probe.jar")
     stress_pack: Path | None = None
     if args.scenario:
         stress_pack = inputs / "takt_stress"
         create_stress_pack(stress_pack, args.scenario)
-    labels = list(variants)
     # Rotation gives each variant every run position when the round count covers all labels
     offsets = (round_index % len(labels) for round_index in range(args.repeats))
     orders = [labels[offset:] + labels[:offset] for offset in offsets]
-    write_json(
-        output / "benchmark.json",
-        {
-            "fixture": metadata,
-            "workload": args.workload,
-            "cpus": args.cpus,
-            "jvm": JVM,
-            "warmupTicks": args.warmup,
-            "measureTicks": args.ticks,
-            "variants": {
-                name: digest(jar) if jar is not None else None
-                for name, jar in variants.items()
-            },
-            "variantConfigs": {
-                name: digest(config) for name, config in configs.items()
-            },
-            "orders": orders,
-            "probe": digest(probe) if probe else None,
-            "spark": args.spark,
-            "sprint": args.sprint,
-            "movementQueue": args.movement_queue,
-            "jfr": args.jfr,
-            **(
-                {
-                    "scenario": args.scenario,
-                    "stressPackSha256": world_digest(stress_pack),
-                }
-                if stress_pack
-                else {}
-            ),
+    manifest: dict[str, object] = {
+        "fixture": metadata,
+        "workload": args.workload,
+        "cpus": args.cpus,
+        "jvm": JVM,
+        "warmupTicks": args.warmup,
+        "measureTicks": args.ticks,
+        "variants": {
+            name: builds[name].sha256 if name in builds else None for name in labels
         },
-    )
+        "variantConfigs": {name: config.sha256 for name, config in settings.items()},
+        "orders": orders,
+        "probe": probe.sha256 if probe else None,
+        "spark": args.spark,
+        "sprint": args.sprint,
+        "movementQueue": args.movement_queue,
+        "jfr": args.jfr,
+        **(
+            {
+                "scenario": args.scenario,
+                "stressPackSha256": world_digest(stress_pack),
+            }
+            if stress_pack
+            else {}
+        ),
+    }
+    write_json(output / "benchmark.json", manifest)
     for repeat, order in enumerate(orders):
         for index, name in enumerate(order):
             target = output / f"{repeat + 1:02d}-{index + 1:02d}-{name}"
             shutil.copytree(fixture, target, ignore=COPY_IGNORES)
-            jar = variants[name]
-            if jar is not None:
-                shutil.copy2(jar, target / "mods/takt.jar")
-            if name in configs:
+            if name in builds:
+                builds[name].install(target / "mods/takt.jar")
+            if name in settings:
                 (target / "config").mkdir(exist_ok=True)
-                shutil.copy2(configs[name], target / "config/takt.properties")
+                settings[name].install(target / "config/takt.properties")
             if probe:
-                shutil.copy2(probe, target / "mods/takt-benchmark-probe.jar")
+                probe.install(target / "mods/takt-benchmark-probe.jar")
             if stress_pack:
                 shutil.copytree(stress_pack, target / WORLD / "datapacks/takt_stress")
             print(f"Starting {target}", flush=True)
@@ -709,6 +698,20 @@ def run(args: Arguments) -> None:
                 measure_worldgen(args, target)
             else:
                 execute_workload(args, target)
+                if probe is None:
+                    results.read_actions(
+                        target / "taktbench-workload.json",
+                        args.scenario,
+                        args.ticks,
+                        args.warmup,
+                        args.sprint,
+                    )
+                    continue
+            # The server has stopped. Validate the same files the report will read
+            results.read_measurement(
+                results.RunPath(target, name), manifest, args.scenario
+            )
+            (target / results.COMPLETE).touch(exist_ok=False)
 
 
 def cpu_list(value: str) -> tuple[int, ...]:

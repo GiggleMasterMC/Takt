@@ -24,9 +24,13 @@ python scripts/server_benchmark.py --java /jdk/bin/java --cpus 0,2,4 run \
   --warmup 7200 --ticks 2400 --repeats 2 --jfr
 ```
 
-`prepare` creates a fresh world. Keep `takt-bench-fixture.json` with the results. The runner checks the world hash
-and each JAR's SHA-256, then starts each run in a fresh JVM with an 8 GiB heap limit. With two variants, `--repeats 2`
-runs A/B then B/A. Keep all four runs and traces
+`prepare` creates a fresh world. Keep `takt-bench-fixture.json` with the results. Variant names must be unique
+ignoring case. The runner reserves `probe` and checks the world, JAR and config hashes before starting a fresh JVM
+with an 8 GiB heap limit. With two variants, `--repeats 2` runs A/B then B/A. Keep all four runs and traces
+
+The runner writes `taktbench-complete` after the server stops and the results pass validation. The report checks
+the files again. If a run fails validation or lacks the marker, the report excludes it from medians and exits
+with status 1. This also applies to older runs without a marker
 
 - To test Takt against a control with only the probe added, replace both `--variant` arguments with
   `--without-takt --variant takt=/bench/takt.jar`

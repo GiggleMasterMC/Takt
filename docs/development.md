@@ -12,8 +12,8 @@ Run this command from a Git checkout. CI runs the same check on Linux and Window
 python scripts/check.py
 ```
 
-The script checks text files and links, builds Takt and both probes, and runs GameTests and Spotless. Format Java
-with
+The script checks text files and links, runs the Python benchmark tests, builds Takt and both probes, and runs
+GameTests and Spotless. Format Java with
 
 ```sh
 ./gradlew spotlessApply

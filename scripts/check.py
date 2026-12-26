@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import unittest
 from pathlib import Path
 
 from repository_checks import run_repository_checks
@@ -10,6 +11,9 @@ from repository_checks import run_repository_checks
 def main() -> int:
     root = Path(__file__).resolve().parents[1]
     run_repository_checks(root)
+    tests = unittest.defaultTestLoader.discover(str(root / "scripts"))
+    if not unittest.TextTestRunner().run(tests).wasSuccessful():
+        return 1
     wrapper = root / ("gradlew.bat" if os.name == "nt" else "gradlew")
     result = subprocess.run(
         (str(wrapper), "build", "testProbeJar", "benchmarkProbeJar", "--console=plain"),

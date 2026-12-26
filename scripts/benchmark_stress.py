@@ -92,12 +92,37 @@ def wanted_counts(scenario: str) -> dict[str, int]:
     return expected
 
 
+COUNTERS = frozenset(
+    {
+        "bridge_crossings",
+        "flow_recycled",
+        "flow_elapsed",
+        "hopper_transferred",
+        "merge_spawned",
+        "merge_collapsed",
+        "waves",
+        "pushed",
+    }
+)
+
+
+def validate_flow_clock(elapsed: tuple[int, int, int], warmup: int, ticks: int) -> None:
+    # Vanilla restores the frozen state one game tick after the sprint ends
+    expected = (0, warmup + 1, warmup + ticks + 2)
+    if elapsed != expected:
+        raise ValueError(f"Flow clock drifted: expected {expected}, got {elapsed}")
+    if any(tick % FLOW_POLL_TICKS == 0 for tick in elapsed[1:]):
+        raise ValueError("A return fell on an unmeasured sprint transition tick")
+
+
 def validate_stress_counts(
     scenario: str,
     initial: dict[str, int],
     before: dict[str, int],
     after: dict[str, int],
     ticks: int,
+    warmup: int,
+    sprint: bool,
 ) -> None:
     expected = wanted_counts(scenario)
     for boundary, sample in (("setup", initial), ("warm-up", before), ("end", after)):
@@ -107,8 +132,24 @@ def validate_stress_counts(
         raise ValueError(
             "Stress observations did not record the same counters at each boundary"
         )
+    for key in COUNTERS.intersection(before):
+        if not initial[key] <= before[key] <= after[key]:
+            raise ValueError(f"Counter {key} went backwards")
     if scenario == "moving-drops":
-        if not (before["moving_items"] and after["moving_items"]):
+        if sprint:
+            validate_flow_clock(
+                (
+                    initial["flow_elapsed"],
+                    before["flow_elapsed"],
+                    after["flow_elapsed"],
+                ),
+                warmup,
+                ticks,
+            )
+        if not all(
+            0 < sample["moving_items"] <= sample["dropped_items"]
+            for sample in (before, after)
+        ):
             raise ValueError(
                 f"Flowing water did not keep drops moving: {before} -> {after}"
             )

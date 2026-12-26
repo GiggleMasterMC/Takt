@@ -13,6 +13,7 @@ from local_server import Console
 WAVE_TICKS = 20
 WAVE_SIZE = 12
 BURST_SIZE = 10_000
+BURSTS = ("first", "repeat")
 NETHER = "execute in minecraft:the_nether run "
 
 
@@ -107,6 +108,13 @@ def create_tnt_pack(pack: Datapack) -> None:
     pack.function("burst", burst())
 
 
+def validate_interval(warmup: int, ticks: int, sprint: bool) -> None:
+    if not sprint or warmup % WAVE_TICKS or ticks % WAVE_TICKS:
+        raise ValueError(
+            f"TNT needs --sprint and whole {WAVE_TICKS}-tick waves in both intervals"
+        )
+
+
 def validate_waves(counts: dict[str, int], ticks: int, explosions: int) -> None:
     waves = ticks // WAVE_TICKS
     expected = waves * WAVE_SIZE
@@ -114,6 +122,11 @@ def validate_waves(counts: dict[str, int], ticks: int, explosions: int) -> None:
         raise ValueError(
             f"Expected {waves} waves of {WAVE_SIZE + 1} TNT, got {counts} and {explosions} blasts"
         )
+
+
+def validate_burst(label: str, explosions: int) -> None:
+    if explosions != BURST_SIZE:
+        raise ValueError(f"{label} burst ended after {explosions} explosions")
 
 
 def arm_burst(console: Console) -> None:

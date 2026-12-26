@@ -64,54 +64,49 @@ public final class AsyncSaveBench {
         Path directory = Files.createDirectory(root.resolve(async ? "async" : "sync"));
         var os = ManagementFactory.getPlatformMXBean(OperatingSystemMXBean.class);
         try (var worker = Executors.newSingleThreadExecutor()) {
-            measure(directory, players, async, worker, 0, WARMUP_CYCLES, new ArrayList<>());
-            var samples = new ArrayList<Sample>();
+            measure(directory, players, async, worker, 0, WARMUP_CYCLES);
             long cpuStart = os.getProcessCpuTime();
             long gcStart = collections();
-            int misses =
-                    measure(
-                            directory,
-                            players,
-                            async,
-                            worker,
-                            WARMUP_CYCLES,
-                            MEASURED_CYCLES,
-                            samples);
+            var measured =
+                    measure(directory, players, async, worker, WARMUP_CYCLES, MEASURED_CYCLES);
             long cpu = os.getProcessCpuTime() - cpuStart;
             long gc = collections() - gcStart;
-            report(async, samples, misses, cpu, gc);
+            verifyAccounting(async, measured, MEASURED_CYCLES * players.size());
+            report(async, measured, cpu, gc);
         }
     }
 
-    private static int measure(
+    private static Measurement measure(
             Path directory,
             List<CompoundTag> players,
             boolean async,
             ExecutorService worker,
             int firstCycle,
-            int cycles,
-            List<Sample> samples)
+            int cycles)
             throws IOException {
         Pending pending = null;
         int misses = 0;
-        long nextTick = System.nanoTime();
         int saves = cycles * players.size();
+        var ticks = new ArrayList<Tick>(saves + 1);
+        var jobs = new ArrayList<Job>(async ? saves : 0);
+        var publisher = new Publisher(directory, players);
+        long nextTick = System.nanoTime();
         // The extra tick drains the last result using the same path as an ordinary tick
         for (int i = 0; i <= saves; i++) {
             waitUntil(nextTick);
             nextTick += TICK_NANOS;
             long allocated = THREADS.getCurrentThreadAllocatedBytes();
             long start = System.nanoTime();
-            Completed completed = null;
+            Job completed = null;
             if (pending != null) {
                 if (pending.output().isDone()) {
-                    completed = settle(directory, pending, players);
+                    completed = publisher.settle(pending);
                     if (!pending.expired() && completed == null) {
                         misses++;
                     }
                     pending = null;
                 } else if (!pending.expired()) {
-                    pending = expire(directory, pending, players);
+                    pending = publisher.expire(pending);
                     misses++;
                 }
             }
@@ -123,26 +118,25 @@ public final class AsyncSaveBench {
                     detached.putInt("XpLevel", request.cycle());
                     pending = new Pending(request, submit(worker, detached), false);
                 } else {
-                    saveSync(directory, request, players);
+                    publisher.saveSync(request);
                     if (async) {
                         misses++;
                     }
                 }
             }
             long owner = System.nanoTime() - start;
-            // Report only ticks with a scheduled save, in both variants
-            if (i < saves) {
-                samples.add(
-                        new Sample(
-                                owner,
-                                THREADS.getCurrentThreadAllocatedBytes() - allocated,
-                                completed));
+            long bytes = THREADS.getCurrentThreadAllocatedBytes() - allocated;
+            if (completed != null) {
+                jobs.add(completed);
             }
+            ticks.add(new Tick(owner, bytes));
         }
         if (pending != null && !pending.expired()) {
             throw new AssertionError("Live save request left after drain");
         }
-        return misses;
+        Tick drain = ticks.removeLast();
+        return new Measurement(
+                List.copyOf(ticks), drain, List.copyOf(jobs), publisher.publications, misses);
     }
 
     private static Future<Completed> submit(ExecutorService worker, CompoundTag detached) {
@@ -155,9 +149,10 @@ public final class AsyncSaveBench {
                     NbtIo.writeCompressed(detached, compressed);
                     return new Completed(
                             compressed,
-                            start - submitted,
-                            System.nanoTime() - start,
-                            THREADS.getCurrentThreadAllocatedBytes() - allocated);
+                            new Job(
+                                    start - submitted,
+                                    System.nanoTime() - start,
+                                    THREADS.getCurrentThreadAllocatedBytes() - allocated));
                 });
     }
 
@@ -175,51 +170,60 @@ public final class AsyncSaveBench {
         }
     }
 
-    private static void saveSync(Path directory, Save request, List<CompoundTag> players)
-            throws IOException {
-        var tag = players.get(request.player());
-        tag.putInt("XpLevel", request.cycle());
-        publish(directory, request, path -> PlayerNbtWriter.write(tag, path));
-    }
+    private static final class Publisher {
+        private final Path directory;
+        private final List<CompoundTag> players;
+        private int publications;
 
-    private static Pending expire(Path directory, Pending pending, List<CompoundTag> players)
-            throws IOException {
-        saveSync(directory, pending.request(), players);
-        return new Pending(pending.request(), pending.output(), true);
-    }
-
-    private static Completed settle(Path directory, Pending pending, List<CompoundTag> players)
-            throws IOException {
-        if (pending.expired()) {
-            return null;
+        private Publisher(Path directory, List<CompoundTag> players) {
+            this.directory = directory;
+            this.players = players;
         }
-        Completed completed = take(pending.output());
-        if (completed == null) {
-            saveSync(directory, pending.request(), players);
-        } else {
-            publish(directory, pending.request(), completed.bytes()::write);
-        }
-        return completed;
-    }
 
-    private static void publish(Path directory, Save request, Write write) throws IOException {
-        String name = "player-" + request.player() + ".dat";
-        Path temporary = Files.createTempFile(directory, "player-", ".dat");
-        boolean published = false;
-        try {
-            write.to(temporary);
-            published =
-                    Util.safeReplaceOrMoveFile(
-                            directory.resolve(name),
-                            temporary,
-                            directory.resolve(name + "_old"),
-                            false);
-            if (!published) {
-                throw new IOException("Failed to publish " + name);
+        private void saveSync(Save request) throws IOException {
+            var tag = players.get(request.player());
+            tag.putInt("XpLevel", request.cycle());
+            publish(request, path -> PlayerNbtWriter.write(tag, path));
+        }
+
+        private Pending expire(Pending pending) throws IOException {
+            saveSync(pending.request());
+            return new Pending(pending.request(), pending.output(), true);
+        }
+
+        private Job settle(Pending pending) throws IOException {
+            if (pending.expired()) {
+                return null;
             }
-        } finally {
-            if (!published) {
-                Files.deleteIfExists(temporary);
+            Completed completed = take(pending.output());
+            if (completed == null) {
+                saveSync(pending.request());
+                return null;
+            }
+            publish(pending.request(), completed.bytes()::write);
+            return completed.job();
+        }
+
+        private void publish(Save request, Write write) throws IOException {
+            String name = "player-" + request.player() + ".dat";
+            Path temporary = Files.createTempFile(directory, "player-", ".dat");
+            boolean published = false;
+            try {
+                write.to(temporary);
+                published =
+                        Util.safeReplaceOrMoveFile(
+                                directory.resolve(name),
+                                temporary,
+                                directory.resolve(name + "_old"),
+                                false);
+                if (!published) {
+                    throw new IOException("Failed to publish " + name);
+                }
+                publications++;
+            } finally {
+                if (!published) {
+                    Files.deleteIfExists(temporary);
+                }
             }
         }
     }
@@ -253,11 +257,13 @@ public final class AsyncSaveBench {
                 if (pending.output().isDone()) {
                     throw new AssertionError("Worker must still be stalled");
                 }
-                var expired = expire(directory, pending, List.of(fixture));
+                var publisher = new Publisher(directory, List.of(fixture));
+                var expired = publisher.expire(pending);
                 release.countDown();
                 blocker.get(5, TimeUnit.SECONDS);
                 pending.output().get(5, TimeUnit.SECONDS);
-                if (settle(directory, expired, List.of(fixture)) != null
+                if (publisher.settle(expired) != null
+                        || publisher.publications != 1
                         || Files.exists(directory.resolve("player-0.dat_old"))) {
                     throw new AssertionError("Expected late compression result to be discarded");
                 }
@@ -274,34 +280,46 @@ public final class AsyncSaveBench {
         }
     }
 
-    private static void report(boolean async, List<Sample> samples, int misses, long cpu, long gc) {
-        double meanBytes = samples.stream().mapToLong(Sample::allocated).average().orElseThrow();
-        double workerBytes =
-                samples.stream()
-                        .filter(s -> s.completed() != null)
-                        .mapToLong(s -> s.completed().allocated())
-                        .average()
-                        .orElse(0);
-        print("owner_ms", samples.stream().mapToLong(Sample::owner));
-        print(
-                "queue_ms",
-                samples.stream()
-                        .filter(s -> s.completed() != null)
-                        .mapToLong(s -> s.completed().queue()));
-        print(
-                "worker_ms",
-                samples.stream()
-                        .filter(s -> s.completed() != null)
-                        .mapToLong(s -> s.completed().compression()));
+    private static void verifyAccounting(boolean async, Measurement measured, int scheduledTicks) {
+        int ticks = measured.ticks().size();
+        int jobs = measured.jobs().size();
+        if (ticks != scheduledTicks
+                || measured.publications() != scheduledTicks
+                || jobs + measured.misses() != (async ? scheduledTicks : 0)) {
+            throw new AssertionError(
+                    ("Expected %d scheduled ticks, recorded %d ticks, %d jobs, "
+                                    + "%d publications and %d misses")
+                            .formatted(
+                                    scheduledTicks,
+                                    ticks,
+                                    jobs,
+                                    measured.publications(),
+                                    measured.misses()));
+        }
+    }
+
+    private static void report(boolean async, Measurement measured, long cpu, long gc) {
+        var ticks = measured.ticks();
+        var jobs = measured.jobs();
+        double meanBytes = ticks.stream().mapToLong(Tick::ownerBytes).average().orElseThrow();
+        double workerBytes = jobs.stream().mapToLong(Job::allocated).average().orElse(0);
+        print("owner_ms", ticks.stream().mapToLong(Tick::ownerNanos));
+        print("queue_ms", jobs.stream().mapToLong(Job::queue));
+        print("worker_ms", jobs.stream().mapToLong(Job::compression));
         System.out.printf(
                 Locale.ROOT,
-                "%s n=%d misses=%d owner_B/tick=%.0f worker_B/job=%.0f cpu_ms/tick=%.3f collections=%d%n",
+                "%s scheduled_ticks=%d jobs=%d publications=%d misses=%d drain_ms=%.3f drain_B=%d"
+                        + " owner_B/tick=%.0f worker_B/job=%.0f cpu_ms/tick=%.3f collections=%d%n",
                 async ? "async" : "sync",
-                samples.size(),
-                misses,
+                ticks.size(),
+                jobs.size(),
+                measured.publications(),
+                measured.misses(),
+                measured.drain().ownerNanos() / 1e6,
+                measured.drain().ownerBytes(),
                 meanBytes,
                 workerBytes,
-                (double) cpu / samples.size() / 1e6,
+                (double) cpu / ticks.size() / 1e6,
                 gc);
     }
 
@@ -339,9 +357,14 @@ public final class AsyncSaveBench {
 
     private record Pending(Save request, Future<Completed> output, boolean expired) {}
 
-    private record Completed(CompressedNbt bytes, long queue, long compression, long allocated) {}
+    private record Completed(CompressedNbt bytes, Job job) {}
 
-    private record Sample(long owner, long allocated, Completed completed) {}
+    private record Job(long queue, long compression, long allocated) {}
+
+    private record Tick(long ownerNanos, long ownerBytes) {}
+
+    private record Measurement(
+            List<Tick> ticks, Tick drain, List<Job> jobs, int publications, int misses) {}
 
     @FunctionalInterface
     private interface Write {
