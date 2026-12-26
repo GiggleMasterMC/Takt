@@ -66,6 +66,9 @@ inventory. For saves, check what the player gets back after a reload. Test negat
 Keep the vanilla path working. If a mod replaces the loop, put the hook in its integration and share the calculation.
 Test with the mod absent, with its patch disabled and with it enabled. Test interacting mods alone and together
 
+Test shortcuts with subclasses and with mods that patch the original class directly. An exact class check still
+passes when a mixin changes the method the shortcut skips
+
 Put gameplay changes behind an opt-in [rule](docs/development.md#feature-ownership). Resolve settings and dependencies
 once in `TaktConfig` at startup. Check that `/takt status` explains why a feature is off
 
