@@ -51,7 +51,12 @@ public final class InventoryListenerGameTests {
             var progress = advancements.getOrStartProgress(stone);
             var sword = new ItemStack(Items.IRON_SWORD);
             inventory.setItem(0, sword);
+            int selections = GameTestPaths.inventorySelections;
             CriteriaTriggers.INVENTORY_CHANGED.trigger(player, inventory, sword);
+            helper.assertValueEqual(
+                    GameTestPaths.inventorySelections - selections,
+                    GameTestPaths.enabled("mixin.inventory") ? 1 : 0,
+                    "Player inventory candidate selection");
             helper.assertFalse(progress.isDone(), "A sword cannot unlock Stone Age");
             var cobblestone = new ItemStack(Items.COBBLESTONE);
             inventory.setItem(1, cobblestone);

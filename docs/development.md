@@ -34,8 +34,23 @@ byte for byte. It also checks the integration flags and the published feature li
 ./gradlew runGameTest
 ```
 
-The default test server runs without Lithium or VMP. Use `-PwithLithium` or `-PwithLithium=true` to load Lithium.
-`-PwithLithium=false` keeps it off. Add `-PvmpJar=/path/to/vmp.jar` for VMP. Gradle checks the mod ID before launch
+The default server runs without Lithium or VMP. CI also runs these four combinations on Linux
+
+```sh
+./gradlew runGameTest -PtestOptIns
+./gradlew runGameTest -PtestOptIns -PwithLithium
+./gradlew runGameTest -PtestOptIns -PwithVmp
+./gradlew runGameTest -PtestOptIns -PwithLithium -PwithVmp
+```
+
+`-PtestOptIns` enables every off-by-default `mixin.*` from the generated feature list. Gradle rewrites
+`build/run/gameTestOptIns/config/takt.properties` before each run. The default server keeps its own config.
+Both mod flags also work on the default server and accept `true` or `false`. For a local VMP build, replace
+`-PwithVmp` with `-PvmpJar=/path/to/vmp.jar`. Gradle checks the mod ID before launch
+
+The tests check the loaded mods and adapters, then exercise inventory selection, item currents, TNT damage,
+visibility, Lithium's air shortcut and section reuse in the active tracker. Put test probes in `gametest.mixins`.
+Gradle registers them only in the GameTest mod
 
 Add a public class under `src/gametest/java` with a public no-argument constructor and a public instance method
 annotated with `@GameTest`. Gradle scans compiled methods and lists each test class once under `fabric-gametest` in

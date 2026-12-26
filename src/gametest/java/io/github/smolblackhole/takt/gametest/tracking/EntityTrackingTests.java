@@ -1,11 +1,44 @@
 package io.github.smolblackhole.takt.gametest.tracking;
 
+import io.github.smolblackhole.takt.gametest.GameTestPaths;
 import io.github.smolblackhole.takt.gametest.fixtures.TrackingFixture;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.phys.Vec3;
 
 public final class EntityTrackingTests {
+    private static BlockPos watchedPosition;
+
+    @GameTest(maxTicks = 20)
+    public void reuseSectionDuringTrackerTick(GameTestHelper helper) {
+        var item = helper.spawnItem(Items.NETHERRACK, 1.5F, 1, 1.5F);
+        item.setNoGravity(true);
+        item.setDeltaMovement(Vec3.ZERO);
+        watchedPosition = item.blockPosition();
+        helper.succeedWhen(
+                () -> {
+                    helper.assertTrue(watchedPosition == null, "Tracker reused the item's section");
+                    item.discard();
+                });
+    }
+
+    public static void onReuse(BlockPos pos) {
+        // Both adapters pass the entity's own BlockPos. Ignore other entities in the same cell
+        if (watchedPosition != pos) {
+            return;
+        }
+        var owner =
+                GameTestPaths.enabled("integration.vmp")
+                        ? "com.ishland.vmp.common.playerwatching.NearbyEntityTracking"
+                        : "net.minecraft.server.level.ChunkMap";
+        if (StackWalker.getInstance()
+                .walk(frames -> frames.anyMatch(frame -> frame.getClassName().equals(owner)))) {
+            watchedPosition = null;
+        }
+    }
 
     @GameTest
     public void recheckAllThreeSectionBoundaries(GameTestHelper helper) {

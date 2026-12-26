@@ -67,12 +67,12 @@ class GradleTests(unittest.TestCase):
             if path.is_file()
         }
 
-    def test_lithium_flag(self) -> None:
-        for flags, enabled in (
-            ((), False),
-            (("-PwithLithium",), True),
-            (("-PwithLithium=true",), True),
-            (("-PwithLithium=false",), False),
+    def test_gametest_mods(self) -> None:
+        for flags, lithium, vmp in (
+            ((), False, False),
+            (("-PwithLithium", "-PwithVmp=false"), True, False),
+            (("-PwithLithium=false", "-PwithVmp"), False, True),
+            (("-PwithLithium=true", "-PwithVmp=true"), True, True),
         ):
             with self.subTest(flags=flags):
                 tree = self.gradle(
@@ -81,11 +81,15 @@ class GradleTests(unittest.TestCase):
                     "gametestRuntimeClasspath",
                     *flags,
                 )
-                self.assertEqual("maven.modrinth:lithium:" in tree, enabled)
+                self.assertNotIn(" FAILED", tree)
+                self.assertEqual("maven.modrinth:lithium:" in tree, lithium)
+                self.assertEqual("maven.modrinth:vmp-fabric:" in tree, vmp)
 
-        self.gradle("gametestClasses", "-PwithLithium=invalid", error="withLithium")
+        for flag in ("withLithium", "withVmp", "testOptIns"):
+            self.gradle("gametestClasses", f"-P{flag}=invalid", error=flag)
 
     def test_invalid_vmp(self) -> None:
+        self.gradle("gametestClasses", "-PwithVmp", "-PvmpJar=other.jar", error="either")
         self.gradle("gametestClasses", "-PvmpJar=missing.jar", error="vmpJar")
         with ZipFile(self.root / "other.jar", "w") as archive:
             archive.writestr("fabric.mod.json", '{"id": "other"}')
@@ -117,6 +121,13 @@ class GradleTests(unittest.TestCase):
         declaration = feature / "package-info.java"
         mixin = mixins / "ProbeMixin.java"
         test = self.root / "src/gametest/java/ProbeTests.java"
+        probes = test.parent / PACKAGE.replace(".", "/") / "gametest/mixins"
+        observer = probes / "DiscoveryProbe.java"
+        observer.write_text(
+            f"package {PACKAGE}.gametest.mixins;\n"
+            "@org.spongepowered.asm.mixin.Mixin(Object.class) class DiscoveryProbe {}\n",
+            encoding="utf-8",
+        )
         declaration.write_text(
             f'@{PACKAGE}.config.MixinOption(description = "Probe")\npackage {PACKAGE}.features.discoverytest;\n',
             encoding="utf-8",
@@ -149,6 +160,9 @@ public class ProbeTests implements TaktExtension {{
         )
         entries = json.loads(added["resources/gametest/fabric.mod.json"])["entrypoints"]
         self.assertEqual(entries["fabric-gametest"].count("probe.ProbeTests"), 1)
+        probes_json = json.loads(added["resources/gametest/takt-gametest.mixins.json"])
+        self.assertEqual(probes_json["mixins"].count("DiscoveryProbe"), 1)
+        self.assertNotIn("resources/main/takt-gametest.mixins.json", added)
         with self.subTest("test extension"):
             self.assertEqual(entries["takt:extension"].count("probe.ProbeTests"), 1)
 
@@ -168,7 +182,7 @@ public class ProbeTests implements TaktExtension {{
         self.assertEqual(self.snapshot(), changed)
 
         option.write_text(original, encoding="utf-8")
-        for path in (test, mixin, declaration):
+        for path in (test, observer, mixin, declaration):
             path.unlink()
         self.gradle(*GENERATE, "checkFeatureDocs")
         self.assertEqual(self.snapshot(), baseline)

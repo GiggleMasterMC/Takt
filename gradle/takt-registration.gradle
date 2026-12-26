@@ -154,9 +154,10 @@ def mixinEntry = { groups, group, className ->
     return [name: name, feature: target.id]
 }
 
+def mixinAnnotation = 'Lorg/spongepowered/asm/mixin/Mixin;'
 def assignClasses = { classes, groups ->
     classes.each { candidate ->
-        def isMixin = candidate.annotations.containsKey('Lorg/spongepowered/asm/mixin/Mixin;')
+        def isMixin = candidate.annotations.containsKey(mixinAnnotation)
         if (!isMixin && !candidate.extension) {
             return
         }
@@ -247,14 +248,24 @@ def generateGameTestRegistration = tasks.register('generateGameTestRegistration'
     def classes = compiledClasses(gameTests)
     def template = layout.projectDirectory.file('src/gametest/templates/fabric.mod.json')
     def descriptor = layout.buildDirectory.file('generated/takt-gametests/fabric.mod.json')
+    def probes = layout.buildDirectory.file('generated/takt-gametests/takt-gametest.mixins.json')
     inputs.files(classes).withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.file(template).withPathSensitivity(PathSensitivity.RELATIVE)
     outputs.file(descriptor)
+    outputs.file(probes)
 
     doLast {
         def tests = []
         def extensions = []
+        def mixins = []
+        def mixinPackage = basePackage + '.gametest.mixins'
         for (def candidate : readClasses(classes.files)) {
+            if (candidate.annotations.containsKey(mixinAnnotation)) {
+                if (!candidate.name.startsWith(mixinPackage + '.')) {
+                    throw new GradleException("Place GameTest mixin ${candidate.name} in ${mixinPackage}")
+                }
+                mixins.add(candidate.name.substring(mixinPackage.length() + 1))
+            }
             if (candidate.extension) {
                 validateExtension(candidate)
                 extensions.add(candidate.name)
@@ -272,6 +283,13 @@ def generateGameTestRegistration = tasks.register('generateGameTestRegistration'
         def metadata = new JsonSlurper().parse(template.asFile, 'UTF-8')
         metadata.entrypoints['takt:extension'] = extensions
         metadata.entrypoints['fabric-gametest'] = tests
+        metadata.mixins = [probes.get().asFile.name]
+        writeJson(probes.get().asFile, [
+            required: true,
+            package: mixinPackage,
+            mixins: mixins,
+            injectors: [defaultRequire: 1],
+        ])
         writeJson(descriptor.get().asFile, metadata)
     }
 }

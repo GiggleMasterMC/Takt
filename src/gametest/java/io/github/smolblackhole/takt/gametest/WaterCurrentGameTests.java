@@ -1,9 +1,13 @@
 package io.github.smolblackhole.takt.gametest;
 
 import io.github.smolblackhole.takt.features.watercurrent.WaterCurrent;
+import io.github.smolblackhole.takt.gametest.fixtures.TestEntities;
+import java.util.Set;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.tags.FluidTags;
+import net.minecraft.world.entity.EntityFluidInteraction;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.material.Fluids;
 
@@ -18,6 +22,17 @@ public final class WaterCurrentGameTests {
             helper.setBlock(cell.relative(side), Blocks.WATER);
         }
         var state = level.getFluidState(pos);
+        try (var entities = new TestEntities(helper)) {
+            var item = entities.dropNetherrack(cell);
+            var fluids = new EntityFluidInteraction(Set.of(FluidTags.WATER));
+            int before = GameTestPaths.straightCurrents;
+            fluids.update(item, false);
+            helper.assertTrue(fluids.isInFluid(FluidTags.WATER), "Item in source water");
+            helper.assertValueEqual(
+                    GameTestPaths.straightCurrents - before,
+                    GameTestPaths.enabled("mixin.watercurrent") ? 1 : 0,
+                    "Item current shortcut");
+        }
         helper.assertValueEqual(
                 WaterCurrent.straight(level, pos, state), state.getFlow(level, pos), "Still water");
         for (var side : Direction.Plane.HORIZONTAL) {

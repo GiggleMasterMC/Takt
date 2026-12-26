@@ -2,6 +2,7 @@ package io.github.smolblackhole.takt.gametest.explosion;
 
 import io.github.smolblackhole.takt.explosion.BlastGeometry;
 import io.github.smolblackhole.takt.features.explosionrays.TntRays;
+import io.github.smolblackhole.takt.gametest.GameTestPaths;
 import io.github.smolblackhole.takt.gametest.fixtures.ExplosionFixture;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -65,8 +66,11 @@ public final class ExplosionRayTests {
 
                 // The Lithium adapter wraps the call in explode(), outside the ray loop
                 random.setSeed(seed);
+                int loops = GameTestPaths.rayLoops;
                 helper.assertValueEqual(
                         explosion.explode(), expected.size(), "Explosion hit count");
+                helper.assertValueEqual(
+                        GameTestPaths.rayLoops - loops, 1, "Foreign calculator fallback");
                 helper.assertValueEqual(random.nextLong(), next, "Next draw after explosion");
             }
             var other = new EntityBasedExplosionDamageCalculator(fixture.charge(0, 0, 0));
@@ -95,7 +99,8 @@ public final class ExplosionRayTests {
     }
 
     @GameTest
-    public void preserveAirOrderAndRandomDraws(GameTestHelper helper) {
+    public void preserveAirOrderAndRandomDraws(GameTestHelper helper)
+            throws ReflectiveOperationException {
         var level = helper.getLevel();
         try (var fixture = ExplosionFixture.inAir(helper)) {
             var origin = fixture.origin();
@@ -103,6 +108,12 @@ public final class ExplosionRayTests {
             var tnt = new PrimedTnt(level, center.x, center.y, center.z, null);
             var calculator = new EntityBasedExplosionDamageCalculator(tnt);
             var explosion = blast(level, tnt, calculator);
+            if (GameTestPaths.enabled("integration.lithium")) {
+                skipAir(explosion);
+                int loops = GameTestPaths.rayLoops;
+                helper.assertValueEqual(explosion.explode(), 0, "Air hits ignored");
+                helper.assertValueEqual(GameTestPaths.rayLoops, loops, "Lithium skipped TNT rays");
+            }
             var floor = origin.below();
             var wall = origin.east(2);
             fixture.set(floor, Blocks.OBSIDIAN);

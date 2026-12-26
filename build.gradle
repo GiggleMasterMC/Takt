@@ -9,6 +9,7 @@ repositories {
         url = 'https://api.modrinth.com/maven'
         content {
             includeModule 'maven.modrinth', 'lithium'
+            includeModule 'maven.modrinth', 'vmp-fabric'
         }
     }
     maven {
