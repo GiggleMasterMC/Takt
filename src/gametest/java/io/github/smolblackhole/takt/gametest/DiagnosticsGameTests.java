@@ -79,6 +79,8 @@ public final class DiagnosticsGameTests {
     public void preservesCommandOwnershipAndPermissions(GameTestHelper helper) {
         var commands = new TaktCommandRegistry();
         commands.add("takt", context -> Commands.literal("status").executes(call -> 1));
+        commands.add("takt", context -> Commands.literal("status").executes(call -> 2));
+        commands.add("takt", context -> Commands.literal("extensions").executes(call -> 3));
         commands.add("probe_one", context -> Commands.literal("ping").executes(call -> 11));
         commands.add("probe_one", context -> Commands.literal("ping").executes(call -> 12));
         commands.add(
@@ -90,11 +92,15 @@ public final class DiagnosticsGameTests {
 
         var dispatcher = new CommandDispatcher<CommandSourceStack>();
         var server = helper.getLevel().getServer();
-        commands.register(dispatcher, Commands.createValidationContext(server.registryAccess()));
+        var context = Commands.createValidationContext(server.registryAccess());
+        commands.register(dispatcher, context);
         var isolated = new TestCommands(server, dispatcher);
         var unprivileged = isolated.operator().withPermission(PermissionSet.NO_PERMISSIONS);
 
-        helper.assertValueEqual(isolated.run("takt status"), 1, "Built-in command");
+        var extensions = dispatcher.getRoot().getChild("takt").getChild("extensions");
+        helper.assertTrue(extensions.getCommand() == null, "Reserve the extensions namespace");
+        helper.assertTrue(extensions.getChild("broken_probe") == null, "Skip failed factories");
+        helper.assertValueEqual(isolated.run("takt status"), 1, "Keep the first built-in command");
         helper.assertValueEqual(
                 isolated.run("takt extensions probe_one ping"),
                 11,
@@ -110,6 +116,13 @@ public final class DiagnosticsGameTests {
                         .getNodes()
                         .isEmpty(),
                 "The root excludes a source without operator permission");
+
+        var occupied = new CommandDispatcher<CommandSourceStack>();
+        var original = occupied.register(Commands.literal("takt").executes(call -> 42));
+        commands.register(occupied, context);
+        helper.assertTrue(original.getChildren().isEmpty(), "Never merge into a foreign root");
+        helper.assertValueEqual(
+                new TestCommands(server, occupied).run("takt"), 42, "Keep the original command");
         helper.succeed();
     }
 
@@ -176,6 +189,10 @@ public final class DiagnosticsGameTests {
         private void checkFixedSample() {
             var report = sampler.report();
             test.assertTrue(report != null, "The bounded sample completes");
+            test.assertValueEqual(commands.run("takt sample templates"), 0, "No template counters");
+            var invalid =
+                    commands.dispatcher().parse("takt sample templates 0", commands.operator());
+            test.assertTrue(invalid.getReader().canRead(), "Reject page zero during parsing");
             test.assertValueEqual(report.ticks(), FIXED_TICKS, "Exactly the requested ticks");
             test.assertTrue(
                     report.meanNanos() > 0
@@ -251,6 +268,12 @@ public final class DiagnosticsGameTests {
                 test.assertValueEqual(report.removals(), 1L, "Record the explicit eviction");
                 test.assertValueEqual(
                         commands.run("takt sample templates"), 1, "Read per-template counts");
+                test.assertValueEqual(
+                        commands.run("takt sample templates 1"), 1, "Explicit first page");
+                test.assertValueEqual(
+                        commands.run("takt sample templates 2147483647"),
+                        0,
+                        "Reject oversized pages");
 
                 try (var files = new TemplateFiles(server)) {
                     files.write(OLD, version - 1);

@@ -3,12 +3,8 @@ package io.github.smolblackhole.takt.config;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.function.Predicate;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 final class FeatureResolver {
-    private static final Logger LOGGER = LoggerFactory.getLogger(FeatureResolver.class);
-
     private enum FeatureOverride {
         DEFAULT,
         ENABLED,
@@ -22,11 +18,7 @@ final class FeatureResolver {
             FeatureSpec feature, String value, Predicate<String> loaded, Path configDir) {
         var override = parseOverride(value);
         if (override == FeatureOverride.INVALID) {
-            LOGGER.warn(
-                    "Disabling {} because its value '{}' is invalid. Expected true or false",
-                    feature.id(),
-                    value);
-            return new Activation(State.BLOCKED, "invalid value", value, null);
+            return new Activation(State.INVALID, "invalid value", value, null);
         }
         if (override == FeatureOverride.DISABLED) {
             return new Activation(State.DISABLED, "config");
@@ -36,7 +28,7 @@ final class FeatureResolver {
         }
         for (String mod : feature.requiredMods()) {
             if (!loaded.test(mod)) {
-                return new Activation(State.BLOCKED, "missing " + mod);
+                return new Activation(State.MISSING_MOD, "missing " + mod);
             }
         }
         var reason = override == FeatureOverride.ENABLED ? "config" : "default";
@@ -49,15 +41,10 @@ final class FeatureResolver {
             var settings = loader.getConstructor().newInstance().load(configDir);
             return new Activation(State.ENABLED, reason, null, settings);
         } catch (IOException | IllegalArgumentException failure) {
-            return invalidSettings(feature, failure.getMessage());
+            return new Activation(State.INVALID, failure.getMessage());
         } catch (ReflectiveOperationException failure) {
             throw new IllegalStateException("Invalid settings loader for " + feature.id(), failure);
         }
-    }
-
-    private static Activation invalidSettings(FeatureSpec feature, String reason) {
-        LOGGER.warn("Disabling {} because of invalid settings: {}", feature.id(), reason);
-        return new Activation(State.BLOCKED, reason);
     }
 
     private static FeatureOverride parseOverride(String value) {
@@ -74,7 +61,8 @@ final class FeatureResolver {
     enum State {
         ENABLED,
         DISABLED,
-        BLOCKED
+        MISSING_MOD,
+        INVALID
     }
 
     record Activation(State state, String reason, String invalidValue, RuleSettings settings) {

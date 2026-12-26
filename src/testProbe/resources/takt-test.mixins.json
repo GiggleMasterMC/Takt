@@ -4,7 +4,8 @@
     "mixins": [
         "ForceFailureMixin",
         "PeriodicSaveTraceMixin",
-        "PlayerSaveTraceMixin"
+        "PlayerSaveTraceMixin",
+        "SamplerShutdownMixin"
     ],
     "injectors": {
         "defaultRequire": 1

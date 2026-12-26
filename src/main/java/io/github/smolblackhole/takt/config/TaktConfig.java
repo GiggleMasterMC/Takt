@@ -2,6 +2,7 @@ package io.github.smolblackhole.takt.config;
 
 import com.google.gson.Gson;
 import io.github.smolblackhole.takt.config.FeatureResolver.Activation;
+import io.github.smolblackhole.takt.config.FeatureResolver.State;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
@@ -12,8 +13,11 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 import net.fabricmc.loader.api.FabricLoader;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 public final class TaktConfig {
+    private static final Logger LOGGER = LoggerFactory.getLogger(TaktConfig.class);
     private static final TaktConfig INSTANCE = load();
 
     private final Path path;
@@ -26,6 +30,7 @@ public final class TaktConfig {
         this.path = path;
         this.specs = specs;
         startup = resolve(true);
+        startup.forEach(TaktConfig::warnIfInvalid);
         enabledFeatures =
                 startup.stream()
                         .filter(Feature::enabled)
@@ -36,6 +41,21 @@ public final class TaktConfig {
                         .filter(Feature::enabled)
                         .flatMap(feature -> feature.spec.extensions().stream())
                         .collect(Collectors.toUnmodifiableSet());
+    }
+
+    private static void warnIfInvalid(Feature feature) {
+        if (feature.activation.state() != State.INVALID) {
+            return;
+        }
+        if (feature.invalidValue() == null) {
+            LOGGER.warn(
+                    "Disabling {} because of invalid settings: {}", feature.id(), feature.reason());
+            return;
+        }
+        LOGGER.warn(
+                "Disabling {} because its value '{}' is invalid. Expected true or false",
+                feature.id(),
+                feature.invalidValue());
     }
 
     public static TaktConfig get() {
@@ -135,7 +155,7 @@ public final class TaktConfig {
         }
 
         public boolean blocked() {
-            return activation.state() == FeatureResolver.State.BLOCKED;
+            return activation.state() == State.MISSING_MOD || activation.state() == State.INVALID;
         }
     }
 }

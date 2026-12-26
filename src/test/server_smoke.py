@@ -258,6 +258,11 @@ def check_registration(
         assert "Takt test extension active" in output, output
         if expect_diagnostics:
             assert "No Takt sample has been recorded" in output, output
+            server.command("takt sample start 12000 templates", "Takt sample scheduled")
+            server.command("tick sprint 4", "Sprint completed")
+            server.command(
+                "takt sample status", r"Takt sample recording: [1-9]\d*/12000"
+            )
         else:
             assert "mixin.diagnostics=off (config)" in output, output
             assert "takt sample status" in output and "<--[HERE]" in output, output
@@ -265,10 +270,12 @@ def check_registration(
         assert "A Takt status contribution is unavailable" not in output, output
         assert "mixin.blockcontacts=" in output and "mixin.spawning=" in output, output
         assert (directory / "config" / "takt.properties").is_file()
-        print(
-            f"REGISTRATION_OK Spark={expect_spark} autosave={expect_autosave}",
-            flush=True,
-        )
+    if expect_diagnostics:
+        assert "SAMPLER_SHUTDOWN_OK" in server.read_log(), server.log
+    print(
+        f"REGISTRATION_OK Spark={expect_spark} autosave={expect_autosave} diagnostics={expect_diagnostics}",
+        flush=True,
+    )
 
 
 def check_carpet(fixture: SmokeFixture) -> None:
@@ -317,6 +324,8 @@ def check_config(fixture: SmokeFixture) -> None:
         assert "Disabling mixin.autosave because its value 'flase' is invalid" in log
         server.send("takt status inactive")
         server.wait_for("mixin.autosave=off (invalid value)")
+        server.send("takt status integration.spark")
+        server.wait_for("integration.spark=off (missing spark)")
         server.send("takt status active")
         server.wait_for("mixin.spawning=on (default)")
         server.send("takt config check")
@@ -366,6 +375,32 @@ def check_config(fixture: SmokeFixture) -> None:
         farm.write_text(station + "roofY=191\n", encoding="utf-8")
         server.send("takt config check")
         server.wait_for("rule.netherfarm on -> on (settings changed)")
+        updated += b"mixin.spawning=maybe\n"
+        path.write_bytes(updated)
+        farm.write_text(station + "roofY=bad\n", encoding="utf-8")
+        before = server.log_position()
+        server.send("takt config check")
+        server.wait_for('mixin.spawning on -> off (Invalid value "maybe")')
+        server.wait_for("rule.netherfarm on -> off (gold.properties: invalid roofY)")
+        server.send("takt status mixin.spawning")
+        server.wait_for("mixin.spawning=on (default)")
+        server.send("takt status rule.netherfarm")
+        server.wait_for("rule.netherfarm=on (config)")
+        preview = server.read_log(before)
+        assert "Disabling mixin.spawning" not in preview, preview
+        assert "Disabling rule.netherfarm" not in preview, preview
+    with smoke_server(directory, "config-invalid-restart.log") as server:
+        assert path.read_bytes() == updated
+        server.send("takt status mixin.spawning")
+        server.wait_for("mixin.spawning=off (invalid value)")
+        server.send("takt status rule.netherfarm")
+        server.wait_for("rule.netherfarm=off (gold.properties: invalid roofY)")
+        server.send("takt config check")
+        server.wait_for('mixin.spawning off -> off (Invalid value "maybe")')
+        log = server.read_log()
+        warning = "Disabling mixin.spawning because its value 'maybe' is invalid"
+        assert log.count(warning) == 1
+        assert log.count("Disabling rule.netherfarm because of invalid settings") == 1
     print(
         "CONFIG_OK invalid override, preview, restart and preserved settings",
         flush=True,
