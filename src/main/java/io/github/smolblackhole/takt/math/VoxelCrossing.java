@@ -35,18 +35,34 @@ public final class VoxelCrossing {
 
         // For a single moving axis Vanilla breaks the two zero-axis ties at +X, -Y or +Z
         if (movement.y == 0 && movement.z == 0) {
-            return clearAxis(destination.minX, destination.maxX, width, movement.x);
+            return clearAxis(destination.minX, destination.maxX, width, movement.x)
+                    || (Math.abs(movement.x) < 1 && startsInsideOneCell(destination, movement));
         }
         if (movement.x == 0 && movement.z == 0) {
-            return clearAxis(destination.minY, destination.maxY, -height, movement.y);
+            return clearAxis(destination.minY, destination.maxY, -height, movement.y)
+                    || startsInsideOneCell(destination, movement);
         }
         if (movement.x == 0 && movement.y == 0) {
-            return clearAxis(destination.minZ, destination.maxZ, depth, movement.z);
+            return clearAxis(destination.minZ, destination.maxZ, depth, movement.z)
+                    || (Math.abs(movement.z) < 1 && startsInsideOneCell(destination, movement));
         }
         if (height >= 0.5) {
             return false;
         }
         return clearDiagonal(destination, movement, width, height, depth);
+    }
+
+    // A sub-block push along one axis can add only the adjacent cell, always at step 1
+    private static boolean startsInsideOneCell(AABB box, Vec3 movement) {
+        return insideCell(box.minX - movement.x, box.maxX - movement.x)
+                && insideCell(box.minY - movement.y, box.maxY - movement.y)
+                && insideCell(box.minZ - movement.z, box.maxZ - movement.z);
+    }
+
+    private static boolean insideCell(double min, double max) {
+        // Allow for corner rounding at the world border and Vanilla's inward clip adjustment
+        int cell = Mth.floor(min);
+        return min > cell + 1e-7 && max < cell + 1.0 - 1e-7 && max - min < 1.0 - 2 * Mth.EPSILON;
     }
 
     private static boolean clearAxis(double min, double max, double signedSize, double movement) {

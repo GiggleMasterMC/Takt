@@ -8,6 +8,7 @@ import java.util.Random;
 import java.util.Set;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.tags.FluidTags;
@@ -56,10 +57,9 @@ public final class BlockContactTests {
             var from = Vec3.atCenterOf(start);
             var to = from.add(sign * 0.4, 0, 0);
             var box = AABB.ofSize(to, size, size, size);
-            helper.assertValueEqual(
+            helper.assertTrue(
                     VoxelCrossing.canSkipIntermediateCells(box, to.subtract(from)),
-                    start.equals(right),
-                    "Only the westward push keeps the swept corner in its original cell");
+                    "A centered TNT push only reaches the adjacent cell");
             var trace = sweep(from, to, box, Integer.MAX_VALUE);
             helper.assertValueEqual(
                     trace.blocks(), List.of(start, start.offset(sign, 0, 0)), "Order");
@@ -73,12 +73,33 @@ public final class BlockContactTests {
     }
 
     @GameTest
+    public void shortAxisPushVisitsAdjacentCellOnce(GameTestHelper helper) {
+        var start = new BlockPos(-16, 15, 0);
+        var from = Vec3.atCenterOf(start);
+        for (var direction : Direction.values()) {
+            var movement = direction.getUnitVec3().scale(0.51);
+            var to = from.add(movement);
+            var box = AABB.ofSize(to, 0.98, 0.98, 0.98);
+            helper.assertTrue(
+                    VoxelCrossing.canSkipIntermediateCells(box, movement),
+                    "Expected direct visit for " + direction);
+            var trace = sweep(from, to, box, 2);
+            helper.assertValueEqual(
+                    trace.blocks(), List.of(start, start.relative(direction)), "Contact order");
+            helper.assertValueEqual(trace.steps(), List.of(0, 1), "Contact steps");
+            helper.assertFalse(trace.completed(), "Stop at the second cell");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
     public void twoCellFallbackKeepsVanillaStepsAndCancellation(GameTestHelper helper) {
         // Cover the zero packed position and signed chunk boundaries in both directions
         for (int boundary : new int[] {-SectionPos.SECTION_SIZE, 0, SectionPos.SECTION_SIZE}) {
             double centerOnLeft = boundary - ITEM_WIDTH;
             double centerOnRight = boundary + ITEM_WIDTH / 2;
-            var left = new Vec3(centerOnLeft, 0.375, 0.375);
+            // Touch the floor so both directions exercise the boundary fallback
+            var left = new Vec3(centerOnLeft, ITEM_WIDTH / 2, 0.375);
             var right = new Vec3(centerOnRight, left.y, left.z);
             var rightCell = new BlockPos(boundary, 0, 0);
             assertTwoCellSweep(helper, left, right, rightCell.west(), rightCell);

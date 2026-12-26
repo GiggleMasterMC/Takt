@@ -64,6 +64,20 @@
       Keep stationary contacts and skip the intermediate sweep for eligible single-axis pushes
 - [x] Measure [piston ground reads](docs/experiments/entity-ticks.md#ground-lookup-after-a-piston-push)
       with 3,000 TNT. Skip unused reads on free horizontal pushes and preserve the speed factor
+- [x] Check [piston sweep geometry](docs/experiments/entity-ticks.md#piston-sweep-geometry) with and without Lithium.
+      Keep Minecraft's loop. C2 removes both temporary boxes per part. The prototype took longer to reach C2
+      and saved no consistent time after warm-up. Moving the targets took about 90% of the measured time.
+      Keep the piston head, slime and retracting honey GameTests
+- [x] Trace [piston pushes and block contacts](docs/experiments/entity-ticks.md#inside-a-piston-push).
+      Visit the adjacent cell directly for short axis pushes starting inside one cell. This skipped 1,000
+      of 1,500 general sweeps per free push with 3,000 TNT. The stop control also sped up
+- [x] Measure [collision lists](docs/experiments/entity-ticks.md#collision-lists-for-primed-tnt) with and without
+      Lithium. Consume the Lithium sweeper once on straight horizontal TNT moves. Both vanilla trials allocated more
+- [x] Trace [TNT-only sections](docs/experiments/entity-ticks.md#tnt-only-sections) without Lithium.
+      Skip 17,994,000 TNT pair checks per two-tick push with 3,000 TNT. Cover boats, section changes
+      and solid TNT subclasses in GameTests
+- [x] Check [mixed TNT sections](docs/experiments/entity-ticks.md#mixed-tnt-sections) with one dropped item.
+      Keep the other entities in section order while TNT holds the majority. All 6,000 item checks remain
 - [x] Measure [VMP player tracking](docs/experiments/entity-ticks.md#vmp-player-tracking) with 3,000 TNT.
       Skip the second scan once VMP has handled all trackers in range
 - [x] Check [VMP staging](docs/experiments/entity-ticks.md#vmp-staging) with 3,000 TNT. Reuse unchanged sections
