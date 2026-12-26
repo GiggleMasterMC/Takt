@@ -69,7 +69,9 @@
 - [x] Check [VMP staging](docs/experiments/entity-ticks.md#vmp-staging) with 3,000 TNT. Reuse unchanged sections
 - [x] Check [explosion drops](docs/experiments/entity-ticks.md#explosion-drops) with Netherrack and block drops on.
       Skip full stacks and preserve drop order and positions
-- [ ] Measure Lithium block rays through empty sections. Preserve random draws, block order and damage
+- [x] Check [TNT block rays](docs/experiments/entity-ticks.md#tnt-in-air-and-around-obsidian) with and without
+      Lithium and VMP. Keep vanilla air order and random draws. Skip 9,663 of 10,000 Lithium walks in the burst
+- [x] Share section tracking between vanilla and VMP. Check all four mod combinations and disabled patches
 - [x] Trace [cold fortress loads](docs/experiments/worldgen.md#cold-load-with-path-and-wait-tracing) from the
       first request to completion. The 145 override checks took under 4 ms on one worker. Keep the checks
 - [x] Compare [fortress entry](docs/experiments/worldgen.md#carpet-approach-without-chunky) with a single Carpet

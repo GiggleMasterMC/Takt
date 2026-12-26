@@ -14,6 +14,10 @@ Set the feature ID in `config/takt.properties` and restart. Use `/takt status` t
   Use Lithium's section counts to skip block sweeps for resting items
   Requires `lithium`
 
+- `integration.lithiumrays` (On by default)
+  Skip TNT block rays when Lithium discards air hits and their count
+  Requires `lithium`
+
 - `integration.spark` (On by default)
   Show Spark tick statistics when Spark is installed
   Requires `spark`
@@ -34,8 +38,14 @@ Set the feature ID in `config/takt.properties` and restart. Use `/takt status` t
 - `mixin.entitymovement` (On by default)
   Reduce the initial allocation for entity movement records
 
+- `mixin.entitytracking` (On by default)
+  Reuse the tracked section while an entity stays inside it
+
 - `mixin.explosiondrops` (On by default)
   Skip merge attempts against full explosion drop stacks
+
+- `mixin.explosionrays` (On by default)
+  Trace TNT through verified air with precomputed steps and preserve vanilla block order
 
 - `mixin.explosionvisibility` (Off by default)
   Skip clear TNT explosion rays and damage calculations between primed TNT

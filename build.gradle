@@ -56,6 +56,9 @@ dependencies {
     if (providers.gradleProperty('withLithium').isPresent()) {
         gametestRuntimeOnly "maven.modrinth:lithium:${lithiumVersion}"
     }
+    if (providers.gradleProperty('vmpJar').isPresent()) {
+        gametestRuntimeOnly files(providers.gradleProperty('vmpJar').get())
+    }
 }
 
 sourceSets {

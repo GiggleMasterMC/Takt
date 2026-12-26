@@ -28,6 +28,10 @@ settings once at startup through `TaktConfig`. Check that `/takt status` explain
 
 Keep regression and boundary cases in GameTests. Run the A/B separately
 
+Keep the vanilla path usable on its own. If another mod replaces the loop, put the hook in its integration and share
+the calculation. Check which path actually runs when the mod disables that patch. Test each mod alone and together
+before relying on shared state
+
 ## Code conventions
 
 Keep ownership, lifetime and costs visible at the call site. Apply these C++ conventions in Java 25

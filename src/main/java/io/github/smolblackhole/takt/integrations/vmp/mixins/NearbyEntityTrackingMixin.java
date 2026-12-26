@@ -3,6 +3,7 @@ package io.github.smolblackhole.takt.integrations.vmp.mixins;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
+import io.github.smolblackhole.takt.features.entitytracking.TrackingSection;
 import it.unimi.dsi.fastutil.objects.ReferenceLinkedOpenHashSet;
 import java.util.Collections;
 import java.util.Iterator;
@@ -23,15 +24,7 @@ abstract class NearbyEntityTrackingMixin {
                                     "Lnet/minecraft/core/SectionPos;of(Lnet/minecraft/world/level/entity/EntityAccess;)Lnet/minecraft/core/SectionPos;"))
     private SectionPos takt$reuseTrackedSection(
             EntityAccess entity, Operation<SectionPos> original, @Local SectionPos tracked) {
-        if (tracked != null) {
-            var pos = entity.blockPosition();
-            if (tracked.x() == SectionPos.blockToSectionCoord(pos.getX())
-                    && tracked.y() == SectionPos.blockToSectionCoord(pos.getY())
-                    && tracked.z() == SectionPos.blockToSectionCoord(pos.getZ())) {
-                return tracked;
-            }
-        }
-        return original.call(entity);
+        return TrackingSection.contains(tracked, entity) ? tracked : original.call(entity);
     }
 
     @WrapOperation(

@@ -133,19 +133,19 @@ The probe recorded 56 fighter and 67 builder grants across each run, including e
 The order matched for each player. Cauldron Concrete Powder issued zero grants. The trigger timings cover the
 30 durability changes in each window. Tick timings include the rest of the server work
 
-| Run | Filter | Trigger median (ms) | Hit median (ms) | Hit p95 (ms) | Hit max (ms) |
-| --: | ------ | ------------------: | --------------: | -----------: | -----------: |
-|   1 | Off    |               0.540 |            5.53 |         8.01 |        20.61 |
-|   2 | On     |               0.146 |            5.63 |        22.48 |        39.70 |
-|   3 | On     |               0.148 |            6.08 |        13.36 |        15.49 |
-|   4 | Off    |               0.570 |            5.80 |         9.42 |         9.80 |
+|  Run | Filter | Trigger median (ms) | Hit median (ms) | Hit p95 (ms) | Hit max (ms) |
+| ---: | ------ | ------------------: | --------------: | -----------: | -----------: |
+|    1 | Off    |               0.540 |            5.53 |         8.01 |        20.61 |
+|    2 | On     |               0.146 |            5.63 |        22.48 |        39.70 |
+|    3 | On     |               0.148 |            6.08 |        13.36 |        15.49 |
+|    4 | Off    |               0.570 |            5.80 |         9.42 |         9.80 |
 
-| Run | TPS | Tick p95 (ms) | Tick p99 (ms) | Max (ms) | Other ticks over 10 ms |
-| --: | --: | ------------: | ------------: | -------: | ---------------------: |
-|   1 | 324 |          5.01 |          7.74 |    20.61 |                      7 |
-|   2 | 230 |         10.35 |         25.33 |    46.55 |                     55 |
-|   3 | 260 |          8.74 |         18.07 |    29.03 |                     37 |
-|   4 | 260 |          6.46 |         16.57 |   112.32 |                     19 |
+|  Run |  TPS | Tick p95 (ms) | Tick p99 (ms) | Max (ms) | Other ticks over 10 ms |
+| ---: | ---: | ------------: | ------------: | -------: | ---------------------: |
+|    1 |  324 |          5.01 |          7.74 |    20.61 |                      7 |
+|    2 |  230 |         10.35 |         25.33 |    46.55 |                     55 |
+|    3 |  260 |          8.74 |         18.07 |    29.03 |                     37 |
+|    4 |  260 |          6.46 |         16.57 |   112.32 |                     19 |
 
 Other ticks exclude the fighter's recorded inventory changes. In run 2 the 39.70 ms hit spent 0.55 ms in the
 trigger. The longest tick in run 4 fell outside those changes. The filter cut median trigger cost by about 73%
@@ -162,10 +162,10 @@ The first probe counted rays with stone obstacles. Lithium resets its block shap
 check. The last column sums distinct block positions within each explosion. Collision context can depend
 on the target, so the position count alone cannot justify sharing shapes across entities
 
-|   TNT | Checks |      Rays | Shape misses | Positions |
-| ----: | -----: | --------: | -----------: | --------: |
-|   100 |  4,178 |   128,247 |       60,999 |     6,043 |
-|   500 | 65,547 | 1,810,304 |    1,386,762 |    17,487 |
+|   TNT |  Checks |      Rays | Shape misses | Positions |
+| ----: | ------: | --------: | -----------: | --------: |
+|   100 |   4,178 |   128,247 |       60,999 |     6,043 |
+|   500 |  65,547 | 1,810,304 |    1,386,762 |    17,487 |
 | 1,000 | 233,131 | 6,363,207 |    5,697,188 |    30,415 |
 
 With `mixin.explosionvisibility` enabled, a TNT explosion can skip the rays to another TNT when the
@@ -199,6 +199,39 @@ Reusing the normalized distance for damage gave identical hit records at 1,000 T
 with reuse took 123 and 78 ms in `hurtEntities`, followed by 74 ms without reuse. We kept the original
 calculator
 
+### TNT in air and around obsidian
+
+We repeated the glass and golem test with the existing visibility patch on in both arms. We toggled
+`mixin.explosionrays` and `integration.lithiumrays` together. Each arm started a fresh JVM, fired 20 and then
+1,000 TNT to warm up and recorded one full tick per burst. We reset the glass, golems and seeds between bursts
+
+|    TNT | Lithium + VMP off/on (ms) | Neither mod off/on (ms) |
+| -----: | ------------------------: | ----------------------: |
+|    100 |             35.89 / 23.81 |           86.77 / 51.22 |
+|    500 |           167.97 / 127.99 |         522.98 / 248.85 |
+|  1,000 |           380.70 / 211.48 |       1,031.43 / 380.60 |
+| 10,000 |      10,185.36 / 7,724.77 |                Untested |
+| Repeat |       3,665.21 / 1,175.63 |                Untested |
+
+These are local diagnostics. The probe timed Lithium chunk reads individually, adding more overhead to the arm
+that did more reads. Compare within each column. The smaller pack also ran without Lithium's own explosion changes
+
+At 10,000 TNT, knockback sent some charges over 170 blocks from the arena. On the first pass, 99 calls to
+`getChunk` over 1 ms took 6.36 s off and 6.09 s on. On the repeat those calls took 1.25 ms off and zero on.
+The patch cut Lithium's chunk reads from 2,152,795 to 44,758. It left 337 explosions to Lithium, including
+the first one that hit glass. The second pass spent 749 ms in entity processing with the patch on
+
+For regular power 4 TNT, the longest ray samples 24 points. A 15 by 15 by 15 box covers all of them. Takt reads
+loaded sections and marks obsidian and bedrock in 512 bytes. Other blocks or missing chunks take the original path.
+Vanilla still needs the air positions. We precompute 1,352 steps in 31.7 KiB and use another 512 bytes to track
+first visits. Lithium can skip the walk when it discards both air positions and their count. Each path still
+draws one strength per ray
+
+Within each pair the ordered checksums matched for positions, damage, pushes, velocities and the next random draw.
+The golem records matched byte for byte. At 10,000 TNT both arms made 7,383,887 pushes. Without either mod the
+1,000 TNT bursts returned the same 761,092 positions. GameTests cover a gap between shield blocks, a breakable
+wall, fluid, a custom calculator and section crossings. We also ran with each mod alone and both patches disabled
+
 ### Explosion drops
 
 We fired 12 TNT into Netherrack in the full pack with block drops on. Each burst used the same seeds.
@@ -209,11 +242,11 @@ Minecraft caps combined explosion drops at 16. A full Netherrack stack can still
 64-item merge check. The merge then copies the stack and transfers zero items. `mixin.explosiondrops`
 skips the merge at 16 and lets the collector continue to the next stack
 
-| Per burst | Off | On |
-| :-------- | --: | -: |
-| Merge attempts reaching the original method | 3,062 | 585 |
-| Median block interaction allocations | 3,511,864 B | 3,036,280 B |
-| Median block interaction time | 10.39 ms | 8.19 ms |
+| Per burst                                   |         Off |          On |
+| :------------------------------------------ | ----------: | ----------: |
+| Merge attempts reaching the original method |       3,062 |         585 |
+| Median block interaction allocations        | 3,511,864 B | 3,036,280 B |
+| Median block interaction time               |    10.39 ms |     8.19 ms |
 
 One patched burst took 19.42 ms. The allocation reduction held across all three pairs. A GameTest
 checks that 27 Netherrack blocks still yield 27 items in two stacks. Of 240 explosions in a separate
@@ -235,12 +268,12 @@ After a 10,000 TNT warm-up we ran four bursts in A/B and B/A order in one JVM. T
 damage count on every run. Only the 2,289 golem damage calls remained in B. All four push hashes and
 the golem records matched. Timings include the probe
 
-| Run | Skip TNT damage | Tick (s) | Server CPU (s) | Entities (s) | Block rays (s) |
-| --: | :-------------- | -------: | -------------: | -----------: | -------------: |
-|   1 | No              |    16.54 |           4.75 |         8.25 |           5.16 |
-|   2 | Yes             |     5.39 |           3.70 |         1.73 |           3.14 |
-|   3 | Yes             |     5.38 |           3.67 |         1.66 |           3.29 |
-|   4 | No              |    10.92 |           4.08 |         3.68 |           6.37 |
+|  Run | Skip TNT damage | Tick (s) | Server CPU (s) | Entities (s) | Block rays (s) |
+| ---: | :-------------- | -------: | -------------: | -----------: | -------------: |
+|    1 | No              |    16.54 |           4.75 |         8.25 |           5.16 |
+|    2 | Yes             |     5.39 |           3.70 |         1.73 |           3.14 |
+|    3 | Yes             |     5.38 |           3.67 |         1.66 |           3.29 |
+|    4 | No              |    10.92 |           4.08 |         3.68 |           6.37 |
 
 Server CPU covers the interval from the first explosion to the end of the level tick. Wall time varied
 even in the block path. The CPU reduction was 22% and 10% in the two pairs. The patch targets primed TNT
@@ -290,12 +323,12 @@ The probe switched only this guard in one JVM. After two warm-up pairs we measur
 with fire beside the stack. The probe counted the calls that reached the original lookup and compared
 position, velocity, fire ticks, fall distance and collision flags in push order. All hashes matched
 
-| Setup | Pair | Reads A / B | Move ms A / B | Move bytes A / B |
-| :---- | ---: | ----------: | ------------: | ---------------: |
-| Free  |    1 |   6,000 / 0 |   4.82 / 5.17 | 7,092,000 / 6,948,000 |
-| Stop  |    1 | 6,000 / 3,000 | 5.10 / 4.50 | 7,536,000 / 7,464,000 |
-| Free  |    2 |   6,000 / 0 |   5.61 / 4.06 | 7,092,000 / 6,948,000 |
-| Stop  |    2 | 6,000 / 3,000 | 4.51 / 8.82 | 7,536,000 / 7,464,000 |
+| Setup | Pair |   Reads A / B | Move ms A / B |      Move bytes A / B |
+| :---- | ---: | ------------: | ------------: | --------------------: |
+| Free  |    1 |     6,000 / 0 |   4.82 / 5.17 | 7,092,000 / 6,948,000 |
+| Stop  |    1 | 6,000 / 3,000 |   5.10 / 4.50 | 7,536,000 / 7,464,000 |
+| Free  |    2 |     6,000 / 0 |   5.61 / 4.06 | 7,092,000 / 6,948,000 |
+| Stop  |    2 | 6,000 / 3,000 |   4.51 / 8.82 | 7,536,000 / 7,464,000 |
 
 Both pairs saved 24 bytes per skipped lookup. Time in `Entity.move` varied in both directions. Keep the
 guard for the reduced lookup count and allocation
