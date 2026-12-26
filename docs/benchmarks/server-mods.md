@@ -2,23 +2,12 @@
 
 [Benchmarks](README.md) · [Tested mod versions](mod-versions.md#server-performance-mods)
 
-## Test setup
+Prepare the [mixed workload](README.md#compare-builds-under-load) with Fabric API and Carpet. Copy the fixture and
+add Lithium, C2ME, FerriteCore, ModernFix and VMP to the copy. Add their filenames and SHA-256 hashes to its
+`takt-bench-fixture.json`. Keep the world and server settings identical
 
-Start with Fabric API and Carpet. For the second setup, add Lithium, C2ME, FerriteCore, ModernFix and VMP.
-Run each setup with and without Takt. Keep the default patches on and gameplay rules off
-
-Use the same prepared world for all runs. Copy the fixture before adding the five JARs. Update the copy's
-`takt-bench-fixture.json` with the added JAR names and SHA-256 hashes. Keep the world hash and server settings
-identical. The runner checks both the world and the JARs before starting
-
-Use five Carpet players. Two walk separate routes, one fights husks, one harvests wheat and one places blocks.
-Check both waypoint counts, kills, harvests and placements for each run
-
-## Run both modes
-
-Use the [benchmark runner](README.md#compare-builds-under-load) with the same tick probe, three physical cores and
-an 8 GiB heap. Start a fresh JVM for each run. Run the control first, then Takt. Reverse the order for the second
-pair. Use a separate output directory per setup and mode
+Run each fixture with and without Takt in both orders. Keep the default patches on and gameplay rules off.
+Use the same probe and a separate output directory per fixture and mode
 
 ```sh
 python scripts/server_benchmark.py --java /jdk/bin/java --cpus 0,2,4 run \
@@ -28,17 +17,8 @@ python scripts/server_benchmark.py --java /jdk/bin/java --cpus 0,2,4 run \
   --warmup 7200 --ticks 2400 --repeats 2
 ```
 
-- **Capped** uses the normal 20 TPS target. The warm-up takes six minutes at that rate. Compare p99, the longest tick,
-  ticks over 50 ms, CPU time and allocations per tick
-- **Uncapped** adds `--sprint` for both warm-up and measurement. Divide measured ticks by elapsed seconds for TPS.
-  Compare both run orders and check whether faster runs also had longer spikes
+Check the five players' waypoint counts, kills, harvests and placements. At 20 TPS, warm-up takes six minutes.
+Compare p99, the longest tick, ticks over 50 ms, CPU time and allocations per tick
 
-## Planned comparisons
-
-| Setup                     | At 20 TPS     | Uncapped      |
-| ------------------------- | ------------- | ------------- |
-| Fabric API and Carpet     | Takt off / on | Takt off / on |
-| Add five performance mods | Takt off / on | Takt off / on |
-
-See the [full-pack results](full-pack.md) for the 152-JAR setup and the [Piglin Donjon test](piglin-donjon.md) for
-the structure index
+Add `--sprint` to uncap warm-up and measurement. Divide measured ticks by elapsed seconds for TPS.
+Check both pairs for longer spikes in the faster runs

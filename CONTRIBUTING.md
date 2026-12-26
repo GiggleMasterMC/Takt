@@ -100,16 +100,24 @@ call stacks and JFR for waits. Match the same event across traces, such as a sav
 a new chunk. For a delayed save, count and time the writes that fell back to the tick thread
 
 Use one focused comparison to test the suspected cause. Check the work completed and the time per tick before
-choosing a fix. If the result is unclear, record the missing evidence in the [experiment](docs/README.md#experiments)
-and stop until you have a check that can distinguish the causes
+choosing a fix. If the result is unclear, say what the measurements can't explain. Put a follow-up in
+[TODO](TODO.md) only when you can name a check that distinguishes the causes
 
 Investigate a slower peak when it recurs at the same event or follows the patch across both orders. Keep all runs
 in the report and keep a repeatable regression experimental until the fix passes both orders
 
 ## Update the docs
 
-Keep commands and settings in the [server guide](docs/server.md). Edit feature descriptions in `package-info.java`
-and run `./gradlew updateFeatureDocs`. Put repeatable comparisons in [benchmarks](docs/benchmarks/README.md)
+Give each result one home. Link to it wherever else it matters
 
-Wrap prose and lists at 120 characters. Keep links intact. Check table widths after alignment. Use short headers and
-values, put shared units above the table and explain results below it. Use lists for full sentences
+- Keep commands and settings in the [server guide](docs/server.md). Edit feature descriptions in
+  `package-info.java` and run `./gradlew updateFeatureDocs`
+- Keep setup, controls and full run tables in [benchmarks](docs/benchmarks/README.md). The project README
+  can quote a result with its baseline, workload and a link to the report
+- Update the relevant [experiment](docs/README.md#experiments) in place. Cover one question per section.
+  State the decision, the baseline and what changed. Report behavior checks separately from timing.
+  Keep the measurement that ruled out each alternative and any limits on the conclusion
+- Keep open work in [TODO](TODO.md). Remove completed entries once the result is documented
+
+Wrap Markdown at 120 characters. Keep links intact. Check table widths after alignment. Use short headers
+and values. Put shared units above the table and explain results below it. Use lists for full sentences

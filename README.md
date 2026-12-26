@@ -17,7 +17,7 @@ work during entity movement and portal creation
 
 1. Check the [server requirements](docs/server.md#install) and download the JAR from the latest release
 2. Put the JAR in `mods/` and restart the server. Replace the old JAR when upgrading
-3. Run `/takt status` as an operator. Performance patches default to on. Gameplay rules are opt-in
+3. Run `/takt status` as an operator. Check the [feature list](docs/features.md) for defaults and optional patches
 
 Players can join without installing Takt
 

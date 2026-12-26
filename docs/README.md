@@ -19,9 +19,13 @@
 
 ### Experiments
 
-- [Entity ticks](experiments/entity-ticks.md) covers collisions, movement buffers and mob sensors
-- [Item transport](experiments/item-transport.md) covers drops, merging, water channels and sorters
-- [Pathfinding](experiments/pathfinding.md) covers ground searches and terrain snapshots
-- [Player saves](experiments/player-saves.md) covers save phases, worker queues and recovery
-- [World generation and spawning](experiments/worldgen.md) covers chunk delivery, structures and spawn checks
-- [Server workloads](experiments/server-workloads.md) covers selectors, portals, datapacks and region ticking
+- [Piston movement](experiments/pistons.md) - Sweep geometry, moving targets and collision queries
+- [Collisions](experiments/collisions.md) - Block contacts, voxel boundaries and fluids
+- [Entity movement](experiments/entity-movement.md) - Movement queues, visited blocks and mob sensors
+- [Entity tracking](experiments/tracking.md) - VMP staging and player range checks
+- [Item transport](experiments/item-transport.md) - Resting drops, merging, water channels and sorters
+- [TNT explosions](experiments/explosions.md) - Block rays, chunk reads, damage, knockback and drops
+- [Pathfinding](experiments/pathfinding.md) - Shared routes, search limits and partial paths
+- [Player saves](experiments/player-saves.md) - Save deadlines, worker queues and recovery
+- [World generation and spawning](experiments/worldgen.md) - Chunk delivery, structures and spawn checks
+- [Server workloads](experiments/server-workloads.md) - Portals, selectors, combat, inventory and region ticking

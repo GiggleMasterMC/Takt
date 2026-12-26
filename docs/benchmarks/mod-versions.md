@@ -17,8 +17,8 @@ The second adds these five JARs. The full pack used the same builds
 
 ## Full pack
 
-The [full-pack comparison](full-pack.md) used these 152 JARs plus the tick probe. The Takt runs added one JAR.
-Each entry gives the file stem. Local builds use a generic `local` label. Some custom JARs are only available locally
+The [full-pack comparison](full-pack.md) used these 152 JARs and the tick probe. Takt runs added the Takt JAR.
+Each entry lists the filename without `.jar`. Some custom builds marked `local` are only available locally
 
 <details>
 <summary>Full pack inventory</summary>
@@ -80,36 +80,25 @@ zfastnoise-1.1.3+26.3
 
 ## Source references
 
-This earlier source inventory used VMP beta.7.238 and ModernFix build.1. Check the installed version and active
-settings before assuming a patch overlaps
+The source review used earlier VMP and ModernFix builds. Check the installed version and active settings for overlap
 
-- **Lithium [0.26.6 for 26.3 Fabric](https://modrinth.com/mod/lithium/version/W9og9eYF)**
-
-  170 rules from the shipped defaults, descriptions and dependency registry
-
-- **VMP [0.2.0 beta.7.238 for 26.3](https://modrinth.com/mod/vmp-fabric/version/2TFDVjDf)**
-
-  Check `vmp.mixins.json` and `Config.java` for 43 mixin entries plus initializer settings
-
-- **FerriteCore [9.0.0 Fabric](https://modrinth.com/mod/ferrite-core/version/d5ddUdiB)**
-
-  `FerriteConfig` defines six options across four optimization groups and their accessors
-
-- **ModernFix mVUS [5.27.21-build.1 for 26.3](https://modrinth.com/mod/modernfix-mvus/version/ZZxMH54x)**
-
-  `ModernFixEarlyConfig` loads 66 generated options and the internal core rule for this Fabric fork
-
-- **C2ME [0.4.2 alpha.0.126 for 26.3](https://modrinth.com/mod/c2me-fabric/version/uJXIGMNg)**
-
-  `settings.gradle` lists 19 project modules nested in the JAR. Track shims and dependencies separately
+- [Lithium 0.26.6](https://modrinth.com/mod/lithium/version/W9og9eYF) lists 170 rules across shipped defaults,
+  descriptions and the dependency registry
+- [VMP 0.2.0 beta.7.238](https://modrinth.com/mod/vmp-fabric/version/2TFDVjDf) has 43 mixin entries plus initializer
+  settings in `vmp.mixins.json` and `Config.java`
+- [FerriteCore 9.0.0](https://modrinth.com/mod/ferrite-core/version/d5ddUdiB) defines six options across four
+  optimization groups and their accessors in `FerriteConfig`
+- [ModernFix mVUS 5.27.21-build.1](https://modrinth.com/mod/modernfix-mvus/version/ZZxMH54x) loads 66 generated
+  options and the internal core rule through `ModernFixEarlyConfig` in this Fabric fork
+- [C2ME 0.4.2 alpha.0.126](https://modrinth.com/mod/c2me-fabric/version/uJXIGMNg) lists 19 nested project modules
+  in `settings.gradle`. Track shims and dependencies separately
 
 ### Lithium math on 26.3
 
-The published Lithium JAR uses the Vanilla sine index cast and folds the lookup table into one quadrant, with a special
-value at half a turn. The release tag already contains a 26.4 RC2 change to the index rounding. The earlier
-implementation in `CompactSineLUT` matches the 26.3 JAR's indexing
+The published Lithium JAR uses the vanilla sine index cast, folds the table into one quadrant and handles half
+a turn separately. The release tag includes a rounding change for 26.4 RC2. The earlier `CompactSineLUT` matches
+the 26.3 JAR's indexing
 
-The position patch specializes direction offsets. Callers that rely on a zero offset returning the same object need
-care, especially with mutable positions. The utility patch simplifies axis dispatch. Vanilla 26.3 already uses a static
-array for `Direction.getRandom`. For Takt, look for a concrete traversal or allocation to remove before rewriting
-arithmetic inside shared Minecraft methods
+Lithium specializes direction offsets and simplifies axis dispatch. Check callers that rely on a zero offset
+returning the same object, especially for mutable positions. Vanilla 26.3 already uses a static array for
+`Direction.getRandom`. Look for a traversal or allocation to skip before changing shared Minecraft arithmetic

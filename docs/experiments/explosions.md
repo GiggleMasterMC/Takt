@@ -1,0 +1,183 @@
+# TNT explosions
+
+[Experiments](../README.md#experiments) | [TNT test setup](../benchmarks/README.md#tnt-explosions)
+
+## Visibility between charges
+
+Keep `mixin.explosionvisibility` opt-in. For each TNT target, check the live sections from the center to the
+target box, including both endpoints. In nonempty sections, inspect only the intersecting cells. Missing chunks
+or any non-air cell require the original raycast. A hit callback can place a block before the next target.
+Collision shapes can depend on the target, so sharing a shape by position alone would be unsafe
+
+We tested the original single-section shortcut in the [full pack](../benchmarks/mod-versions.md#full-pack).
+Each burst used 49 positions, glass obstacles, three golems, fixed IDs and seeds, zero motion and no drops.
+We warmed each JVM with 20 TNT. Times include the probe and cover one tick per size
+
+|   TNT | Checks off / on | Visibility ms off / on | Tick ms off / on |
+| ----: | --------------: | ---------------------: | ---------------: |
+|   100 |     4,172 / 282 |           31.51 / 6.24 |   164.86 / 76.60 |
+|   500 |    65,542 / 977 |         306.38 / 20.34 | 886.90 / 1267.16 |
+| 1,000 | 233,126 / 1,808 |         645.00 / 21.76 | 1306.44 / 627.94 |
+
+All 302,840 ordered hit records matched byte for byte, including damage, push and resulting velocity.
+At 500 TNT the rest of the tick grew from 466 to 967 ms. Checking across sections cut visibility calls
+from 100,606 to 2,289 in a separate repeat with 10,000 TNT. Hit order, block order and the next RNG draw matched
+
+## Damage and knockback
+
+Keep `mixin.explosiondamage` opt-in. Every one of 7,383,887 primed TNT damage calls returned false.
+With the standard entity-based calculator Takt skips this work and still applies knockback. Other mods may
+rely on damage callbacks. The 2,289 golem calls stayed in place. Push hashes and golem records matched
+
+With visibility enabled, we alternated four 10,000 TNT bursts in one JVM after a warm-up burst.
+Server CPU from the first blast through level tick end fell from 4.75 to 3.70 s and 4.08 to 3.67 s.
+Block ray time varied from 2.34 to 6.37 s. The probe adds overhead
+
+Keep distance checks in hit order. An earlier hit can move a later target. Only 376 of 7,383,887 pushes
+repeated the preceding direction input. Reusing the normalized distance for TNT raised entity time from
+971 to 1,001 ms and 847 to 941 ms. Reusing distance for damage at 1,000 TNT also gave no consistent gain
+
+## Block rays and chunk reads
+
+A power 4 ray samples at most 24 points. A 15 by 15 by 15 box covers them. Takt marks obsidian and
+bedrock in a 512-byte mask. Other blocks or missing chunks take the original path. Minecraft needs air
+positions in order, so Takt precomputes 1,352 steps in 31.7 KiB and tracks first visits in another 512 bytes.
+In air the mask took 138 to 141 µs. Checking the last cell first took 191 to 197 µs. Keep the mask
+
+Lithium can skip traversal when it explicitly discards air positions and their count. Both paths draw one
+strength per ray. With visibility enabled, we toggled `mixin.explosionrays` and the adapter together.
+After 20 and 1,000 warm-up TNT, we reset the glass, golems and seeds between bursts.
+Each cell gives ms per tick with the patch off / on. The probe timed each Lithium chunk read, adding
+more overhead to the build that did more reads
+
+|    TNT | With Lithium and VMP | Without either mod |
+| -----: | -------------------: | -----------------: |
+|    100 |        35.89 / 23.81 |      86.77 / 51.22 |
+|    500 |      167.97 / 127.99 |    522.98 / 248.85 |
+|  1,000 |      380.70 / 211.48 |   1031.43 / 380.60 |
+| 10,000 |  10,185.36 / 7724.77 |           Untested |
+| Repeat |    3665.21 / 1175.63 |           Untested |
+
+At 10,000 TNT, Lithium made 44,758 chunk reads instead of 2,152,795. It still handled 337 blasts including
+the first glass hit. Knockback threw TNT over 170 blocks. The first burst spent 6.36 and 6.09 s in reads
+over 1 ms. The repeat spent 1.25 and 0 ms there. Entities still took 749 ms with the patch on
+
+A separate trace found 117 distinct chunks. All 99 slow reads were first requests for missing chunks that
+the rays reached. In the reference, `waitForTasks` took 6.87 of 7.05 s in slow reads. Lithium already reuses
+the last chunk. That can't remove these misses
+
+Ordered positions, damage, pushes, velocities and the next RNG draw matched within pairs. Without Lithium
+or VMP the 1,000 TNT test matched all 761,092 positions. GameTests cover shield gaps, a breakable wall,
+fluid, a custom calculator and section crossings
+
+## Block drops
+
+Explosion stacks fill at 16. The normal merge check can still accept the stack up to 64 and copy it to
+transfer zero items. Reject that merge and keep searching. During merging, skip the full prefix with a
+cursor owned by the explosion. Iterate from zero for spawning. Use the original iterator for up to one stack
+
+With 12 TNT and 628 Netherrack blocks, the guard cut merge attempts from 3,062 to 585. Across three pairs,
+median interaction allocation fell from 3.51 to 3.04 MB. The cursor cut calls into the guard from 3,062 to
+590 over twelve alternating bursts. Ordered drop positions, counts and IDs matched. Timing varied
+
+For 1,200 inputs of one type the cursor took 30.5 µs, a mask 33.1 µs, the guard alone 121.4 µs and grouping
+167.8 µs. Groups won with eight types. At 27 inputs the guard beat the cursor, 0.65 vs 1.13 µs. A GameTest
+checks that 27 Netherrack blocks yield 27 items in two stacks
+
+## Repeated explosions and large bursts
+
+We compared the combined visibility and damage patch (A) with the split patches (B), both enabled.
+Each [TNT scenario](../benchmarks/README.md#tnt-explosions) ran 120 waves after warm-up, then two
+10,000 TNT bursts with drops off. All runs had 1,440 pushes, 1,560 wave explosions and 120 drop checks
+
+| Run  | Wave TPS | p99 ms | Explosion median ms | First burst ms | Repeat ms |
+| ---- | -------: | -----: | ------------------: | -------------: | --------: |
+| A1   |  2479.41 |   1.84 |                1.31 |        7971.74 |   1412.18 |
+| B1   |  2372.08 |   2.16 |                1.37 |        7717.40 |   1303.19 |
+| B2   |  2313.21 |   2.00 |                1.35 |        7521.55 |    875.16 |
+| A2   |  2671.26 |   1.60 |                1.17 |        7883.20 |   1161.73 |
+
+B lost throughput on small waves and won both large repeats. A separate diagnostic repeat spent
+674 ms processing entities and 177 ms on block rays. All eight timed bursts hit the command limit in
+the older pack. Their timings exclude discarded commands
+
+## Incendium command limit
+
+Minecraft stopped the command chain at 65,536 operations. The trace ended in Incendium's
+`entity/other/init` while checking `unstable_powder`. Later functions in the chain could miss that tick
+
+Both tested builds spawned 12,000 TNT. The first, second and fourth checks counted 5,242, 10,484 and
+12,000 initialized charges. All 12,000 exploded in one tick. The command limit doesn't explain why the
+live server had exactly 10,000 charges
+
+The local Incendium fork excludes TNT from the general clock and initializes the blacksmith's charge
+when thrown. This belongs in the fork. Takt leaves the command limit alone
+
+## Small TNT waves
+
+After 7,200 warm-up ticks we alternated four combinations in both orders over 9,600 ticks in one JVM.
+Each combination ran 120 waves of 13 TNT. All 480 drop checks passed
+
+| Median explosion tick | Plain list | Drop cursor |
+| --------------------- | ---------: | ----------: |
+| Vanilla visibility    |   1.284 ms |    1.204 ms |
+| Takt visibility scan  |   1.287 ms |    1.235 ms |
+
+All 15,840 visibility scans fell back. The 66 scans per wave took a median of 10.5 to 10.8 µs combined,
+including timers. The cursor skipped two full stacks per wave. Neither toggle explains the earlier
+60 to 180 µs increase. Keep the current paths
+
+## Accumulation in a lazy chunk
+
+In the Nether a portal ticket kept a 3 by 3 area ticking entities inside a 5 by 5 area ticking blocks.
+A pearl ticket gave one active chunk inside 3 by 3. In the block-only ring, the minecart stopped moving
+but its pressure plate stayed powered even after a reload. We reset it once. The plate and repeater
+switched back on when entity ticking resumed. Automatic rearming remains unverified
+
+We used a private 3 by 4 by 5 tunnel bore schematic in chunk (39, 0) with a forced neighbor. The test excluded
+players and portal traffic. Each JVM used the full pack with patched Incendium, Lithium, VMP, C2ME and two probes.
+All 154 JARs outside Takt matched by SHA-256. A omitted Takt. B used defaults plus visibility and TNT damage
+shortcuts. We used Minecraft 26.3, Loader 0.20.1, JDK 25, three logical CPUs and a 2 to 8 GiB heap
+
+The 7,200 warm-up ticks stacked 900 TNT. The measured 2,400 added another 300 in every run.
+The sampled fuse stayed at 80. CPU and allocation cover the server thread
+
+| Run  |     TPS | p99 / max ms | CPU ms/tick | kB/tick |
+| ---- | ------: | -----------: | ----------: | ------: |
+| A1   |  998.86 | 2.52 / 34.24 |       0.859 |   1,241 |
+| B1   | 1229.69 |  1.65 / 6.28 |       0.736 |   1,008 |
+| B2   | 1213.76 | 2.14 / 14.49 |       0.742 |     973 |
+| A2   | 1176.09 |  1.64 / 6.15 |       0.794 |   1,224 |
+
+Takt allocated about a fifth less per tick. Uncapped throughput rose 23.1% and 3.2%. Both p99 and max
+rose in the reverse pair. The assembly still produced one TNT every eight ticks. These are whole-mod results
+
+## Chunk activation
+
+We enabled entity ticks for 120 ticks with drops on, a stationary iron golem and nine Netherrack blocks on
+obsidian. All 1,200 charges exploded on tick 78 in all four runs. We seeded launches and blasts.
+A omitted Takt. B included both opt-in patches
+
+Times are ms. Rays include chunk reads up to the start of entity processing. Blocks include drops
+
+| Run  | Whole tick |    Rays | Entities | Blocks |
+| ---- | ---------: | ------: | -------: | -----: |
+| A1   |  10,418.91 | 9592.35 |   681.95 |   7.10 |
+| B1   |   8,547.53 | 8167.34 |   243.95 |  10.31 |
+| B2   |  10,486.55 | 9938.75 |   330.81 |   8.61 |
+| A2   |   9,478.66 | 8749.47 |   598.29 |   4.40 |
+
+Visibility calls fell from 379,493 to 1,767. The total tick went in opposite directions. A local probe
+compilation overlapped part of B2. Separate matching traces recorded 224,474 reads across 71 chunks each.
+On 51 calls the probe's `getChunkNow` returned null before the lookup. It didn't record the required
+status or ticket changes. Time in `getChunk` accounted for 10.91 of 11.19 s without Takt and 7.74 of
+8.03 s with it. These calls include both waiting and work
+
+All four timed runs matched on block order, one stack of nine drops, 567 non-TNT damage calls and
+46.491703 remaining golem HP. In the matching traces, charge 1,201 launched during activation and ended
+near (626, 198, 54). All 379,493 targets and impulses matched. Only the drop's final velocity differed
+because it started with random horizontal motion
+
+Two other traces without Takt gave 373,630 pushes and 46.55183 HP. The first blast already differed on
+47 pushes. Shortening the placement delay from 450 to 385 ms reproduced the timed workload. The cause
+remains open. A smaller 60-blast test also left one charge outside the active chunk in both runs

@@ -1,0 +1,110 @@
+# Piston movement
+
+[Experiments](../README.md#experiments) | [Block contacts](collisions.md)
+
+A moving piston finds nearby entities, tests each against the parts of its shape and moves the ones it touches.
+The head, slime and honey tests cover different push behavior. The large stacks below use primed TNT.
+Ground reads, the Lithium list shortcut and the section filter below rely on TNT-specific behavior
+
+In a 30-second Spark profile with stacked TNT, `moveCollidedEntities` appeared in 54.3% of server thread
+samples. Through this caller, `Entity.move` accounted for 31.4% and `applyEffectsFromBlocks` for 15.7%.
+These samples include nested calls. Smaller farms can have a different split
+
+## Piston sweep geometry
+
+Keep Minecraft's part loop. Lithium 0.26.6 reuses moving shapes. Minecraft still offsets each part and computes
+its swept box for each target. The head has a plate and a rod. Both can matter, but the loop stops as soon as
+one part gives the full push. Lithium's single-cuboid shortcut doesn't apply to this head
+
+We pushed 3,000 TNT east over obsidian for two ticks. The counts exclude the outer entity search box.
+Only two swept boxes were distinct per tick. The prototype prepared them once and rebuilt them if a target
+callback changed the piston. Single targets and shapes with more than two parts kept the original loop
+
+| Path | Part sweeps | Prepared | Fresh JVM ms | Prepared ms |
+| ---- | ----------: | -------: | -----------: | ----------: |
+| Free |      10,500 |        4 |         6.50 |        8.05 |
+| Stop |       9,000 |        4 |         6.55 |        7.69 |
+
+Counts held with and without Lithium. Timings cover the full method with Lithium, medians of the last five
+of ten rounds per JVM. Ordered target and state hashes also matched with slime, honey and small TNT stacks.
+Without Lithium we checked counts and behavior only
+
+HotSpot C2 eliminated both temporary boxes and the iterator in the original loop. In a separate alternating
+run it compiled the original after about 20 pushes and the prototype after about 38. Replaying only the
+geometry on identical target lists gave these medians in µs per 3,000 targets
+
+| Loop                | Tick 1 | Tick 2 |
+| ------------------- | -----: | -----: |
+| Minecraft           |  29.84 |  45.52 |
+| Prepared boxes      |  29.37 |  44.56 |
+| Without state guard |  29.97 |  44.17 |
+| Extending east only |  16.69 |  20.15 |
+
+The guard handles a piston finishing during a callback. Even the specialized loop saved under 0.04 ms per
+push. In the last 16 real pushes, moving targets took 5.86 of 6.54 ms in Minecraft and 5.71 of 6.32 ms with
+prepared boxes. Over the last eight, totals were 6.21 and 6.32 ms. All 55 pushes after startup matched
+
+## Block contacts
+
+A stationary target can still touch the moving piston and fire. Of 1,200 pushes against a stop, 300 left
+the TNT in place. All 300 touched the piston. Keep stationary checks, fall callbacks and removal checks
+
+For short single-axis moves we can walk the endpoint directly when the swept corner stays in its cell.
+This covered 4,500 of 6,000 moves per push. We matched Minecraft's order, steps and cancellation in all
+223,223 eligible sweeps. In one pair with fire, contact allocations fell from 8.08 to 4.84 MB free
+and from 5.89 to 2.68 MB at a stop. The second pair also allocated less. The JVM was still warming up
+
+Lithium narrows the collision search separately. In a nested trace, resolving collisions took 2.31 ms.
+Walking blocks for contact effects took another 1.50 ms. Per-call timers add overhead
+
+When the box starts inside one cell and travels less than a block on one axis, only the adjacent cell
+can be new. Visit it at step 1. Use the general sweep for uncertain edges and clipping adjustments.
+This works with and without Lithium. It skipped 1,000 of 1,500 general sweeps per free push and matched
+120,704 eligible moves. The stop control also sped up, so the short run can't establish a total time gain
+
+## Ground reads
+
+Airborne TNT doesn't use the ground state during a clear horizontal push. Keep the lookup on collision
+or landing and always read the speed factor. With 3,000 TNT this skipped all 6,000 reads on the free
+path and 3,000 at the wall. Both pairs saved 24 bytes per skipped lookup. Move time varied in both
+directions. GameTests cover soul sand and the obsidian stop
+
+## Lithium collision lists
+
+For ordinary TNT moving horizontally on one axis without stepping up, pass Lithium's sweeper directly to
+`Shapes.collide`. Check pending entities, the world border and the final block in that order. Lithium held
+back the final block on all 6,000 wall moves. Disabling either `integration.lithium` or `mixin.pistonmovement`
+restores Lithium's loop
+
+With 3,000 TNT, median allocation per two-tick push fell from 4.956 to 3.744 MB free and from 5.592 to
+4.944 MB at the wall. Median collision time fell from 2.90 to 2.30 ms free and 2.89 to 2.87 ms at the wall.
+GameTests cover a boat before a wall and two different collision faces
+
+Without Lithium, using Guava's iterator overload in the collector or its caller increased allocation.
+The free path grew from 3.924 MB to 4.212 or 4.596 MB. Entity lookup alone took 172.35 ms in the caller
+probe. Keep Minecraft's block list
+
+## TNT collision queries without Lithium
+
+For TNT collision queries, count exact `PrimedTnt` and `ItemEntity` instances together. Skip a section
+containing only those classes. When they outnumber the rest, keep potential obstacles in section order
+and check their current bounds and collision rules. At a tie or below, release the list and scan normally.
+Subclasses stay eligible. Ordinary entity queries still see everything
+
+Each comparison pushed 3,000 TNT for two ticks. Times are median ms over the last eight of twelve rounds.
+The rows use different controls. Each compares a narrower filter with the next change
+
+| Stack    | Change                       |    Free lookup |    Wall lookup |
+| -------- | ---------------------------- | -------------: | -------------: |
+| TNT only | Skip section                 | 213.21 to 0.31 | 227.21 to 0.34 |
+| One drop | Filter TNT in mixed sections | 225.92 to 0.40 | 207.96 to 0.42 |
+| 64 drops | Skip ordinary items too      |   2.92 to 0.30 |   2.35 to 0.32 |
+
+One item used to bring back 17,994,000 TNT pair checks. The mixed filter removed them. Counting drops
+as well skipped 384,000 item checks and avoided rebuilding the list when drops left and returned. Total
+push time with 64 drops fell from 19.18 to 14.34 ms free and from 17.69 to 16.24 ms at the wall
+
+All 26 ordered state hashes matched in each mixed comparison. Signed zero in the initial vertical speed
+explained the cold TNT-only hash difference. Copying the inflated search box cost 1.2 MB per push, so
+Takt marks it during inflation. GameTests cover boats changing sections, arrival order, returning drops
+and solid subclasses of both TNT and items
