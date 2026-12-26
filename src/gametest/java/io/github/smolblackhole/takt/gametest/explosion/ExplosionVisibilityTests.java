@@ -1,0 +1,105 @@
+package io.github.smolblackhole.takt.gametest.explosion;
+
+import io.github.smolblackhole.takt.features.explosionvisibility.ExplosionVisibility;
+import io.github.smolblackhole.takt.gametest.fixtures.ExplosionFixture;
+import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.world.entity.item.PrimedTnt;
+import net.minecraft.world.level.Explosion;
+import net.minecraft.world.level.ServerExplosion;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+
+public final class ExplosionVisibilityTests {
+    @GameTest
+    public void leaveMissingChunksUnloaded(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(BlockPos.ZERO).east(16384);
+        int x = pos.getX() >> 4;
+        int z = pos.getZ() >> 4;
+        var chunks = level.getChunkSource();
+        helper.assertTrue(chunks.getChunkNow(x, z) == null, "Distant chunk is absent");
+        var center = Vec3.atCenterOf(pos);
+        helper.assertFalse(
+                ExplosionVisibility.isFullyVisible(level, center, new AABB(pos.east())),
+                "Unknown sight line");
+        helper.assertTrue(chunks.getChunkNow(x, z) == null, "Visibility did not load a chunk");
+        helper.succeed();
+    }
+
+    @GameTest
+    public void respectBlocksPlacedByEarlierTargets(GameTestHelper helper) {
+        try (var fixture = ExplosionFixture.inAir(helper)) {
+            var source = fixture.charge(0, 0, 0);
+            var wall = fixture.origin().east();
+            var blocker =
+                    new PrimedTnt(
+                            helper.getLevel(),
+                            source.getX() - 2,
+                            source.getY(),
+                            source.getZ(),
+                            null) {
+                        @Override
+                        public void pushFromExplosion(Vec3 delta) {
+                            fixture.set(wall, Blocks.GLASS);
+                            super.pushFromExplosion(delta);
+                        }
+                    };
+            fixture.spawn(blocker);
+            var target = fixture.spawn(fixture.charge(3, 0, 0));
+            fixture.explode(source, Explosion.BlockInteraction.KEEP);
+            helper.assertTrue(
+                    helper.getLevel().getBlockState(wall).is(Blocks.GLASS),
+                    "First target placed the wall");
+            helper.assertValueEqual(
+                    target.getDeltaMovement(), Vec3.ZERO, "Glass stopped the later push");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void recheckTheSectionAfterBlockChanges(GameTestHelper helper) {
+        var level = helper.getLevel();
+        try (var fixture = ExplosionFixture.inAir(helper)) {
+            var cell = fixture.origin();
+            var center = Vec3.atCenterOf(cell);
+            var target = new PrimedTnt(level, center.x + 3, center.y, center.z, null);
+            helper.assertTrue(
+                    ExplosionVisibility.isFullyVisible(level, center, target.getBoundingBox()),
+                    "Open air");
+            helper.assertTrue(ServerExplosion.getSeenPercent(center, target) == 1, "Full exposure");
+            var obstacle = cell.east();
+            fixture.set(obstacle, Blocks.STONE);
+            helper.assertFalse(
+                    ExplosionVisibility.isFullyVisible(level, center, target.getBoundingBox()),
+                    "Block inserted");
+            helper.assertTrue(ServerExplosion.getSeenPercent(center, target) < 1, "Blocked rays");
+            fixture.set(obstacle, Blocks.AIR);
+            helper.assertTrue(
+                    ExplosionVisibility.isFullyVisible(level, center, target.getBoundingBox()),
+                    "Air restored");
+            for (var side : Direction.values()) {
+                var near = center.relative(side, 7);
+                var adjacent = center.relative(side, 9);
+                target.setPos(near);
+                helper.assertTrue(
+                        ExplosionVisibility.isFullyVisible(
+                                level, adjacent, target.getBoundingBox()),
+                        "Center across " + side);
+                target.setPos(adjacent);
+                helper.assertTrue(
+                        ExplosionVisibility.isFullyVisible(level, near, target.getBoundingBox()),
+                        "Target across " + side);
+                fixture.set(cell.relative(side, 8), Blocks.GLASS);
+                helper.assertFalse(
+                        ExplosionVisibility.isFullyVisible(level, near, target.getBoundingBox()),
+                        "Blocked across " + side);
+                fixture.set(cell.relative(side, 8), Blocks.AIR);
+            }
+        }
+        helper.succeed();
+    }
+}

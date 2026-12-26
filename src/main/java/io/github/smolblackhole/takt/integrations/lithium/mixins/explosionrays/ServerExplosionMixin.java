@@ -1,8 +1,8 @@
-package io.github.smolblackhole.takt.integrations.lithiumrays.mixins;
+package io.github.smolblackhole.takt.integrations.lithium.mixins.explosionrays;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import io.github.smolblackhole.takt.features.explosionrays.BlastSpace;
+import io.github.smolblackhole.takt.explosion.BlastGeometry;
 import io.github.smolblackhole.takt.features.explosionrays.TntRays;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import java.util.List;
@@ -42,7 +42,7 @@ abstract class ServerExplosionMixin {
                                     "Lnet/minecraft/world/level/ServerExplosion;calculateExplodedPositions()Ljava/util/List;"))
     private List<BlockPos> takt$skipAirRays(
             ServerExplosion explosion, Operation<List<BlockPos>> original) {
-        if (!takt$ignoreAirCount || BlastSpace.find(explosion, damageCalculator) == null) {
+        if (!takt$ignoreAirCount || BlastGeometry.find(explosion, damageCalculator) == null) {
             return original.call(explosion);
         }
         TntRays.consumeStrengths(explosion.level().getRandom());

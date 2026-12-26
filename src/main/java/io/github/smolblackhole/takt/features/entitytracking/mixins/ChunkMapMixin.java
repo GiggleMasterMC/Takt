@@ -24,6 +24,8 @@ abstract class ChunkMapMixin {
                                     "Lnet/minecraft/core/SectionPos;of(Lnet/minecraft/world/level/entity/EntityAccess;)Lnet/minecraft/core/SectionPos;"))
     private SectionPos takt$reuseTrackedSection(
             EntityAccess entity, Operation<SectionPos> original, @Local SectionPos tracked) {
-        return TrackingSection.contains(tracked, entity) ? tracked : original.call(entity);
+        return TrackingSection.contains(tracked, entity.blockPosition())
+                ? tracked
+                : original.call(entity);
     }
 }

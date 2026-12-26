@@ -168,9 +168,8 @@ on the target, so the position count alone cannot justify sharing shapes across 
 |   500 |  65,547 | 1,810,304 |    1,386,762 |    17,487 |
 | 1,000 | 233,131 | 6,363,207 |    5,697,188 |    30,415 |
 
-With `mixin.explosionvisibility` enabled, a TNT explosion can skip the rays to another TNT when the
-center and target box fit inside the same loaded, empty section. A margin covers the ray endpoints.
-The section is checked again for each target, so a block change takes effect immediately
+The first version of `mixin.explosionvisibility` skipped rays inside one loaded, empty section.
+The [follow-up](#live-geometry-and-chunk-waits) covers TNT across section boundaries
 
 For A/B we used glass obstacles, fixed entity IDs, zero initial motion and a fixed seed per explosion.
 We disabled block drops and cleared the previous golems before removing their drops. Earlier runs left
@@ -199,10 +198,94 @@ Reusing the normalized distance for damage gave identical hit records at 1,000 T
 with reuse took 123 and 78 ms in `hurtEntities`, followed by 74 ms without reuse. We kept the original
 calculator
 
+### Live geometry and chunk waits
+
+The 10,000 TNT burst returned 9,244,599 candidates. The distance test rejected 1,860,712.
+Moving that test into the lookup would check later targets before earlier hits could move them.
+Only 376 of the 7,383,887 pushes repeated the preceding direction input. We kept the original loop
+
+Reusing the distance for TNT normalization gave identical ordered hit records. Entity times went
+from 971 to 1,001 ms in A/B and from 847 to 941 ms in B/A. We dropped the change
+
+Instead, we check the live sections between the blast and each TNT box, including both ray endpoints.
+For nonempty sections we check just the intersecting cells. A missing chunk or any non-air cell sends
+the target through the original raycast. A damage callback can place a block between targets, so
+we never carry the block ray mask across hits
+
+In the repeated burst this cut calls to `getSeenPercent` from 100,606 to 2,289. The 384,017,060 bytes
+of ordered damage, target, push and velocity records matched. Both runs also hashed affected blocks
+in order and the next random draw. We enabled `mixin.explosiondamage` and `mixin.explosionvisibility`
+for this comparison. Both default to off
+
+Lithium requested 117 distinct chunks in 44,758 calls. Each of the 99 slow reads in the first burst
+was the first request for a missing chunk. We checked the recorded center and ray direction against
+the requested coordinates. All 99 rays reached their chunks. Explosion 1,673 waited longest for
+chunk (41, -4). In the reference run the server spent 6.87 s in `waitForTasks` during 7.05 s of slow
+reads. Samples showed C2ME wrapping Minecraft's blocking wait. The repeated burst spent 5.37 ms
+waiting. Reusing the last chunk would miss the cold reads and Lithium already does that
+
+### Piston waves and 10,000 TNT
+
+We ran the [TNT scenario](../benchmarks/README.md#tnt-in-the-nether) with the
+[152-JAR fixture](../benchmarks/mod-versions.md#full-pack) on Minecraft 26.3, Loader 0.20.1 and JDK 25.
+A used the build before the refactor with its combined visibility and damage patch enabled. B used the
+refactor with both patches enabled. Both ran with Lithium, VMP and C2ME. Farm rules were off
+
+Each fresh JVM ran 7,200 warm-up ticks followed by 2,400 measured ticks uncapped. Each measured interval
+had 120 waves, 1,440 piston pushes, 1,560 explosions and 120 successful drop checks. CPU columns give
+ms per tick. The last column gives server thread allocation in decimal kB per tick
+
+| Run |     TPS | p95 / p99 / max (ms) | Process CPU | Server CPU |     kB |
+| --- | ------: | -------------------: | ----------: | ---------: | -----: |
+| A1  | 2479.41 |   1.39 / 1.84 / 5.85 |       0.840 |      0.326 | 164.92 |
+| B1  | 2372.08 |   1.39 / 2.16 / 4.66 |       0.866 |      0.352 | 166.41 |
+| B2  | 2313.21 |  1.43 / 2.00 / 31.47 |       0.957 |      0.306 | 165.04 |
+| A2  | 2671.26 |   1.27 / 1.60 / 3.10 |       0.755 |      0.267 | 166.28 |
+
+B lost throughput and raised p99 in both pairs. Median explosion ticks rose from 1.31 to 1.37 ms in A/B
+and from 1.17 to 1.35 ms comparing A to B in the reverse pair. The 31.47 ms peak fell on the drop check.
+B2 recorded one 31 ms collection. B1 had none. The slowdown on explosion ticks needs a separate check
+
+After the waves, each JVM ran two single ticks with 10,000 TNT and block drops off. The last two columns
+measure the server thread during the repeat. Both runs include time spent in the modpack's scheduled functions
+
+| Run | First (ms) | Repeat (ms) | CPU (ms) | Allocated (MB) |
+| --- | ---------: | ----------: | -------: | -------------: |
+| A1  |    7971.74 |     1412.18 |  1296.88 |        1002.02 |
+| B1  |    7717.40 |     1303.19 |  1203.13 |         835.07 |
+| B2  |    7521.55 |      875.16 |   859.38 |         819.19 |
+| A2  |    7883.20 |     1161.73 |  1078.13 |        1126.50 |
+
+B finished the repeat faster in both orders. Only B2 met the one-second target. All eight bursts hit
+the 65,536 command limit. A separate trace caught Incendium's `entity/other/init` checking for
+`unstable_powder` when execution stopped. All 10,000 TNT still exploded in each tick. These timings
+exclude the work Minecraft dropped from the command queue
+
+In the diagnostic repeat, entity processing took 674 ms and block rays took 177 ms. The two most frequent
+server thread samples were the live empty-section check and Minecraft's entity lookup. Sampling ran in a
+separate JVM from the four timed runs
+
+### Lazy chunk detector
+
+We placed the 3 by 4 by 5 tunnel bore in one block-ticking Nether chunk. The snapshot had a minecart on the
+incline, a powered oak pressure plate and an extended piston. The plate stayed powered after the chunk lost
+entity ticks, even on a separate unload and reload. With a minecart crossing a portal, we observed 3 by 3
+entity-ticking chunks inside a 5 by 5 block-ticking square. A separate pearl ticket gave 1 inside 3 by 3
+
+To start the paired test we replaced the pressure plate once while the cart was idle. We left both torches,
+the cart and the repeater in place. At 40, 200, 240 and 480 ticks we counted 5, 25, 30 and 60 primed TNT.
+The sampled fuse stayed at 80. The plate and repeater switched on when entity ticking resumed
+
+With fixed launch seeds both runs reached 61 charges. Sixty exploded together. One flew into another chunk
+at X 618. The remaining position, nine block hits, next random draws, 51 damage calls and 1,824 pushes matched.
+The golem had 46.814137 health left. Visibility calls fell from 1,824 to 111. The release tick differed by one
+server tick during chunk activation. This test covers the release after a manual reset. It does not show
+automatic rearming
+
 ### TNT in air and around obsidian
 
 We repeated the glass and golem test with the existing visibility patch on in both arms. We toggled
-`mixin.explosionrays` and `integration.lithiumrays` together. Each arm started a fresh JVM, fired 20 and then
+`mixin.explosionrays` and its Lithium adapter together. Each arm started a fresh JVM, fired 20 and then
 1,000 TNT to warm up and recorded one full tick per burst. We reset the glass, golems and seeds between bursts
 
 |    TNT | Lithium + VMP off/on (ms) | Neither mod off/on (ms) |
@@ -232,6 +315,10 @@ The golem records matched byte for byte. At 10,000 TNT both arms made 7,383,887 
 1,000 TNT bursts returned the same 761,092 positions. GameTests cover a gap between shield blocks, a breakable
 wall, fluid, a custom calculator and section crossings. We also ran with each mod alone and both patches disabled
 
+On the vanilla path, checking the last visited cell cost 191 to 197 µs in air against 138 to 141 µs for
+the bit mask alone. With a floor it took 110 against 75 µs. We kept the mask and check the shield first.
+The Lithium adapter only takes the shortcut after Lithium explicitly allows discarding the air count
+
 ### Explosion drops
 
 We fired 12 TNT into Netherrack in the full pack with block drops on. Each burst used the same seeds.
@@ -251,6 +338,16 @@ skips the merge at 16 and lets the collector continue to the next stack
 One patched burst took 19.42 ms. The allocation reduction held across all three pairs. A GameTest
 checks that 27 Netherrack blocks still yield 27 items in two stacks. Of 240 explosions in a separate
 80 TNT test, 123 had no affected blocks. Their empty interaction calls took 49 µs in total
+
+We also tested a cursor, a bit mask and item groups against the full-stack guard. With 1,200 single-item
+inputs of one type the cursor took 30.5 µs, the mask 33.1 µs, groups 167.8 µs and the guard 121.4 µs.
+Groups won with eight item types. At 27 inputs of one type the guard took 0.65 µs against 1.13 µs for the
+cursor. We keep the original iterator for lists with at most one stack
+
+The cursor belongs to one explosion. It skips a prefix of full stacks only during merging. The final spawn
+pass still starts at zero. In twelve alternating bursts of 12 TNT, the same 628 drops reached the collector.
+Calls to the merge hook fell from 3,062 to 590. Both paths did 585 actual merges or attempts after the guard.
+The ordered item, position and count hashes matched. Block interaction time varied too much to claim a speedup
 
 ### Primed TNT damage
 
@@ -333,6 +430,10 @@ position, velocity, fire ticks, fall distance and collision flags in push order.
 Both pairs saved 24 bytes per skipped lookup. Time in `Entity.move` varied in both directions. Keep the
 guard for the reduced lookup count and allocation
 
+The single-axis contact path matched the ordered traversal and cancellation point for all 223,223 eligible
+cases out of 299,992 inputs. Direct traversal took about 3.5 ns against 6 to 7.5 ns in the local loop.
+The piston hook leaves the fall callback, removal check and speed factor read in place
+
 ## VMP player tracking
 
 We pushed 3,000 primed TNT across an obsidian floor in the Nether with one Carpet player nearby.
@@ -361,6 +462,9 @@ initial batch, dropped 500 trackers after removal and picked up a later TNT addi
 of the comparison the median rose from 1.26 to 1.30 ms. In the second it fell from 1.20 to 1.16 ms.
 The lookup count is reproducible. The timing varies across these short samples
 
+The refactor skipped 90,030 scans in 30 ticks. We checked order across 60 steady ticks and again after
+removing 500 TNT and adding one. Returning from the whole method would also skip later players and position updates
+
 ### VMP staging
 
 The first 200 ticks use `tickStaging`. We alternated the section shortcut on consecutive ticks with
@@ -370,6 +474,9 @@ patched check. A change on any axis falls back to the original lookup
 
 Median allocation per staging pass fell from 1,248,320 to 1,176,200 bytes. Median time moved from
 0.948 to 0.938 ms. The final 25 samples per variant went from 0.793 to 0.811 ms
+
+For section comparison, three shifted coordinates took 0.82 to 0.93 ns against 0.95 to 1.08 ns for XOR and
+4.30 to 4.55 ns for packing. We use Minecraft's block-to-section shift and keep the existing SectionPos
 
 ## Movement queue with 2,304 (36 stacks) moving drops
 

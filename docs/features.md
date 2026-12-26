@@ -11,11 +11,8 @@ Set the feature ID in `config/takt.properties` and restart. Use `/takt status` t
   Requires `carpet`, `fabric-networking-api-v1`
 
 - `integration.lithium` (On by default)
-  Use Lithium's section counts to skip block sweeps for resting items
-  Requires `lithium`
-
-- `integration.lithiumrays` (On by default)
-  Skip TNT block rays when Lithium discards air hits and their count
+  Use Lithium's section counts for resting items and skip verified air rays for TNT
+  Adapts `mixin.blockcontacts`, `mixin.explosionrays`
   Requires `lithium`
 
 - `integration.spark` (On by default)
@@ -24,6 +21,7 @@ Set the feature ID in `config/takt.properties` and restart. Use `/takt status` t
 
 - `integration.vmp` (On by default)
   Reuse unchanged staging sections and skip redundant player tracking scans
+  Adapts `mixin.entitytracking`
   Requires `vmp`
 
 - `mixin.autosave` (On by default)
@@ -41,6 +39,9 @@ Set the feature ID in `config/takt.properties` and restart. Use `/takt status` t
 - `mixin.entitytracking` (On by default)
   Reuse the tracked section while an entity stays inside it
 
+- `mixin.explosiondamage` (Off by default)
+  Skip damage calls between primed TNT with the standard calculator. Keep knockback
+
 - `mixin.explosiondrops` (On by default)
   Skip merge attempts against full explosion drop stacks
 
@@ -48,10 +49,13 @@ Set the feature ID in `config/takt.properties` and restart. Use `/takt status` t
   Trace TNT through verified air with precomputed steps and preserve vanilla block order
 
 - `mixin.explosionvisibility` (Off by default)
-  Skip clear TNT explosion rays and damage calculations between primed TNT
+  Skip visibility rays between primed TNT when the entire path is air
 
 - `mixin.inventory` (Off by default)
   Skip unrelated single-item advancement checks on inventory changes
+
+- `mixin.pistonmovement` (On by default)
+  Skip the ground lookup for unobstructed horizontal piston pushes of airborne TNT
 
 - `mixin.portals` (On by default)
   Reuse the current chunk while reading portal creation candidates

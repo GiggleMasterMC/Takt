@@ -102,6 +102,27 @@ def discoverFeatures = { classes ->
     return groups
 }
 
+def mixinEntry = { groups, group, className ->
+    def name = className.substring(group.mixinPackage.length() + 1)
+    if (!group.id.startsWith('integration.')) {
+        return [name: name, feature: group.id]
+    }
+
+    int separator = name.indexOf('.')
+    if (separator <= 0) {
+        throw new GradleException("Missing feature package for integration mixin ${className}")
+    }
+    def feature = name.substring(0, separator)
+    if (feature == 'standalone') {
+        return [name: name, feature: group.id]
+    }
+    def target = groups["${basePackage}.features.${feature}".toString()]
+    if (target == null) {
+        throw new GradleException("Unknown feature '${feature}' for integration mixin ${className}")
+    }
+    return [name: name, feature: target.id]
+}
+
 def assignClasses = { classes, groups ->
     classes.each { candidate ->
         def isMixin = candidate.annotations.containsKey('Lorg/spongepowered/asm/mixin/Mixin;')
@@ -119,7 +140,7 @@ def assignClasses = { classes, groups ->
                         "Place it in the mixins package of a declared feature, integration or rule"
                 )
             }
-            group.mixins.add(candidate.name)
+            group.mixins.add(mixinEntry(groups, group, candidate.name))
         }
         if (isExtension) {
             if (group == null) {
@@ -232,6 +253,10 @@ def generateFeatureDocs = tasks.register('generateFeatureDocs') {
             lines.add("- `${feature.id}` (${state} by default)")
             lines.add("  ${description}")
             if (feature.requiredMods) {
+                def targets = feature.mixins*.feature.findAll { it != feature.id }.unique().sort()
+                if (targets) {
+                    lines.add('  Adapts ' + targets.collect { "`${it}`" }.join(', '))
+                }
                 def mods = feature.requiredMods.collect { "`${it}`" }.join(', ')
                 lines.add("  Requires ${mods}")
             }

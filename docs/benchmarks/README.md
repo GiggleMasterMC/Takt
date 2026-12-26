@@ -64,8 +64,8 @@ the mixed workload area and a separate output directory. Worldgen reports elapse
 The stress runner supports 7,200 warm-up ticks and 2,400 measured ticks. It checks populations and item counts at
 setup, after warm-up and at the end. Use shorter runs to check a new setup
 
-Use the same verified fixture. The runner builds an arena above prepared Overworld chunks and spawns entities in each
-run's copy. Only the bridge scenarios need a Carpet player to lure cows with wheat
+Use the same verified fixture. The runner builds each arena in a fresh copy. TNT runs in the Nether. The other
+scenarios use the Overworld. Only the bridge scenarios need a Carpet player to lure cows with wheat
 
 - `fire` - 240 burning sheep with regeneration so they keep taking damage through the sample
 - `flock` - 320 ticking chickens in a fenced pen
@@ -78,6 +78,7 @@ run's copy. Only the bridge scenarios need a Carpet player to lure cows with whe
 - `hopper-transfer` - 64 active hoppers moving blocks from filled barrels into empty ones
 - `hopper-idle` - The same 64 hoppers and inventory contents with the hoppers locked
 - `item-merging` - Repeated waves of single-item drops that can merge inside 36 separate cells
+- `tnt` - [Piston pushes, block drops and a pair of 10,000 TNT bursts](#tnt-in-the-nether)
 
 ```sh
 python scripts/server_benchmark.py --java /jdk/bin/java --cpus 0,2,4 run \
@@ -104,6 +105,26 @@ measurement lengths divisible by five. Compare `flow_recycled` across variants b
 Keep the combined duration within 9,600 ticks. Fixed drops use unlimited lifetime. Merge waves start at age -6,000
 so the items can still merge. Each hopper starts with 24 stacks in its supply barrel. Fire and regeneration last
 12,000 ticks
+
+## TNT in the Nether
+
+Use the benchmark probe and a disposable copy with a Nether that reaches Y 223. The setup replaces blocks around
+(648, 208, 8). Each 20-tick wave pushes 12 TNT with a piston. A separate charge breaks Netherrack outside the
+stack so the test can count drops before cleanup. The runner checks the push, drop and explosion counts in both
+intervals. Use multiples of 20 for both tick counts
+
+```sh
+python scripts/server_benchmark.py --java /jdk/bin/java --cpus 0,2,4 run \
+  --fixture /bench/fixture --output /bench/tnt --probe build/libs/takt-benchmark-probe.jar \
+  --workload stress --scenario tnt --variant A=/bench/reference.jar --variant B=/bench/candidate.jar \
+  --variant-config A=/bench/reference.properties --variant-config B=/bench/candidate.properties \
+  --warmup 7200 --ticks 2400 --repeats 2 --sprint
+```
+
+The probe seeds each explosion by its index within the tick. After the waves, the runner disables drops and fires
+10,000 TNT at 49 positions above obsidian with four glass blocks and three iron golems. It repeats the same setup
+in the same JVM. Each burst must finish in one tick. Read `first-ticks.csv` and `repeat-ticks.csv` for the two
+durations, and the matching `*-metrics.json` files for CPU and allocation. The normal report covers only the waves
 
 ## Trace movement queues
 

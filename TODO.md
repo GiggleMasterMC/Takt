@@ -72,6 +72,14 @@
 - [x] Check [TNT block rays](docs/experiments/entity-ticks.md#tnt-in-air-and-around-obsidian) with and without
       Lithium and VMP. Keep vanilla air order and random draws. Skip 9,663 of 10,000 Lithium walks in the burst
 - [x] Share section tracking between vanilla and VMP. Check all four mod combinations and disabled patches
+- [x] Check [tunnel bore release](docs/experiments/entity-ticks.md#lazy-chunk-detector) in a lazy chunk.
+      Both builds needed a plate reset. Sixty explosions produced the same hits, pushes and remaining TNT position
+- [x] Add [piston waves and paired bursts](docs/experiments/entity-ticks.md#piston-waves-and-10000-tnt).
+      The repeat fell from 1,412 to 1,303 ms and from 1,162 to 875 ms. One run met the one-second target
+- [ ] Isolate the small-wave regression. Compare the same 13-charge tick with the section scan and drop cursor
+      gated separately. Check the live section lookup before changing the entity loop
+- [ ] Check Incendium's scheduled entity initialization. Both builds hit the command limit at 10,000 TNT
+- [ ] Verify automatic rearming after leaving the tunnel bore. The saved plate stayed powered in a lazy chunk
 - [x] Trace [cold fortress loads](docs/experiments/worldgen.md#cold-load-with-path-and-wait-tracing) from the
       first request to completion. The 145 override checks took under 4 ms on one worker. Keep the checks
 - [x] Compare [fortress entry](docs/experiments/worldgen.md#carpet-approach-without-chunky) with a single Carpet

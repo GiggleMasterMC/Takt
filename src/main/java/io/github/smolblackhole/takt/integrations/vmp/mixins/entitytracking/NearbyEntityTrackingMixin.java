@@ -1,4 +1,4 @@
-package io.github.smolblackhole.takt.integrations.vmp.mixins;
+package io.github.smolblackhole.takt.integrations.vmp.mixins.entitytracking;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
@@ -24,7 +24,9 @@ abstract class NearbyEntityTrackingMixin {
                                     "Lnet/minecraft/core/SectionPos;of(Lnet/minecraft/world/level/entity/EntityAccess;)Lnet/minecraft/core/SectionPos;"))
     private SectionPos takt$reuseTrackedSection(
             EntityAccess entity, Operation<SectionPos> original, @Local SectionPos tracked) {
-        return TrackingSection.contains(tracked, entity) ? tracked : original.call(entity);
+        return TrackingSection.contains(tracked, entity.blockPosition())
+                ? tracked
+                : original.call(entity);
     }
 
     @WrapOperation(
@@ -34,7 +36,8 @@ abstract class NearbyEntityTrackingMixin {
             Set<?> inRange,
             Operation<Iterator<?>> original,
             @Local ReferenceLinkedOpenHashSet<?> tracked) {
-        // VMP just handled every retained tracker and removed those outside the range
+        // The first pass leaves a subset of inRange. Only skip this player's second pass
+        // VMP still updates positions after it processes the remaining players
         if (tracked.size() == inRange.size()) {
             return Collections.emptyIterator();
         }

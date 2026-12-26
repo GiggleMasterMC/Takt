@@ -116,6 +116,12 @@ import io.github.smolblackhole.takt.config.MixinOption;
 The package name gives the patch its config key `mixin.portals`. Gradle generates `takt.mixin.portals.mixins.json` for
 its mixin package. To turn the patch off, set `mixin.portals=false` in `config/takt.properties` and restart
 
+### Integration mixins
+
+Put each adapter in `integrations/<mod>/mixins/<feature>`. For example, `lithium/mixins/explosionrays` needs
+both `integration.lithium` and `mixin.explosionrays`. Gradle checks the package against the declared features.
+Use `mixins/standalone` for a mod-specific fix with no vanilla feature, such as Carpet's fake player login
+
 ### Integration with status only
 
 Spark declares its dependency in `integrations/spark/package-info.java`

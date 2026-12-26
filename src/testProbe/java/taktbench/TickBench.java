@@ -15,6 +15,7 @@ import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Util;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -58,6 +59,14 @@ public final class TickBench implements DedicatedServerModInitializer {
         return 1;
     }
 
+    public static void seedBlast(ServerLevel level) {
+        if (run != null && run.start != null) {
+            // Repeat the same ray lengths for each wave, independent of world RNG during startup
+            level.getRandom().setSeed(187234L + ++run.blastsThisTick);
+            run.explosions++;
+        }
+    }
+
     public static void recordTick(MinecraftServer server, long tickStart) {
         if (run == null) {
             return;
@@ -77,6 +86,7 @@ public final class TickBench implements DedicatedServerModInitializer {
         long[] ring = server.getTickTimesNanos();
         run.starts[run.count] = tickStart;
         run.durations[run.count++] = ring[server.getTickCount() % ring.length];
+        run.blastsThisTick = 0;
         if (run.movement != null) {
             run.movement.finishTick();
         }
@@ -86,7 +96,10 @@ public final class TickBench implements DedicatedServerModInitializer {
             run = null;
             try {
                 finished.write(end);
-                LOGGER.info("TAKT_BENCH_DONE ticks={}", finished.count);
+                LOGGER.info(
+                        "TAKT_BENCH_DONE ticks={} explosions={}",
+                        finished.count,
+                        finished.explosions);
             } catch (IOException failure) {
                 LOGGER.error("TAKT_BENCH_FAILED writing results", failure);
             }
@@ -100,6 +113,8 @@ public final class TickBench implements DedicatedServerModInitializer {
         private MovementQueue movement;
         private Counters start;
         private int firstTick;
+        private int blastsThisTick;
+        private int explosions;
         private int count;
 
         private Run(int ticks, boolean sprint) {

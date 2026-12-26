@@ -1,4 +1,4 @@
-package io.github.smolblackhole.takt.integrations.carpet.mixins;
+package io.github.smolblackhole.takt.integrations.carpet.mixins.standalone;
 
 import io.github.smolblackhole.takt.integrations.carpet.CarpetPacketContext;
 import net.fabricmc.fabric.api.networking.v1.context.PacketContextProvider;

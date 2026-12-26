@@ -21,6 +21,7 @@ import sys
 from time import monotonic, monotonic_ns, sleep
 from typing import cast
 
+import benchmark_tnt as tnt
 from benchmark_stress import (
     BRIDGE_PLAYER,
     FLOW_POLL_TICKS,
@@ -72,7 +73,7 @@ class Arguments(argparse.Namespace):
     sprint: bool
     movement_queue: bool
     workload: str
-    scenario: str | None
+    scenario: str | None = None
     dimension: str
     center: Sequence[int]
     radius: int
@@ -227,6 +228,8 @@ def pinned_process(cpus: tuple[int, ...]) -> Generator[None]:
 def server(args: Arguments, directory: Path) -> Generator[Console]:
     apply_local_settings(directory)
     options: list[str] = list(JVM)
+    if args.scenario == "tnt":
+        options.append("-Dtaktbench.tnt=true")
     if args.movement_queue:
         options.extend(
             ("--add-opens=java.base/java.util=ALL-UNNAMED", "-Dtaktbench.movement=true")
@@ -384,14 +387,34 @@ def spawn_stress(
     return initial
 
 
-def probe_ticks(console: Console, ticks: int, sprint: bool) -> None:
+def probe_ticks(console: Console, ticks: int, sprint: bool) -> int:
     mode = "sprint" if sprint else "start"
     console.command(f"taktbench {mode} {ticks}", r"TAKT_BENCH_STARTED", 15)
-    outcome = console.expect(r"TAKT_BENCH_(DONE|FAILED)", max(60, ticks / 8 + 30))
+    outcome = console.expect(
+        r"TAKT_BENCH_(DONE|FAILED)(?: ticks=\d+ explosions=(\d+))?",
+        max(60, ticks / 8 + 30),
+    )
     if outcome[1] != "DONE":
         raise RuntimeError(f"The tick probe failed, see {console.log}")
     if sprint:
         console.wait_for("Sprint completed", 30)
+    return int(outcome[2] or 0)
+
+
+def measure_bursts(console: Console, directory: Path) -> None:
+    console.send("schedule clear takt_stress:wave")
+    console.send("gamerule block_drops false")
+    tnt.copy_sample(directory, "taktbench", "waves")
+    for label in ("first", "repeat"):
+        console.send(tnt.NETHER + "kill @e[tag=tb_victim]")
+        console.send(tnt.NETHER + "kill @e[type=item,x=648,y=208,z=8,distance=..16]")
+        probe_ticks(console, 25, True)
+        tnt.arm_burst(console)
+        explosions = probe_ticks(console, 1, True)
+        if explosions != tnt.BURST_SIZE:
+            raise ValueError(f"{label} burst ended after {explosions} explosions")
+        tnt.copy_sample(directory, "taktbench", label)
+    tnt.copy_sample(directory, "waves", "taktbench")
 
 
 def jfr(java: Path, directory: Path, pid: int, *arguments: str) -> None:
@@ -441,15 +464,16 @@ def stop_profiles(args: Arguments, directory: Path, console: Console) -> None:
 def execute_workload(args: Arguments, directory: Path) -> None:
     with server(args, directory) as console:
         initial: dict[str, int] | None = None
-        freeze_flow = args.scenario == "moving-drops" and args.sprint
+        freeze_flow = args.scenario in ("moving-drops", "tnt") and args.sprint
         if args.scenario:
             initial = spawn_stress(console, args.scenario, freeze_flow=freeze_flow)
             sample = stress_counts
         else:
             spawn_workload(console)
             sample = work_counts
+        warm_blasts = blasts = 0
         if args.probe:
-            probe_ticks(console, args.warmup, args.sprint)
+            warm_blasts = probe_ticks(console, args.warmup, args.sprint)
             if args.movement_queue:
                 (directory / "taktbench-ticks.csv").rename(
                     directory / "taktbench-warmup-ticks.csv"
@@ -460,7 +484,7 @@ def execute_workload(args: Arguments, directory: Path) -> None:
         start_profiles(args, directory, console)
         before = sample(console)
         if args.probe:
-            probe_ticks(console, args.ticks, args.sprint)
+            blasts = probe_ticks(console, args.ticks, args.sprint)
         else:
             sleep(args.ticks / 20)
         after = sample(console)
@@ -484,7 +508,11 @@ def execute_workload(args: Arguments, directory: Path) -> None:
                 validate_stress_counts(
                     args.scenario, initial, before, after, args.ticks
                 )
-            if freeze_flow:
+            if args.scenario == "tnt":
+                tnt.validate_waves(before, args.warmup, warm_blasts)
+                tnt.validate_waves(counts, args.ticks, blasts)
+                measure_bursts(console, directory)
+            elif freeze_flow:
                 elapsed = (
                     initial["flow_elapsed"],
                     before["flow_elapsed"],
@@ -568,6 +596,14 @@ def run(args: Arguments) -> None:
         raise ValueError("--scenario requires --workload stress")
     if args.workload == "stress":
         args.scenario = args.scenario or "combined"
+        if args.scenario == "tnt" and (
+            not args.sprint
+            or args.warmup % tnt.WAVE_TICKS
+            or args.ticks % tnt.WAVE_TICKS
+        ):
+            raise ValueError(
+                "TNT needs --sprint and whole 20-tick waves in both intervals"
+            )
         if args.warmup + args.ticks > MAX_STRESS_TICKS:
             raise ValueError(
                 f"Stress warm-up and measurement together must fit in {MAX_STRESS_TICKS} ticks"

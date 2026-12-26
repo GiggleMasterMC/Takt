@@ -1,7 +1,8 @@
-package io.github.smolblackhole.takt.gametest;
+package io.github.smolblackhole.takt.gametest.explosion;
 
-import io.github.smolblackhole.takt.features.explosionrays.BlastSpace;
+import io.github.smolblackhole.takt.explosion.BlastGeometry;
 import io.github.smolblackhole.takt.features.explosionrays.TntRays;
+import io.github.smolblackhole.takt.gametest.fixtures.ExplosionFixture;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -17,33 +18,31 @@ import net.minecraft.world.level.ServerExplosion;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 
-public final class TntRayGameTests {
+public final class ExplosionRayTests {
 
     @GameTest
     public void preserveAirOrderAndRandomDraws(GameTestHelper helper) {
         var level = helper.getLevel();
-        var origin = testCell(helper);
-        var center = Vec3.atBottomCenterOf(origin);
-        var tnt = new PrimedTnt(level, center.x, center.y, center.z, null);
-        var calculator = new EntityBasedExplosionDamageCalculator(tnt);
-        var explosion =
-                new ServerExplosion(
-                        level,
-                        tnt,
-                        null,
-                        calculator,
-                        center,
-                        4,
-                        false,
-                        Explosion.BlockInteraction.KEEP);
-        var floor = origin.below();
-        var wall = origin.east(2);
-        var floorState = level.getBlockState(floor);
-        var wallState = level.getBlockState(wall);
-        try {
-            level.setBlockAndUpdate(floor, Blocks.OBSIDIAN.defaultBlockState());
-            level.setBlockAndUpdate(wall, Blocks.BEDROCK.defaultBlockState());
-            var space = BlastSpace.find(explosion, calculator);
+        try (var fixture = ExplosionFixture.inAir(helper)) {
+            var origin = fixture.origin();
+            var center = Vec3.atBottomCenterOf(origin);
+            var tnt = new PrimedTnt(level, center.x, center.y, center.z, null);
+            var calculator = new EntityBasedExplosionDamageCalculator(tnt);
+            var explosion =
+                    new ServerExplosion(
+                            level,
+                            tnt,
+                            null,
+                            calculator,
+                            center,
+                            4,
+                            false,
+                            Explosion.BlockInteraction.KEEP);
+            var floor = origin.below();
+            var wall = origin.east(2);
+            fixture.set(floor, Blocks.OBSIDIAN);
+            fixture.set(wall, Blocks.BEDROCK);
+            var space = BlastGeometry.find(explosion, calculator);
             helper.assertTrue(space != null, "Air with two shield blocks");
             for (long seed : new long[] {0, 17, 187235}) {
                 var vanilla = RandomSource.create(seed);
@@ -57,26 +56,25 @@ public final class TntRayGameTests {
                 helper.assertValueEqual(standalone.nextLong(), next, "Vanilla next draw");
                 helper.assertValueEqual(lithium.nextLong(), next, "Lithium next draw");
             }
-            level.setBlockAndUpdate(wall, Blocks.GLASS.defaultBlockState());
-            helper.assertTrue(BlastSpace.find(explosion, calculator) == null, "Breakable wall");
-            level.setBlockAndUpdate(wall, Blocks.WATER.defaultBlockState());
-            helper.assertTrue(BlastSpace.find(explosion, calculator) == null, "Fluid");
-            level.setBlockAndUpdate(wall, wallState);
-            helper.assertTrue(BlastSpace.find(explosion, calculator) != null, "Wall removed");
+            helper.assertFalse(BlastGeometry.isAir(level, origin, wall), "Bedrock blocks sight");
+            helper.assertTrue(BlastGeometry.isAir(level, origin, origin.east()), "Air above floor");
+            fixture.set(wall, Blocks.GLASS);
+            helper.assertFalse(BlastGeometry.isAir(level, origin, wall), "Glass blocks sight");
+            helper.assertTrue(BlastGeometry.find(explosion, calculator) == null, "Breakable wall");
+            fixture.set(wall, Blocks.WATER);
+            helper.assertTrue(BlastGeometry.find(explosion, calculator) == null, "Fluid");
+            helper.assertFalse(BlastGeometry.isAir(level, origin, wall), "Fluid needs raycast");
+            fixture.set(wall, Blocks.MOVING_PISTON);
+            helper.assertFalse(BlastGeometry.isAir(level, origin, wall), "Moving piston");
+            helper.assertTrue(BlastGeometry.find(explosion, calculator) == null, "Dynamic shape");
+            fixture.set(wall, Blocks.AIR);
+            helper.assertTrue(BlastGeometry.isAir(level, origin, wall), "Air after block update");
+            helper.assertTrue(BlastGeometry.find(explosion, calculator) != null, "Wall removed");
             helper.assertTrue(
-                    BlastSpace.find(explosion, new ExplosionDamageCalculator()) == null,
+                    BlastGeometry.find(explosion, new ExplosionDamageCalculator()) == null,
                     "Custom calculator");
-        } finally {
-            level.setBlockAndUpdate(floor, floorState);
-            level.setBlockAndUpdate(wall, wallState);
         }
         helper.succeed();
-    }
-
-    private static BlockPos testCell(GameTestHelper helper) {
-        var origin = helper.absolutePos(BlockPos.ZERO);
-        return new BlockPos(
-                (origin.getX() & ~15) + 8, (origin.getY() & ~15) + 80, (origin.getZ() & ~15) + 8);
     }
 
     // Keep the original float conversions and HashSet insertion order independent of the step table

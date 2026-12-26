@@ -1,4 +1,4 @@
-package io.github.smolblackhole.takt.gametest;
+package io.github.smolblackhole.takt.gametest.movement;
 
 import io.github.smolblackhole.takt.math.VoxelCrossing;
 import java.util.ArrayList;
@@ -18,7 +18,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
-public final class BlockContactGameTests {
+public final class BlockContactTests {
 
     private static final double ITEM_WIDTH = 0.25;
 

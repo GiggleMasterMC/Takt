@@ -1,9 +1,9 @@
-package io.github.smolblackhole.takt.features.blockcontacts.mixins;
+package io.github.smolblackhole.takt.features.pistonmovement.mixins;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
-import io.github.smolblackhole.takt.features.blockcontacts.PistonGround;
+import io.github.smolblackhole.takt.features.pistonmovement.PistonMovement;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.MoverType;
@@ -31,8 +31,9 @@ abstract class EntityMixin {
             Operation<BlockState> original,
             @Local(argsOnly = true) MoverType mover,
             @Local(argsOnly = true) Vec3 movement) {
-        // Primed TNT emits no movement sounds. Without landing or collision this state is unused
-        if (PistonGround.canSkipLookup((Entity) (Object) this, mover, movement)) {
+        // No landing, collision response or movement emission consumes the state here.
+        // Leave the fall hook, removal check and separate speed factor read in Entity.move
+        if (PistonMovement.canSkipGroundRead((Entity) (Object) this, mover, movement)) {
             return Blocks.AIR.defaultBlockState();
         }
         return original.call(level, pos);

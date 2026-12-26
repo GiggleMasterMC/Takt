@@ -20,11 +20,17 @@ public final class TaktConfig {
     private final List<FeatureSpec> specs;
     private final List<Feature> startup;
     private final Set<String> activeExtensions;
+    private final Set<String> enabledFeatures;
 
     private TaktConfig(Path path, List<FeatureSpec> specs) throws IOException {
         this.path = path;
         this.specs = specs;
         startup = resolve(true);
+        enabledFeatures =
+                startup.stream()
+                        .filter(Feature::enabled)
+                        .map(Feature::id)
+                        .collect(Collectors.toUnmodifiableSet());
         activeExtensions =
                 startup.stream()
                         .filter(Feature::enabled)
@@ -41,14 +47,12 @@ public final class TaktConfig {
     }
 
     List<String> mixinsIn(String mixinPackage) {
-        int prefixLength = mixinPackage.length() + 1;
-        return startup.stream()
-                .filter(Feature::enabled)
-                .map(feature -> feature.spec)
-                .filter(feature -> feature.mixinPackage().equals(mixinPackage))
-                .flatMap(feature -> feature.mixins().stream())
-                .map(name -> name.substring(prefixLength))
-                .toList();
+        for (var spec : specs) {
+            if (spec.mixinPackage().equals(mixinPackage)) {
+                return spec.activeMixins(enabledFeatures);
+            }
+        }
+        return List.of();
     }
 
     public List<Feature> features() {

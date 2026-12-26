@@ -1,4 +1,4 @@
-package io.github.smolblackhole.takt.integrations.lithium.mixins;
+package io.github.smolblackhole.takt.integrations.lithium.mixins.blockcontacts;
 
 import io.github.smolblackhole.takt.features.blockcontacts.RestingItemBlocks;
 import net.caffeinemc.mods.lithium.common.block.BlockCountingSection;

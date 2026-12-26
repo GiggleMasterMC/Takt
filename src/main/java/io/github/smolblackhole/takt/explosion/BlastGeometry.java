@@ -1,4 +1,4 @@
-package io.github.smolblackhole.takt.features.explosionrays;
+package io.github.smolblackhole.takt.explosion;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -10,30 +10,31 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import org.jetbrains.annotations.Nullable;
 
-public final class BlastSpace {
+public final class BlastGeometry {
 
     // At power 4 the strongest ray makes 24 samples, at most 23 * 0.3 blocks from the center
     private static final int REACH = 7;
-    static final int WORDS = 4096 / Long.SIZE;
-    private static final BlastSpace CLEAR = new BlastSpace(null);
+    public static final int WORDS = 4096 / Long.SIZE;
+    private static final BlastGeometry CLEAR = new BlastGeometry(null);
 
     @Nullable private final long[] shields;
 
-    private BlastSpace(@Nullable long[] shields) {
+    private BlastGeometry(@Nullable long[] shields) {
         this.shields = shields;
     }
 
     // Each axis spans at most 15 cells, so its low four bits are unique within this blast
-    static int cell(int x, int y, int z) {
+    public static int cell(int x, int y, int z) {
         return (y & 15) << 8 | (z & 15) << 4 | (x & 15);
     }
 
-    boolean stopsRay(int cell) {
+    public boolean stopsRay(int cell) {
         return shields != null && (shields[cell >>> 6] & (1L << cell)) != 0;
     }
 
     @Nullable
-    public static BlastSpace find(ServerExplosion explosion, ExplosionDamageCalculator calculator) {
+    public static BlastGeometry find(
+            ServerExplosion explosion, ExplosionDamageCalculator calculator) {
         var source = explosion.getDirectSourceEntity();
         if (source == null
                 || source.getClass() != PrimedTnt.class
@@ -48,11 +49,27 @@ public final class BlastSpace {
         if (!level.isInWorldBounds(min) || !level.isInWorldBounds(max)) {
             return null;
         }
-        return inspect(level, min, max);
+        return inspect(level, min, max, true);
+    }
+
+    // Entity callbacks can edit blocks after the block rays. Read live sections for each target
+    public static boolean isAir(ServerLevel level, BlockPos min, BlockPos max) {
+        return level.isInWorldBounds(min)
+                && level.isInWorldBounds(max)
+                && inspect(level, min, max, false) == CLEAR;
+    }
+
+    public static boolean emptySection(ServerLevel level, int x, int y, int z) {
+        if (level.isOutsideBuildHeight(y)) {
+            return false;
+        }
+        var chunk = level.getChunkSource().getChunkNow(x >> 4, z >> 4);
+        return chunk != null && chunk.getSection(chunk.getSectionIndex(y)).hasOnlyAir();
     }
 
     @Nullable
-    private static BlastSpace inspect(ServerLevel level, BlockPos min, BlockPos max) {
+    private static BlastGeometry inspect(
+            ServerLevel level, BlockPos min, BlockPos max, boolean collectShields) {
         long[] shields = null;
         for (int cx = min.getX() >> 4; cx <= max.getX() >> 4; cx++) {
             for (int cz = min.getZ() >> 4; cz <= max.getZ() >> 4; cz++) {
@@ -65,20 +82,20 @@ public final class BlastSpace {
                     if (section.hasOnlyAir()) {
                         continue;
                     }
-                    if (shields == null) {
+                    if (collectShields && shields == null) {
                         shields = new long[WORDS];
                     }
-                    if (!readShields(shields, section, min, max, cx << 4, cy << 4, cz << 4)) {
+                    if (!inspectSection(shields, section, min, max, cx << 4, cy << 4, cz << 4)) {
                         return null;
                     }
                 }
             }
         }
-        return shields == null ? CLEAR : new BlastSpace(shields);
+        return shields == null ? CLEAR : new BlastGeometry(shields);
     }
 
-    private static boolean readShields(
-            long[] shields,
+    private static boolean inspectSection(
+            @Nullable long[] shields,
             LevelChunkSection section,
             BlockPos min,
             BlockPos max,
@@ -98,7 +115,8 @@ public final class BlastSpace {
                     if (state.isAir()) {
                         continue;
                     }
-                    if (!state.is(Blocks.OBSIDIAN) && !state.is(Blocks.BEDROCK)) {
+                    if (shields == null
+                            || !(state.is(Blocks.OBSIDIAN) || state.is(Blocks.BEDROCK))) {
                         return false;
                     }
                     int cell = cell(x, y, z);

@@ -27,16 +27,35 @@ public final class VoxelCrossing {
         if (height >= 1 || Math.abs(movement.y) >= 1) {
             return false;
         }
-        // A piston moves a TNT-sized box along one axis. Keep diagonal sweeps on the old path
-        if (height >= 0.5 && !singleAxis(movement)) {
-            return false;
-        }
         double width = destination.getXsize();
         double depth = destination.getZsize();
         if (width >= 1 || depth >= 1) {
             return false;
         }
 
+        // For a single moving axis Vanilla breaks the two zero-axis ties at +X, -Y or +Z
+        if (movement.y == 0 && movement.z == 0) {
+            return clearAxis(destination.minX, destination.maxX, width, movement.x);
+        }
+        if (movement.x == 0 && movement.z == 0) {
+            return clearAxis(destination.minY, destination.maxY, -height, movement.y);
+        }
+        if (movement.x == 0 && movement.y == 0) {
+            return clearAxis(destination.minZ, destination.maxZ, depth, movement.z);
+        }
+        if (height >= 0.5) {
+            return false;
+        }
+        return clearDiagonal(destination, movement, width, height, depth);
+    }
+
+    private static boolean clearAxis(double min, double max, double signedSize, double movement) {
+        double start = Mth.lerp(0.5, min, max) + signedSize * 0.5 - movement;
+        return firstFaceBeyondEnd(start, movement, Math.abs(movement));
+    }
+
+    private static boolean clearDiagonal(
+            AABB destination, Vec3 movement, double width, double height, double depth) {
         double absX = Math.abs(movement.x);
         double absY = Math.abs(movement.y);
         double absZ = Math.abs(movement.z);
@@ -76,13 +95,6 @@ public final class VoxelCrossing {
         return firstFaceBeyondEnd(startX, movement.x, absX)
                 && firstFaceBeyondEnd(startY, movement.y, absY)
                 && firstFaceBeyondEnd(startZ, movement.z, absZ);
-    }
-
-    private static boolean singleAxis(Vec3 movement) {
-        if (movement.x != 0) {
-            return movement.y == 0 && movement.z == 0;
-        }
-        return movement.y == 0 || movement.z == 0;
     }
 
     private static boolean firstFaceBeyondEnd(double start, double movement, double magnitude) {

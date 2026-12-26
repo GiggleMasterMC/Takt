@@ -12,9 +12,11 @@ from benchmark_stress_extra import (
     wanted_extra_counts,
 )
 from benchmark_pack import Datapack
+from benchmark_tnt import create_tnt_pack
 
 
 SCENARIOS = (
+    "tnt",
     "fire",
     "flock",
     "drops",
@@ -291,6 +293,9 @@ def count_arrival(side: str, previous_side: str, x: int, dx: int) -> str:
 
 def create_stress_pack(pack: Path, scenario: str) -> None:
     datapack = Datapack(pack, "takt_stress", "Takt benchmark stress ground")
+    if scenario == "tnt":
+        create_tnt_pack(datapack)
+        return
     function = datapack.function
 
     moving = scenario == "moving-drops"
