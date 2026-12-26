@@ -1,0 +1,178 @@
+"""Exercise Gradle discovery in a disposable project without touching local runs"""
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+from tempfile import TemporaryDirectory
+import unittest
+from zipfile import ZipFile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGE = "io.github.smolblackhole.takt"
+GENERATE = ("processResources", "processGametestResources", "generateFeatureDocs")
+
+
+class GradleTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.root = Path(cls.enterClassContext(TemporaryDirectory(prefix="takt-build-")))
+        for name in ("gradle", "src"):
+            shutil.copytree(ROOT / name, cls.root / name)
+        for name in (
+            "build.gradle",
+            "settings.gradle",
+            "gradle.properties",
+            "gradlew",
+            "gradlew.bat",
+        ):
+            shutil.copy2(ROOT / name, cls.root)
+        (cls.root / "docs").mkdir()
+        shutil.copy2(ROOT / "docs/features.md", cls.root / "docs")
+
+    root: Path
+
+    def gradle(self, *args: str, error: str | None = None) -> str:
+        wrapper = self.root / ("gradlew.bat" if os.name == "nt" else "gradlew")
+        result = subprocess.run(
+            [wrapper, "--offline", "--no-build-cache", "--console=plain", *args],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=180,
+        )
+        output = result.stdout + result.stderr
+        if error is None:
+            self.assertEqual(result.returncode, 0, output)
+        else:
+            self.assertNotEqual(result.returncode, 0, output)
+            self.assertIn(error, output)
+        return output
+
+    def snapshot(self) -> dict[str, bytes]:
+        build = self.root / "build"
+        return {
+            path.relative_to(build).as_posix(): path.read_bytes()
+            for name in (
+                "generated/takt-registration",
+                "generated/takt-gametests",
+                "generated/feature-docs",
+                "resources/main",
+                "resources/gametest",
+            )
+            for path in (build / name).rglob("*")
+            if path.is_file()
+        }
+
+    def test_lithium_flag(self) -> None:
+        for flags, enabled in (
+            ((), False),
+            (("-PwithLithium",), True),
+            (("-PwithLithium=true",), True),
+            (("-PwithLithium=false",), False),
+        ):
+            with self.subTest(flags=flags):
+                tree = self.gradle(
+                    "dependencies",
+                    "--configuration",
+                    "gametestRuntimeClasspath",
+                    *flags,
+                )
+                self.assertEqual("maven.modrinth:lithium:" in tree, enabled)
+
+        self.gradle("gametestClasses", "-PwithLithium=invalid", error="withLithium")
+
+    def test_invalid_vmp(self) -> None:
+        self.gradle("gametestClasses", "-PvmpJar=missing.jar", error="vmpJar")
+        with ZipFile(self.root / "other.jar", "w") as archive:
+            archive.writestr("fabric.mod.json", '{"id": "other"}')
+        self.gradle("gametestClasses", "-PvmpJar=other.jar", error="vmpJar")
+
+    def test_feature_docs(self) -> None:
+        page = self.root / "docs/features.md"
+        original = page.read_bytes()
+        page.write_text("stale", encoding="utf-8")
+        self.gradle("checkFeatureDocs", error="docs/features.md is out of date")
+        self.gradle("updateFeatureDocs", "checkFeatureDocs")
+        self.assertEqual(page.read_bytes(), original.replace(b"\r\n", b"\n"))
+
+    def test_incremental_registration(self) -> None:
+        self.gradle("clean", *GENERATE, "checkFeatureDocs")
+        baseline = self.snapshot()
+        unchanged = self.gradle(*GENERATE)
+        for task in (
+            "generateTaktRegistration",
+            "generateGameTestRegistration",
+            "generateFeatureDocs",
+        ):
+            self.assertIn(f":{task} UP-TO-DATE", unchanged)
+        self.assertEqual(self.snapshot(), baseline)
+        main = self.root / "src/main/java" / PACKAGE.replace(".", "/")
+        feature = main / "features/discoverytest"
+        mixins = feature / "mixins"
+        mixins.mkdir(parents=True)
+        declaration = feature / "package-info.java"
+        mixin = mixins / "ProbeMixin.java"
+        test = self.root / "src/gametest/java/ProbeTests.java"
+        declaration.write_text(
+            f'@{PACKAGE}.config.MixinOption(description = "Probe")\npackage {PACKAGE}.features.discoverytest;\n',
+            encoding="utf-8",
+        )
+        mixin.write_text(
+            f"package {PACKAGE}.features.discoverytest.mixins;\n"
+            "@org.spongepowered.asm.mixin.Mixin(Object.class) class ProbeMixin {}\n",
+            encoding="utf-8",
+        )
+        test.write_text(
+            f"""package probe;
+import {PACKAGE}.api.TaktExtension;
+import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+
+public class ProbeTests implements TaktExtension {{
+    public void register(Registration registration) {{}}
+    @GameTest public void first(GameTestHelper helper) {{}}
+    @GameTest public void second(GameTestHelper helper) {{}}
+}}
+""",
+            encoding="utf-8",
+        )
+        self.gradle(*GENERATE)
+        added = self.snapshot()
+        self.assertIn("resources/main/takt.mixin.discoverytest.mixins.json", added)
+        self.assertIn(
+            b"mixin.discoverytest` (On by default)",
+            added["generated/feature-docs/features.md"],
+        )
+        entries = json.loads(added["resources/gametest/fabric.mod.json"])["entrypoints"]
+        self.assertEqual(entries["fabric-gametest"].count("probe.ProbeTests"), 1)
+        with self.subTest("test extension"):
+            self.assertEqual(entries["takt:extension"].count("probe.ProbeTests"), 1)
+
+        option = main / "config/MixinOption.java"
+        original = option.read_text(encoding="utf-8")
+        option.write_text(
+            original.replace("default true", "default false"), encoding="utf-8"
+        )
+        self.gradle(*GENERATE)
+        changed = self.snapshot()
+        with self.subTest("annotation default"):
+            self.assertIn(
+                b"mixin.discoverytest` (Off by default)",
+                changed["generated/feature-docs/features.md"],
+            )
+        self.gradle("clean", *GENERATE)
+        self.assertEqual(self.snapshot(), changed)
+
+        option.write_text(original, encoding="utf-8")
+        for path in (test, mixin, declaration):
+            path.unlink()
+        self.gradle(*GENERATE, "checkFeatureDocs")
+        self.assertEqual(self.snapshot(), baseline)
+
+
+if __name__ == "__main__":
+    unittest.main()

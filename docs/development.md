@@ -19,8 +19,12 @@ Gradle also runs GameTests and Spotless. Format Java with
 ./gradlew spotlessApply
 ```
 
-On Windows, use `./gradlew.bat` in PowerShell or Command Prompt. The build writes `build/libs/takt-<version>.jar` and
-`build/libs/takt-test-probe.jar`. Install only the server JAR on a regular server
+On Windows, use `./gradlew.bat` in PowerShell or Command Prompt. Install `build/libs/takt-<version>.jar` on your server.
+Keep `takt-test-probe.jar` and `takt-benchmark-probe.jar` in `build/libs/` for local tests
+
+After changing Gradle tasks, run `python scripts/check_gradle.py` with the dependencies cached locally.
+It adds, changes and removes declarations in a temporary project and compares clean and incremental output
+byte for byte. It also checks the integration flags and the published feature list
 
 ## Run GameTests
 
@@ -30,13 +34,13 @@ On Windows, use `./gradlew.bat` in PowerShell or Command Prompt. The build write
 ./gradlew runGameTest
 ```
 
-The default test server runs without Lithium or VMP. Use `-PwithLithium` to add Lithium and
-`-PvmpJar=/path/to/vmp.jar` to add a local VMP build. Pass both flags to check the integrations together
+The default test server runs without Lithium or VMP. Use `-PwithLithium` or `-PwithLithium=true` to load Lithium.
+`-PwithLithium=false` keeps it off. Add `-PvmpJar=/path/to/vmp.jar` for VMP. Gradle checks the mod ID before launch
 
 Add a public class under `src/gametest/java` with a public no-argument constructor and a public instance method
 annotated with `@GameTest`. Gradle scans compiled methods and lists each test class once under `fabric-gametest` in
-`build/generated/takt-gametests/fabric.mod.json`. The template at `src/gametest/templates/fabric.mod.json` declares the
-two test extensions separately
+`build/generated/takt-gametests/fabric.mod.json`. It also registers public test classes that directly implement
+`TaktExtension` under `takt:extension`. Both lists use fully qualified class names in alphabetical order
 
 The runner includes `minecraft:always_pass` in the total. For a list of individual results, pass
 `-Dfabric-api.gametest.report-file=/absolute/path/to/report.xml` to the test JVM

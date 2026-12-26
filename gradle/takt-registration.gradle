@@ -15,13 +15,18 @@ def featureKinds = [
 def packagePath = basePackage.replace('.', '/')
 def extensionInterface = packagePath + '/api/TaktExtension'
 def annotationPrefix = 'L' + packagePath + '/config/'
-def compiledClasses = sourceSets.main.output.classesDirs.asFileTree.matching {
-    include packagePath + '/**/*.class'
+def compiledClasses = { sourceSet ->
+    sourceSet.output.classesDirs.asFileTree.matching { include '**/*.class' }
 }
-def template = layout.projectDirectory.file('src/main/templates/fabric.mod.json')
-def resources = layout.buildDirectory.dir('generated/takt-registration')
+
+def writeJson = { File file, contents ->
+    Files.createDirectories(file.parentFile.toPath())
+    file.setText(JsonOutput.prettyPrint(JsonOutput.toJson(contents)) + '\n', 'UTF-8')
+}
+
 def modProperties = [
     version: project.version.toString(),
+    javaVersion: java.toolchain.languageVersion.get().asInt(),
     minecraftVersion: minecraftVersion,
     fabricLoaderVersion: fabricLoaderVersion,
 ]
@@ -36,6 +41,7 @@ def readClasses = { files ->
             file: file,
             name: model.thisClass().asInternalName().replace('/', '.'),
             model: model,
+            extension: model.interfaces().any { it.asInternalName() == extensionInterface },
             annotations: annotations?.annotations()?.collectEntries {
                 [(it.className().stringValue()): it.elements().collectEntries { element ->
                     [(element.name().stringValue()): element.value()]
@@ -43,10 +49,31 @@ def readClasses = { files ->
             } ?: [:],
         ]
     }.sort { it.name }
+}
 
+def validateExtension = { candidate ->
+    def model = candidate.model
+    def publicConstructor = model.methods().any {
+        it.methodName().stringValue() == '<init>' &&
+            it.methodType().stringValue() == '()V' &&
+            it.flags().has(AccessFlag.PUBLIC)
+    }
+    if (model.flags().has(AccessFlag.ABSTRACT) || !model.flags().has(AccessFlag.PUBLIC) || !publicConstructor) {
+        throw new GradleException(
+            "Takt extension ${candidate.name} must be a public concrete class with a public no-argument constructor"
+        )
+    }
+}
+
+def annotationDefault = { classes, String kind, String field ->
+    def type = classes.find { it.name == "${basePackage}.config.${kind}" }
+    def method = type.model.methods().find { it.methodName().stringValue() == field }
+    return method.findAttribute(Attributes.annotationDefault()).orElseThrow().defaultValue()
 }
 
 def discoverFeatures = { classes ->
+    def mixinDefault = annotationDefault(classes, 'MixinOption', 'enabledByDefault')
+    def noSettings = annotationDefault(classes, 'Rule', 'settings').classSymbol()
     def groups = [:]
     def owners = [:]
     classes.findAll { it.name.endsWith('.package-info') }.each { info ->
@@ -85,13 +112,17 @@ def discoverFeatures = { classes ->
             requiredMods.add(declaration.modId.stringValue())
             declaration.requires?.values()?.each { requiredMods.add(it.stringValue()) }
         }
+        def loader = declaration.settings?.classSymbol()
+        def enabled = kind == 'MixinOption'
+            ? (declaration.enabledByDefault ?: mixinDefault).booleanValue()
+            : kind == 'Integration'
         groups[namespace] = [
             id: id,
             description: declaration.description.stringValue(),
-            enabledByDefault: kind != 'Rule' &&
-                (!declaration.containsKey('enabledByDefault') || declaration.enabledByDefault.booleanValue()),
-            settingsLoader: declaration.settings?.classSymbol()?.descriptorString()
-                ?.replace('/', '.')?.replaceFirst(/^L(.*);$/, '$1'),
+            enabledByDefault: enabled,
+            settingsLoader: loader && loader != noSettings
+                ? loader.descriptorString()[1..-2].replace('/', '.')
+                : null,
             requiredMods: requiredMods,
             mixinPackage: namespace + '.mixins',
             mixins: [],
@@ -126,9 +157,7 @@ def mixinEntry = { groups, group, className ->
 def assignClasses = { classes, groups ->
     classes.each { candidate ->
         def isMixin = candidate.annotations.containsKey('Lorg/spongepowered/asm/mixin/Mixin;')
-        def model = candidate.model
-        def isExtension = model.interfaces().any { it.asInternalName() == extensionInterface }
-        if (!isMixin && !isExtension) {
+        if (!isMixin && !candidate.extension) {
             return
         }
         def owner = groups.keySet().find { candidate.name.startsWith(it + '.') }
@@ -142,44 +171,35 @@ def assignClasses = { classes, groups ->
             }
             group.mixins.add(mixinEntry(groups, group, candidate.name))
         }
-        if (isExtension) {
+        if (candidate.extension) {
             if (group == null) {
                 throw new GradleException(
                     "Takt extension ${candidate.name} " +
                         "needs a declared feature, integration or rule package"
                 )
             }
-            def publicConstructor = model.methods().any {
-                it.methodName().stringValue() == '<init>' &&
-                    it.methodType().stringValue() == '()V' &&
-                    it.flags().has(AccessFlag.PUBLIC)
-            }
-            if (model.flags().has(AccessFlag.ABSTRACT) ||
-                !model.flags().has(AccessFlag.PUBLIC) ||
-                !publicConstructor ||
-                candidate.name.startsWith(group.mixinPackage + '.')) {
-                throw new GradleException(
-                    "Takt extension ${candidate.name} must be a public concrete class " +
-                        "outside the mixins package with a public no-argument constructor"
-                )
+            validateExtension(candidate)
+            if (candidate.name.startsWith(group.mixinPackage + '.')) {
+                throw new GradleException("Takt extension ${candidate.name} belongs outside the mixins package")
             }
             group.extensions.add(candidate.name)
         }
     }
-
 }
 
+def resources = layout.buildDirectory.dir('generated/takt-registration')
 def generateTaktRegistration = tasks.register('generateTaktRegistration') {
-    dependsOn tasks.named('compileJava')
-    inputs.files(compiledClasses).withPathSensitivity(PathSensitivity.RELATIVE)
+    def classes = compiledClasses(sourceSets.main)
+    def template = layout.projectDirectory.file('src/main/templates/fabric.mod.json')
+    inputs.files(classes).withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.file(template).withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.properties(modProperties)
     outputs.dir(resources)
 
     doLast {
-        def classes = readClasses(compiledClasses.files)
-        def groups = discoverFeatures(classes)
-        assignClasses(classes, groups)
+        def candidates = readClasses(classes.files)
+        def groups = discoverFeatures(candidates)
+        assignClasses(candidates, groups)
         def features = groups.values().sort { it.id }
         def configurations = [:]
         features.findAll { !it.mixins.isEmpty() }.each { group ->
@@ -205,7 +225,7 @@ def generateTaktRegistration = tasks.register('generateTaktRegistration') {
         def directory = resources.get().asFile
         Files.createDirectories(directory.toPath())
         directory.eachFileMatch(~/takt(?:\..+)?\.mixins\.json/) { file ->
-            if (file.isFile()) {
+            if (file.isFile() && !configurations.containsKey(file.name)) {
                 Files.delete(file.toPath())
             }
         }
@@ -213,10 +233,7 @@ def generateTaktRegistration = tasks.register('generateTaktRegistration') {
             'fabric.mod.json': metadata,
             'takt-features.json': features,
         ] + configurations).each { name, contents ->
-            new File(directory, name).setText(
-                JsonOutput.prettyPrint(JsonOutput.toJson(contents)) + '\n',
-                'UTF-8'
-            )
+            writeJson(new File(directory, name), contents)
         }
     }
 }
@@ -225,68 +242,40 @@ tasks.named('processResources') {
     from(generateTaktRegistration)
 }
 
-def featureIndex = resources.map { it.file('takt-features.json') }
-def generatedDocs = layout.buildDirectory.file('generated/feature-docs/features.md')
-def publishedDocs = layout.projectDirectory.file('docs/features.md')
+def gameTests = sourceSets.gametest
+def generateGameTestRegistration = tasks.register('generateGameTestRegistration') {
+    def classes = compiledClasses(gameTests)
+    def template = layout.projectDirectory.file('src/gametest/templates/fabric.mod.json')
+    def descriptor = layout.buildDirectory.file('generated/takt-gametests/fabric.mod.json')
+    inputs.files(classes).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(template).withPathSensitivity(PathSensitivity.RELATIVE)
+    outputs.file(descriptor)
 
-def generateFeatureDocs = tasks.register('generateFeatureDocs') {
-    dependsOn generateTaktRegistration
-    inputs.file(featureIndex)
-    outputs.file(generatedDocs)
     doLast {
-        def features = new JsonSlurper().parse(featureIndex.get().asFile, 'UTF-8')
-        def lines = [
-            '# Takt features',
-            '',
-            'Parent: [Documentation index](README.md)',
-            '',
-            'Gradle generates this list from the package annotations. ' +
-                'Run `./gradlew updateFeatureDocs` after changing a feature',
-            '',
-            'Set the feature ID in `config/takt.properties` and restart. ' +
-                'Use `/takt status` to check what loaded',
-        ]
-        features.each { feature ->
-            def description = feature.description.readLines().join(' ')
-            def state = feature.enabledByDefault ? 'On' : 'Off'
-            lines.add('')
-            lines.add("- `${feature.id}` (${state} by default)")
-            lines.add("  ${description}")
-            if (feature.requiredMods) {
-                def targets = feature.mixins*.feature.findAll { it != feature.id }.unique().sort()
-                if (targets) {
-                    lines.add('  Adapts ' + targets.collect { "`${it}`" }.join(', '))
+        def tests = []
+        def extensions = []
+        for (def candidate : readClasses(classes.files)) {
+            if (candidate.extension) {
+                validateExtension(candidate)
+                extensions.add(candidate.name)
+            }
+            def hasTest = candidate.model.methods().any { method ->
+                def annotations = method.findAttribute(Attributes.runtimeVisibleAnnotations())
+                annotations.isPresent() && annotations.get().annotations().any {
+                    it.className().stringValue() == 'Lnet/fabricmc/fabric/api/gametest/v1/GameTest;'
                 }
-                def mods = feature.requiredMods.collect { "`${it}`" }.join(', ')
-                lines.add("  Requires ${mods}")
+            }
+            if (hasTest) {
+                tests.add(candidate.name)
             }
         }
-        def output = generatedDocs.get().asFile
-        Files.createDirectories(output.parentFile.toPath())
-        output.setText(lines.join('\n') + '\n', 'UTF-8')
+        def metadata = new JsonSlurper().parse(template.asFile, 'UTF-8')
+        metadata.entrypoints['takt:extension'] = extensions
+        metadata.entrypoints['fabric-gametest'] = tests
+        writeJson(descriptor.get().asFile, metadata)
     }
 }
 
-tasks.register('updateFeatureDocs', Copy) {
-    from(generateFeatureDocs)
-    into(publishedDocs.asFile.parentFile)
-}
-
-tasks.register('checkFeatureDocs') {
-    dependsOn generateFeatureDocs
-    inputs.file(generatedDocs)
-    doLast {
-        def page = publishedDocs.asFile
-        def expected = generatedDocs.get().asFile.getText('UTF-8')
-        if (!page.isFile() || page.getText('UTF-8').replace('\r\n', '\n') != expected) {
-            throw new GradleException(
-                'docs/features.md is out of date. ' +
-                    'Run ./gradlew updateFeatureDocs and review the diff'
-            )
-        }
-    }
-}
-
-tasks.named('check') {
-    dependsOn tasks.named('checkFeatureDocs')
+tasks.named(gameTests.processResourcesTaskName) {
+    from(generateGameTestRegistration)
 }
