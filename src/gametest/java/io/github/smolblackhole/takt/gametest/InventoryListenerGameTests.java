@@ -2,8 +2,12 @@ package io.github.smolblackhole.takt.gametest;
 
 import io.github.smolblackhole.takt.features.inventory.InventoryListeners;
 import java.io.IOException;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Predicate;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.advancements.AdvancementHolder;
 import net.minecraft.advancements.triggers.CriteriaTriggers;
 import net.minecraft.advancements.triggers.InventoryChangeTrigger.TriggerInstance;
 import net.minecraft.core.Holder;
@@ -17,35 +21,21 @@ import net.minecraft.world.item.Items;
 public final class InventoryListenerGameTests {
     @GameTest
     public void preserveAwardOrderAcrossResizesAndReplacements(GameTestHelper helper) {
-        var server = helper.getLevel().getServer();
-        var holder = server.getAdvancements().getAllAdvancements().iterator().next();
-        var listeners = new InventoryListeners();
-        var sword = new ItemStack(Items.IRON_SWORD).typeHolder();
+        var listeners = new ListenerFixture(helper);
         var direct = TriggerInstance.hasItems(Items.IRON_INGOT).triggerInstance();
         var multi = TriggerInstance.hasItems(Items.IRON_INGOT, Items.DIAMOND).triggerInstance();
         for (int i = 0; i < 128; i++) {
-            var key = new TriggerInstanceKey(holder, "criterion_" + i);
-            listeners.put(key, i % 4 == 0 ? multi : direct);
+            listeners.put("criterion_" + i, i % 4 == 0 ? multi : direct);
+            listeners.checkSwordOrder("After adding criterion_" + i, trigger -> trigger == multi);
         }
-        assertOrder(helper, listeners, sword, multi);
-        listeners.remove(new TriggerInstanceKey(holder, "criterion_4"));
-        listeners.put(new TriggerInstanceKey(holder, "criterion_5"), multi);
-        assertOrder(helper, listeners, sword, multi);
-        helper.succeed();
-    }
 
-    private static void assertOrder(
-            GameTestHelper helper,
-            InventoryListeners listeners,
-            Holder<Item> item,
-            TriggerInstance multi) {
-        var expected =
-                listeners.entrySet().stream().filter(entry -> entry.getValue() == multi).toList();
-        helper.assertTrue(
-                listeners.candidates(item).equals(listeners.entrySet()),
-                "First check uses vanilla order");
-        helper.assertTrue(
-                List.copyOf(listeners.candidates(item)).equals(expected), "Preserve vanilla order");
+        listeners.remove("criterion_4");
+        listeners.checkSwordOrder("After removing criterion_4", trigger -> trigger == multi);
+        listeners.put("criterion_5", multi);
+        listeners.checkSwordOrder("After replacing criterion_5", trigger -> trigger == multi);
+        listeners.put("criterion_5", direct);
+        listeners.checkSwordOrder("After restoring criterion_5", trigger -> trigger == multi);
+        helper.succeed();
     }
 
     @GameTest
@@ -78,29 +68,77 @@ public final class InventoryListenerGameTests {
 
     @GameTest
     public void retainGeneralChecksUntilTheLastDirectListenerIsRemoved(GameTestHelper helper) {
-        var advancements = helper.getLevel().getServer().getAdvancements();
-        var holder = advancements.getAllAdvancements().iterator().next();
-        var first = new TriggerInstanceKey(holder, "first");
-        var second = new TriggerInstanceKey(holder, "second");
-        var both = new TriggerInstanceKey(holder, "both");
-        var listeners = new InventoryListeners();
-        var sword = new ItemStack(Items.IRON_SWORD).typeHolder();
+        var listeners = new ListenerFixture(helper);
         var iron = TriggerInstance.hasItems(Items.IRON_INGOT).triggerInstance();
         var direct = TriggerInstance.hasItems(Items.IRON_SWORD).triggerInstance();
         var multi = TriggerInstance.hasItems(Items.IRON_INGOT, Items.DIAMOND).triggerInstance();
-        listeners.put(first, iron);
-        listeners.put(both, multi);
-        listeners.candidates(sword);
-        helper.assertTrue(listeners.candidates(sword).size() == 1, "Keep the multi-item check");
-        listeners.put(first, direct);
-        listeners.put(second, direct);
-        listeners.remove(first);
-        helper.assertTrue(listeners.candidates(sword).size() == 2, "Keep the second sword check");
-        listeners.put(second, iron);
-        listeners.candidates(sword);
-        helper.assertTrue(listeners.candidates(sword).size() == 1, "Drop the replaced sword check");
+
+        listeners.put("first", iron);
+        listeners.put("both", multi);
+        listeners.checkSwordOrder("No sword listener", trigger -> trigger == multi);
+
+        listeners.put("first", direct);
+        listeners.put("second", direct);
+        listeners.put("unrelated", iron);
+        listeners.checkSwordOrder("Two sword listeners", trigger -> true);
+        listeners.remove("first");
+        listeners.checkSwordOrder("One sword listener left", trigger -> true);
+        listeners.put("second", iron);
+        listeners.checkSwordOrder("Last sword listener replaced", trigger -> trigger == multi);
         listeners.clear();
-        helper.assertTrue(listeners.candidates(sword).isEmpty(), "Clear all checks on reload");
+        listeners.checkSwordOrder("Reload", trigger -> true);
         helper.succeed();
+    }
+
+    private static final class ListenerFixture {
+        private final GameTestHelper test;
+        private final AdvancementHolder holder;
+        private final Holder<Item> sword = new ItemStack(Items.IRON_SWORD).typeHolder();
+        private final Map<TriggerInstanceKey, TriggerInstance> vanilla = new HashMap<>();
+        private final InventoryListeners indexed = new InventoryListeners();
+
+        ListenerFixture(GameTestHelper test) {
+            this.test = test;
+            var advancements = test.getLevel().getServer().getAdvancements();
+            holder = advancements.getAllAdvancements().iterator().next();
+        }
+
+        void put(String criterion, TriggerInstance trigger) {
+            var key = new TriggerInstanceKey(holder, criterion);
+            vanilla.put(key, trigger);
+            indexed.put(key, trigger);
+        }
+
+        void remove(String criterion) {
+            var key = new TriggerInstanceKey(holder, criterion);
+            vanilla.remove(key);
+            indexed.remove(key);
+        }
+
+        void clear() {
+            vanilla.clear();
+            indexed.clear();
+        }
+
+        void checkSwordOrder(String change, Predicate<TriggerInstance> keep) {
+            var all = List.copyOf(vanilla.entrySet());
+            checkPass(change + " (first call)", all);
+            var expected = all.stream().filter(entry -> keep.test(entry.getValue())).toList();
+            checkPass(change + " (second call)", expected);
+        }
+
+        private void checkPass(
+                String stage, List<Map.Entry<TriggerInstanceKey, TriggerInstance>> expected) {
+            var actual = List.copyOf(indexed.candidates(sword));
+            test.assertValueEqual(actual.size(), expected.size(), stage + " listener count");
+            for (int i = 0; i < expected.size(); i++) {
+                var entry = actual.get(i);
+                var reference = expected.get(i);
+                test.assertValueEqual(entry.getKey(), reference.getKey(), stage + " listener " + i);
+                if (!reference.getValue().equals(entry.getValue())) {
+                    test.fail(stage + " wrong trigger for " + reference.getKey().criterion());
+                }
+            }
+        }
     }
 }
