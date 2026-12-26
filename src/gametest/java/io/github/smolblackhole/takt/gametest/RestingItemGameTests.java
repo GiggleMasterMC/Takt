@@ -1,6 +1,7 @@
 package io.github.smolblackhole.takt.gametest;
 
 import io.github.smolblackhole.takt.features.blockcontacts.RestingItemBlocks;
+import io.github.smolblackhole.takt.gametest.fixtures.PistonFixture;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -8,8 +9,6 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.piston.MovingPistonBlock;
-import net.minecraft.world.level.block.piston.PistonMovingBlockEntity;
 import net.minecraft.world.phys.Vec3;
 
 public final class RestingItemGameTests {
@@ -91,25 +90,19 @@ public final class RestingItemGameTests {
         var cell = IceChannel.interiorCell(helper);
         var drop = restOnFloor(helper, cell);
         var level = helper.getLevel();
-        var pos = helper.absolutePos(cell.east());
-        var state =
-                Blocks.MOVING_PISTON
-                        .defaultBlockState()
-                        .setValue(MovingPistonBlock.FACING, Direction.EAST);
-        var piston =
-                new PistonMovingBlockEntity(
-                        pos, state, Blocks.STONE.defaultBlockState(), Direction.EAST, true, false);
         var box = drop.getBoundingBox().deflate(1.0E-7);
         helper.assertTrue(level.noCollision(drop, box), "The cell starts clear");
-        level.setBlockAndUpdate(pos, state);
-        level.setBlockEntity(piston);
+        var piston =
+                PistonFixture.placeMovingPiston(
+                        helper, cell.east(), Blocks.STONE.defaultBlockState(), true);
         helper.assertTrue(!RestingItemBlocks.isClear(drop, box), "Moving shapes require a sweep");
         helper.assertTrue(
                 !level.noCollision(drop, box), "The moving stone occupies the drop's cell");
-        PistonMovingBlockEntity.tick(level, pos, state, piston);
-        PistonMovingBlockEntity.tick(level, pos, state, piston);
+        PistonFixture.advanceHalfBlock(helper, piston);
+        PistonFixture.advanceHalfBlock(helper, piston);
         helper.assertTrue(
-                level.getBlockState(pos).is(Blocks.MOVING_PISTON), "The piston is still moving");
+                helper.getBlockState(cell.east()).is(Blocks.MOVING_PISTON),
+                "The piston is still moving");
         helper.assertTrue(level.noCollision(drop, box), "The stone moved out of the original box");
         helper.succeed();
     }

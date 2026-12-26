@@ -66,7 +66,7 @@ public final class ExplosionVisibilityTests {
         try (var fixture = ExplosionFixture.inAir(helper)) {
             var cell = fixture.origin();
             var center = Vec3.atCenterOf(cell);
-            var target = new PrimedTnt(level, center.x + 3, center.y, center.z, null);
+            var target = fixture.charge(3, 0, 0);
             helper.assertTrue(
                     ExplosionVisibility.isFullyVisible(level, center, target.getBoundingBox()),
                     "Open air");

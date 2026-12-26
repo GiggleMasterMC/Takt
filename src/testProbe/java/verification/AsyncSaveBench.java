@@ -25,7 +25,6 @@ import java.util.stream.LongStream;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
-import net.minecraft.util.Util;
 
 /** Replays captured player NBT at one save per tick against the synchronous Takt writer */
 public final class AsyncSaveBench {
@@ -38,13 +37,9 @@ public final class AsyncSaveBench {
             ManagementFactory.getPlatformMXBean(ThreadMXBean.class);
 
     public static void main(String[] args) throws Exception {
-        Path root = Files.createDirectory(Path.of(args[0]));
-        var players = new ArrayList<CompoundTag>();
-        for (int i = 2; i < args.length; i++) {
-            players.add(NbtIo.readCompressed(Path.of(args[i]), NbtAccounter.create(INPUT_LIMIT)));
-        }
-        if (players.size() < 2) {
-            throw new IllegalArgumentException("Expected at least two player snapshots");
+        if (args.length < 4) {
+            throw new IllegalArgumentException(
+                    "Expected an output directory, AB or BA and at least two player snapshots");
         }
         boolean asyncFirst =
                 switch (args[1]) {
@@ -52,15 +47,21 @@ public final class AsyncSaveBench {
                     case "BA" -> true;
                     default -> throw new IllegalArgumentException("Run order must be AB or BA");
                 };
-        run(root, players, asyncFirst);
-        run(root, players, !asyncFirst);
-        verifyFiles(root, players);
-        verifyLateResult(Files.createDirectory(root.resolve("stalled")), players.getFirst());
+        var fixtures = new ArrayList<CompoundTag>();
+        for (int i = 2; i < args.length; i++) {
+            fixtures.add(NbtIo.readCompressed(Path.of(args[i]), NbtAccounter.create(INPUT_LIMIT)));
+        }
+        Path root = Files.createDirectory(Path.of(args[0]));
+        run(root, fixtures, asyncFirst);
+        run(root, fixtures, !asyncFirst);
+        verifyFiles(root, fixtures);
+        verifyLateResult(Files.createDirectory(root.resolve("stalled")), fixtures.getFirst());
         System.out.println(
                 "Verified matching current and previous NBT; late worker result discarded");
     }
 
-    private static void run(Path root, List<CompoundTag> players, boolean async) throws Exception {
+    private static void run(Path root, List<CompoundTag> fixtures, boolean async) throws Exception {
+        var players = fixtures.stream().map(CompoundTag::copy).toList();
         Path directory = Files.createDirectory(root.resolve(async ? "async" : "sync"));
         var os = ManagementFactory.getPlatformMXBean(OperatingSystemMXBean.class);
         try (var worker = Executors.newSingleThreadExecutor()) {
@@ -183,7 +184,8 @@ public final class AsyncSaveBench {
         private void saveSync(Save request) throws IOException {
             var tag = players.get(request.player());
             tag.putInt("XpLevel", request.cycle());
-            publish(request, path -> PlayerNbtWriter.write(tag, path));
+            SaveSnapshots.publish(directory, request.player(), tag, PlayerNbtWriter::write);
+            publications++;
         }
 
         private Pending expire(Pending pending) throws IOException {
@@ -200,31 +202,10 @@ public final class AsyncSaveBench {
                 saveSync(pending.request());
                 return null;
             }
-            publish(pending.request(), completed.bytes()::write);
+            SaveSnapshots.publish(
+                    directory, pending.request().player(), completed.bytes(), CompressedNbt::write);
+            publications++;
             return completed.job();
-        }
-
-        private void publish(Save request, Write write) throws IOException {
-            String name = "player-" + request.player() + ".dat";
-            Path temporary = Files.createTempFile(directory, "player-", ".dat");
-            boolean published = false;
-            try {
-                write.to(temporary);
-                published =
-                        Util.safeReplaceOrMoveFile(
-                                directory.resolve(name),
-                                temporary,
-                                directory.resolve(name + "_old"),
-                                false);
-                if (!published) {
-                    throw new IOException("Failed to publish " + name);
-                }
-                publications++;
-            } finally {
-                if (!published) {
-                    Files.deleteIfExists(temporary);
-                }
-            }
         }
     }
 
@@ -257,7 +238,7 @@ public final class AsyncSaveBench {
                 if (pending.output().isDone()) {
                     throw new AssertionError("Worker must still be stalled");
                 }
-                var publisher = new Publisher(directory, List.of(fixture));
+                var publisher = new Publisher(directory, List.of(fixture.copy()));
                 var expired = publisher.expire(pending);
                 release.countDown();
                 blocker.get(5, TimeUnit.SECONDS);
@@ -271,7 +252,9 @@ public final class AsyncSaveBench {
                         NbtIo.readCompressed(
                                 directory.resolve("player-0.dat"),
                                 NbtAccounter.create(INPUT_LIMIT));
-                if (!fixture.equals(saved) || saved.getIntOr("XpLevel", -1) != 2) {
+                var expected = fixture.copy();
+                expected.putInt("XpLevel", 2);
+                if (!expected.equals(saved)) {
                     throw new AssertionError("A late result changed a newer save");
                 }
             } finally {
@@ -365,11 +348,6 @@ public final class AsyncSaveBench {
 
     private record Measurement(
             List<Tick> ticks, Tick drain, List<Job> jobs, int publications, int misses) {}
-
-    @FunctionalInterface
-    private interface Write {
-        void to(Path file) throws IOException;
-    }
 
     private static final class CompressedNbt extends OutputStream {
         private final ByteBuffer buffer = ByteBuffer.allocate(COMPRESSED_LIMIT);

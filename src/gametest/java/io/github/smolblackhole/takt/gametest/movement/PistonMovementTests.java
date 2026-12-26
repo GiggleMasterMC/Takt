@@ -2,6 +2,7 @@ package io.github.smolblackhole.takt.gametest.movement;
 
 import io.github.smolblackhole.takt.features.pistonmovement.PistonMovement;
 import io.github.smolblackhole.takt.gametest.fixtures.PistonFixture;
+import io.github.smolblackhole.takt.gametest.fixtures.TestEntities;
 import java.util.ArrayList;
 import java.util.List;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
@@ -9,7 +10,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.item.PrimedTnt;
@@ -42,14 +42,14 @@ public final class PistonMovementTests {
     private static void checkPush(
             GameTestHelper helper, BlockState moved, boolean extending, double speed) {
         var cell = new BlockPos(2, 1, 2);
-        var near = PistonFixture.at(helper, cell).tnt();
-        var far = PistonFixture.at(helper, cell).tnt();
-        far.setPos(far.position().add(extending ? 0.25 : -0.25, 0, 0));
         var level = helper.getLevel();
-        try {
-            helper.assertTrue(
-                    level.addFreshEntity(near) && level.addFreshEntity(far), "Spawn both targets");
-            PistonFixture.moveHalfBlock(helper, cell, moved, extending);
+        try (var entities = new TestEntities(helper)) {
+            var near = entities.spawnTnt(cell);
+            var far = PistonFixture.at(helper, cell).tnt();
+            far.setPos(far.position().add(extending ? 0.25 : -0.25, 0, 0));
+            entities.spawn(far);
+            var piston = PistonFixture.placeMovingPiston(helper, cell, moved, extending);
+            PistonFixture.advanceHalfBlock(helper, piston);
             var pos = helper.absolutePos(cell);
             var shape = moved.getCollisionShape(level, pos).bounds();
             double edge =
@@ -61,9 +61,6 @@ public final class PistonMovementTests {
                         Math.abs(face - edge) < 1.0E-6, "Expected face " + edge + ", got " + face);
                 helper.assertValueEqual(tnt.getDeltaMovement().x, speed, "Horizontal velocity");
             }
-        } finally {
-            near.discard();
-            far.discard();
         }
         helper.succeed();
     }
@@ -99,37 +96,28 @@ public final class PistonMovementTests {
     public void tntLeavingTheSectionMakesRoomForABoat(GameTestHelper helper) {
         var cell = new BlockPos(2, 1, 2);
         var level = helper.getLevel();
-        var source = PistonFixture.at(helper, cell).tnt();
-        var other = PistonFixture.at(helper, cell).tnt();
-        var box = source.getBoundingBox();
-        try {
-            helper.assertTrue(
-                    level.addFreshEntity(source) && level.addFreshEntity(other), "Spawn TNT pair");
+        try (var entities = new TestEntities(helper)) {
+            var source = entities.spawnTnt(cell);
+            var other = entities.spawnTnt(cell);
+            var box = source.getBoundingBox();
             helper.assertTrue(
                     level.getEntityCollisions(source, box).isEmpty(), "TNT passes through TNT");
             helper.assertTrue(
                     level.getEntities(source, box).contains(other),
                     "Ordinary queries still find TNT");
             other.setPos(other.position().add(0, 16, 0));
-            var boat = helper.spawn(EntityTypes.OAK_BOAT, cell);
-            try {
-                helper.assertValueEqual(
-                        level.getEntityCollisions(source, box).size(),
-                        1,
-                        "Boat replaces the second TNT");
-                boat.setPos(other.position());
-                helper.assertTrue(
-                        level.getEntityCollisions(source, box).isEmpty(), "Boat left the section");
-                helper.assertValueEqual(
-                        level.getEntityCollisions(source, other.getBoundingBox()).size(),
-                        1,
-                        "Boat in the next section");
-            } finally {
-                boat.discard();
-            }
-        } finally {
-            source.discard();
-            other.discard();
+            var boat = entities.spawnBoat(cell);
+            helper.assertValueEqual(
+                    level.getEntityCollisions(source, box).size(),
+                    1,
+                    "Boat replaces the second TNT");
+            boat.setPos(other.position());
+            helper.assertTrue(
+                    level.getEntityCollisions(source, box).isEmpty(), "Boat left the section");
+            helper.assertValueEqual(
+                    level.getEntityCollisions(source, other.getBoundingBox()).size(),
+                    1,
+                    "Boat in the next section");
         }
         helper.succeed();
     }
@@ -138,15 +126,13 @@ public final class PistonMovementTests {
     public void mixedTntSectionTracksBoatsInSectionOrder(GameTestHelper helper) {
         var cell = new BlockPos(2, 1, 2);
         var level = helper.getLevel();
-        var stack = new ArrayList<PrimedTnt>();
-        var drop = helper.spawnItem(Items.NETHERRACK, Vec3.atBottomCenterOf(cell));
-        var first = helper.spawn(EntityTypes.OAK_BOAT, cell);
-        var second = helper.spawn(EntityTypes.OAK_BOAT, cell);
-        try {
+        try (var entities = new TestEntities(helper)) {
+            entities.dropNetherrack(cell);
+            var first = entities.spawnBoat(cell);
+            var second = entities.spawnBoat(cell);
+            var stack = new ArrayList<PrimedTnt>();
             for (int i = 0; i < 8; i++) {
-                var tnt = PistonFixture.at(helper, cell).tnt();
-                helper.assertTrue(level.addFreshEntity(tnt), "Spawn TNT stack");
-                stack.add(tnt);
+                stack.add(entities.spawnTnt(cell));
             }
             var source = stack.getFirst();
             var pos = source.position();
@@ -180,11 +166,6 @@ public final class PistonMovementTests {
                     level.getEntityCollisions(source, box).size(),
                     1,
                     "Boat still blocks after TNT leaves");
-        } finally {
-            stack.forEach(Entity::discard);
-            first.discard();
-            second.discard();
-            drop.discard();
         }
         helper.succeed();
     }
@@ -195,21 +176,21 @@ public final class PistonMovementTests {
         var source = PistonFixture.at(helper, cell).tnt();
         var level = helper.getLevel();
         var box = source.getBoundingBox();
-        var drop = helper.spawnItem(Items.NETHERRACK, Vec3.atBottomCenterOf(cell));
-        var solid =
-                new ItemEntity(
-                        level,
-                        source.getX(),
-                        source.getY(),
-                        source.getZ(),
-                        Items.STONE.getDefaultInstance()) {
-                    @Override
-                    public boolean canBeCollidedWith(Entity other) {
-                        return true;
-                    }
-                };
-        try {
-            helper.assertTrue(level.addFreshEntity(source), "Spawn TNT");
+        try (var entities = new TestEntities(helper)) {
+            var drop = entities.dropNetherrack(cell);
+            var solid =
+                    new ItemEntity(
+                            level,
+                            source.getX(),
+                            source.getY(),
+                            source.getZ(),
+                            Items.STONE.getDefaultInstance()) {
+                        @Override
+                        public boolean canBeCollidedWith(Entity other) {
+                            return true;
+                        }
+                    };
+            entities.spawn(source);
             helper.assertTrue(level.getEntityCollisions(source, box).isEmpty(), "Ordinary drop");
             drop.setPos(source.position().add(0, 16, 0));
             helper.assertTrue(
@@ -218,7 +199,7 @@ public final class PistonMovementTests {
             helper.assertTrue(
                     level.getEntities(source, box).contains(drop),
                     "Ordinary lookup finds the returning drop");
-            helper.assertTrue(level.addFreshEntity(solid), "Spawn a solid item subclass");
+            entities.spawn(solid);
             var hits = level.getEntityCollisions(source, box);
             helper.assertValueEqual(hits.size(), 1, "Only the solid item blocks TNT");
             helper.assertValueEqual(
@@ -226,10 +207,6 @@ public final class PistonMovementTests {
             solid.discard();
             helper.assertTrue(
                     level.getEntityCollisions(source, box).isEmpty(), "Solid item removed");
-        } finally {
-            source.discard();
-            solid.discard();
-            drop.discard();
         }
         helper.succeed();
     }
@@ -245,14 +222,12 @@ public final class PistonMovementTests {
                         return true;
                     }
                 };
-        try {
-            helper.assertTrue(level.addFreshEntity(solid), "Spawn solid TNT");
+        try (var entities = new TestEntities(helper)) {
+            entities.spawn(solid);
             helper.assertValueEqual(
                     level.getEntityCollisions(source, source.getBoundingBox()).size(),
                     1,
                     "Solid TNT subclass");
-        } finally {
-            solid.discard();
         }
         helper.succeed();
     }
@@ -263,8 +238,8 @@ public final class PistonMovementTests {
         helper.setBlock(cell.north(), Blocks.OBSIDIAN);
         var tnt = PistonFixture.at(helper, cell).tnt();
         tnt.setPos(tnt.position().add(0, 0, 0.2));
-        var boat = helper.spawn(EntityTypes.OAK_BOAT, cell);
-        try {
+        try (var entities = new TestEntities(helper)) {
+            var boat = entities.spawnBoat(cell);
             double face = tnt.getBoundingBox().minZ - 0.125;
             boat.setPos(tnt.getX(), tnt.getY(), face - boat.getBbWidth() * 0.5);
             tnt.move(MoverType.PISTON, new Vec3(0, 0, -0.5));
@@ -272,8 +247,6 @@ public final class PistonMovementTests {
             helper.assertTrue(
                     Math.abs(tnt.getBoundingBox().minZ - face) < 1e-6,
                     "TNT must stop at the boat before the block");
-        } finally {
-            boat.discard();
         }
         helper.succeed();
     }

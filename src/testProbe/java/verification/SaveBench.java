@@ -12,7 +12,6 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
-import net.minecraft.util.Util;
 
 public final class SaveBench {
 
@@ -21,12 +20,16 @@ public final class SaveBench {
     private static final int ROUNDS = 40;
 
     public static void main(String[] args) throws IOException {
-        Path root = Files.createDirectory(Path.of(args[0]));
+        if (args.length != 2) {
+            throw new IllegalArgumentException(
+                    "Expected an output directory and a player snapshot");
+        }
         Path snapshot = Path.of(args[1]);
         CompoundTag player = NbtIo.readCompressed(snapshot, NbtAccounter.unlimitedHeap());
+        Path root = Files.createDirectory(Path.of(args[0]));
 
         CompoundTag[] raw = new CompoundTag[PLAYERS];
-        Arrays.setAll(raw, i -> player.copy());
+        Arrays.fill(raw, player);
         bench(root, "unmodified-player", raw);
         bench(root, "small", players(player, new int[PLAYERS]));
         bench(
@@ -54,16 +57,19 @@ public final class SaveBench {
         Path patched = Files.createDirectories(root.resolve(scenario + "-patched"));
         double[] baseMs = new double[ROUNDS];
         double[] patchMs = new double[ROUNDS];
+        // Both writers can produce identical bytes after the same unintended mutation
+        var basePlayers = copyPlayers(fixtures);
+        var patchPlayers = copyPlayers(fixtures);
 
         for (int round = -WARMUP_ROUNDS; round < ROUNDS; round++) {
             double base;
             double patch;
             if ((round & 1) == 0) {
-                base = saveAll(vanilla, fixtures, round, NbtIo::writeCompressed);
-                patch = saveAll(patched, fixtures, round, PlayerNbtWriter::write);
+                base = saveAll(vanilla, basePlayers, round, NbtIo::writeCompressed);
+                patch = saveAll(patched, patchPlayers, round, PlayerNbtWriter::write);
             } else {
-                patch = saveAll(patched, fixtures, round, PlayerNbtWriter::write);
-                base = saveAll(vanilla, fixtures, round, NbtIo::writeCompressed);
+                patch = saveAll(patched, patchPlayers, round, PlayerNbtWriter::write);
+                base = saveAll(vanilla, basePlayers, round, NbtIo::writeCompressed);
             }
             if (round >= 0) {
                 baseMs[round] = base;
@@ -74,12 +80,12 @@ public final class SaveBench {
         long min = Long.MAX_VALUE;
         long max = 0;
         for (int index = 0; index < PLAYERS; index++) {
-            String name = "player-" + index;
-            Path base = vanilla.resolve(name + ".dat");
+            Path base = vanilla.resolve(SaveSnapshots.fileName(index));
             SaveSnapshots.verifyPair(
                     vanilla, patched, index, fixtures[index], ROUNDS - 1, Long.MAX_VALUE);
-            min = Math.min(min, Files.size(base));
-            max = Math.max(max, Files.size(base));
+            long size = Files.size(base);
+            min = Math.min(min, size);
+            max = Math.max(max, size);
         }
 
         Arrays.sort(baseMs);
@@ -96,6 +102,10 @@ public final class SaveBench {
                 percentile(baseMs, 0.95),
                 percentile(patchMs, 0.5),
                 percentile(patchMs, 0.95));
+    }
+
+    private static CompoundTag[] copyPlayers(CompoundTag[] fixtures) {
+        return Arrays.stream(fixtures).map(CompoundTag::copy).toArray(CompoundTag[]::new);
     }
 
     private static CompoundTag[] players(CompoundTag template, int[] payloadSizes) {
@@ -129,37 +139,21 @@ public final class SaveBench {
         return players;
     }
 
-    private static double saveAll(Path directory, CompoundTag[] players, int round, Save save)
+    private static double saveAll(
+            Path directory,
+            CompoundTag[] players,
+            int round,
+            SaveSnapshots.Writer<CompoundTag> writer)
             throws IOException {
         long start = System.nanoTime();
         for (int index = 0; index < players.length; index++) {
-            String name = "player-" + index;
-            Path temporary = Files.createTempFile(directory, name, ".dat");
             players[index].putInt("XpLevel", round);
-            try {
-                save.write(players[index], temporary);
-                if (!Util.safeReplaceOrMoveFile(
-                        directory.resolve(name + ".dat"),
-                        temporary,
-                        directory.resolve(name + ".dat_old"),
-                        false)) {
-                    throw new IOException("Failed to publish " + name);
-                }
-            } catch (IOException failure) {
-                Files.deleteIfExists(temporary);
-                throw failure;
-            }
+            SaveSnapshots.publish(directory, index, players[index], writer);
         }
         return (System.nanoTime() - start) / 1_000_000.0;
     }
 
     private static double percentile(double[] sorted, double percentile) {
         return sorted[(int) Math.ceil(sorted.length * percentile) - 1];
-    }
-
-    @FunctionalInterface
-    private interface Save {
-
-        void write(CompoundTag data, Path file) throws IOException;
     }
 }

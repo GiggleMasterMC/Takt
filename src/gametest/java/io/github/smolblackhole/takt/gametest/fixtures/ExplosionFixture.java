@@ -1,8 +1,6 @@
 package io.github.smolblackhole.takt.gametest.fixtures;
 
-import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -19,10 +17,11 @@ public final class ExplosionFixture implements AutoCloseable {
     private final ServerLevel level;
     private final BlockPos origin;
     private final Map<BlockPos, BlockState> originals = new HashMap<>();
-    private final List<Entity> targets = new ArrayList<>();
+    private final TestEntities targets;
 
     private ExplosionFixture(GameTestHelper helper, BlockPos origin) {
         this.level = helper.getLevel();
+        this.targets = new TestEntities(helper);
         this.origin = origin;
     }
 
@@ -52,17 +51,11 @@ public final class ExplosionFixture implements AutoCloseable {
 
     public PrimedTnt charge(double x, double y, double z) {
         var pos = Vec3.atCenterOf(origin).add(x, y, z);
-        var tnt = new PrimedTnt(level, pos.x, pos.y, pos.z, null);
-        tnt.setDeltaMovement(Vec3.ZERO);
-        return tnt;
+        return TestEntities.stationaryTnt(level, pos);
     }
 
     public <T extends Entity> T spawn(T target) {
-        if (!level.addFreshEntity(target)) {
-            throw new IllegalStateException("Could not spawn " + target.getType());
-        }
-        targets.add(target);
-        return target;
+        return targets.spawn(target);
     }
 
     public void explode(PrimedTnt source, Explosion.BlockInteraction interaction) {
@@ -72,7 +65,7 @@ public final class ExplosionFixture implements AutoCloseable {
 
     @Override
     public void close() {
-        targets.forEach(Entity::discard);
+        targets.close();
         originals.forEach(level::setBlockAndUpdate);
     }
 }

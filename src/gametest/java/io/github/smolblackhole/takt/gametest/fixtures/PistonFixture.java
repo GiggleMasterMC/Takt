@@ -16,16 +16,14 @@ public record PistonFixture(Vec3 start, PrimedTnt tnt) {
 
     public static PistonFixture at(GameTestHelper helper, BlockPos cell) {
         var start = Vec3.atBottomCenterOf(helper.absolutePos(cell));
-        var tnt = new PrimedTnt(helper.getLevel(), start.x, start.y, start.z, null);
-        tnt.setDeltaMovement(Vec3.ZERO);
-        return new PistonFixture(start, tnt);
+        return new PistonFixture(start, TestEntities.stationaryTnt(helper.getLevel(), start));
     }
 
     public void push() {
         tnt.move(MoverType.PISTON, PUSH);
     }
 
-    public static void moveHalfBlock(
+    public static PistonMovingBlockEntity placeMovingPiston(
             GameTestHelper helper, BlockPos cell, BlockState moved, boolean extending) {
         var level = helper.getLevel();
         var pos = helper.absolutePos(cell);
@@ -37,6 +35,11 @@ public record PistonFixture(Vec3 start, PrimedTnt tnt) {
                 new PistonMovingBlockEntity(pos, state, moved, Direction.EAST, extending, false);
         level.setBlockAndUpdate(pos, state);
         level.setBlockEntity(piston);
-        PistonMovingBlockEntity.tick(level, pos, state, piston);
+        return piston;
+    }
+
+    public static void advanceHalfBlock(GameTestHelper helper, PistonMovingBlockEntity piston) {
+        PistonMovingBlockEntity.tick(
+                helper.getLevel(), piston.getBlockPos(), piston.getBlockState(), piston);
     }
 }

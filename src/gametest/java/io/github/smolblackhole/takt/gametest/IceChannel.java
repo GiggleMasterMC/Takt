@@ -2,6 +2,7 @@ package io.github.smolblackhole.takt.gametest;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -9,8 +10,26 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 
-final class IceChannel {
-    private IceChannel() {}
+record IceChannel(GameTestHelper test, BlockPos source, BlockPos end) {
+    static IceChannel straight(GameTestHelper test, BlockPos source, int length) {
+        var end = source.east(length);
+        buildEastbound(test, source, end.getX(), Blocks.STONE);
+        test.setBlock(source.north(), Blocks.STONE);
+        return new IceChannel(test, source, end);
+    }
+
+    void fill() {
+        test.setBlock(source, Blocks.WATER);
+    }
+
+    boolean waterReachedEnd() {
+        return test.getBlockState(end).getFluidState().is(FluidTags.WATER);
+    }
+
+    ItemEntity releaseNetherrack(int count) {
+        var start = Vec3.atLowerCornerOf(source).add(0.75, 0.125, 0.5);
+        return dropNetherrack(test, start, count);
+    }
 
     static BlockPos interiorCell(GameTestHelper helper) {
         var origin = helper.absolutePos(BlockPos.ZERO);
