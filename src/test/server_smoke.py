@@ -2,16 +2,43 @@
 
 import argparse
 import re
+from collections.abc import Generator
+from contextlib import contextmanager
+from enum import Enum
 from pathlib import Path
-from typing import cast
+from typing import NamedTuple
 from uuid import uuid4
 
 from smoke_login import login
 from smoke_player import SmokePlayer, player_data
-from smoke_server import Console, prepare, smoke_server
+from smoke_server import DEFAULT_OUTPUT, Console, SmokeFixture, smoke_server
 
 
-def check(directory: Path, test_failure: bool) -> None:
+class PlayerSave(NamedTuple):
+    tick: int
+    name: str
+    level: int
+
+
+class AutosaveTiming(NamedTuple):
+    deadline: float
+    deadline_nbt: float
+    chunks: float
+    other: float
+    early: float
+    early_nbt: float
+
+
+@contextmanager
+def force_write_failure(marker: Path) -> Generator[None]:
+    marker.touch(exist_ok=False)
+    try:
+        yield
+    finally:
+        marker.unlink(missing_ok=True)
+
+
+def check_save_rotation(directory: Path, test_failure: bool) -> None:
     player = SmokePlayer("AutosaveCheck")
     failure_marker = directory / "FAIL_PLAYER_FORCE"
     with smoke_server(directory, "first-start.log") as server:
@@ -34,8 +61,7 @@ def check(directory: Path, test_failure: bool) -> None:
         )
 
         if test_failure:
-            failure_marker.touch(exist_ok=False)
-            try:
+            with force_write_failure(failure_marker):
                 player.set_level(server, 15)
                 server.command(
                     "save-all", f"Failed to save player data for {player.name}"
@@ -47,8 +73,6 @@ def check(directory: Path, test_failure: bool) -> None:
                     "FORCED_IO_FAILURE_OK save and backup unchanged, temporary file removed",
                     flush=True,
                 )
-            finally:
-                failure_marker.unlink(missing_ok=True)
 
         player.set_level(server, 17)
     player.assert_saved(directory, 17)
@@ -66,6 +90,31 @@ def assert_no_temporary_save(current: Path) -> None:
     assert not leftovers, f"Temporary player files left after failed write: {leftovers}"
 
 
+def check_early_retry(
+    server: Console, directory: Path, players: list[SmokePlayer]
+) -> AutosaveTiming:
+    retrying = players[0]
+    current = retrying.save_file(directory)
+    previous = player_data(current)
+    retrying.set_level(server, 18)
+    retry_marker = directory / "FAIL_NEXT_PLAYER_FORCE"
+    with force_write_failure(retry_marker):
+        deadline, saves = run_autosave(server, directory, 10)
+        retry_ticks = [save.tick for save in saves if save.name == retrying.name]
+        assert retry_ticks == [deadline - len(players), deadline], saves
+        assert not retry_marker.exists()
+        retrying.assert_saved(directory, 18)
+        assert player_data(current.with_suffix(".dat_old")) == previous
+        assert_no_temporary_save(current)
+        timing = read_autosave_timing(server)
+        assert timing.deadline_nbt > 0 and timing.early_nbt > 0, timing
+        print(
+            "EARLY_SAVE_RETRY_OK failed early write persisted by the deadline",
+            flush=True,
+        )
+        return timing
+
+
 def check_staggered(directory: Path, expect_staggered: bool) -> None:
     prefix = f"Save{uuid4().hex[:8]}"
     players = [SmokePlayer(f"{prefix}{letter}") for letter in "ABCDEF"]
@@ -76,8 +125,8 @@ def check_staggered(directory: Path, expect_staggered: bool) -> None:
             player.set_level(server, index + 7)
 
         deadline, saves = run_autosave(server, directory, 10)
-        assert sorted(name for _, name, _ in saves) == expected_names, saves
-        ticks = sorted(tick for tick, _, _ in saves)
+        assert sorted(save.name for save in saves) == expected_names, saves
+        ticks = sorted(save.tick for save in saves)
         expected_ticks = (
             list(range(deadline - len(players), deadline))
             if expect_staggered
@@ -90,54 +139,35 @@ def check_staggered(directory: Path, expect_staggered: bool) -> None:
             f"AUTOSAVE_OK {len(players)} players saved on ticks {ticks}, world autosave tick {deadline}",
             flush=True,
         )
-        timing: tuple[float, ...] = ()
+        timing: AutosaveTiming | None = None
         if expect_staggered:
             timing = read_autosave_timing(server)
-            assert timing[1] == 0 and timing[4] >= timing[5] > 0, timing
+            assert timing.deadline_nbt == 0, timing
+            assert timing.early >= timing.early_nbt > 0, timing
 
         # A shortened countdown leaves no lead time and exercises the deadline fallback
         deadline, saves = run_autosave(server, directory, 1)
-        assert sorted(name for _, name, _ in saves) == expected_names, saves
-        assert all(tick == deadline for tick, _, _ in saves), saves
+        assert sorted(save.name for save in saves) == expected_names, saves
+        assert all(save.tick == deadline for save in saves), saves
         print("FALLBACK_OK all players saved at the shortened deadline", flush=True)
         if expect_staggered:
             timing = read_autosave_timing(server)
-            assert timing[1] > 0 and timing[4:] == (0, 0), timing
+            assert timing.deadline_nbt > 0, timing
+            assert timing.early == timing.early_nbt == 0, timing
             print(
                 "AUTOSAVE_PHASES_OK early and deadline work accounted separately",
                 flush=True,
             )
 
-            retrying = players[0]
-            current = retrying.save_file(directory)
-            previous = player_data(current)
-            retrying.set_level(server, 18)
-            retry_marker = directory / "FAIL_NEXT_PLAYER_FORCE"
-            retry_marker.touch(exist_ok=False)
-            try:
-                deadline, saves = run_autosave(server, directory, 10)
-                retry_ticks = [tick for tick, name, _ in saves if name == retrying.name]
-                assert retry_ticks == [deadline - len(players), deadline], saves
-                assert not retry_marker.exists()
-                retrying.assert_saved(directory, 18)
-                assert player_data(current.with_suffix(".dat_old")) == previous
-                assert_no_temporary_save(current)
-                timing = read_autosave_timing(server)
-                assert timing[1] > 0 and timing[5] > 0, timing
-                print(
-                    "EARLY_SAVE_RETRY_OK failed early write persisted by the deadline",
-                    flush=True,
-                )
-            finally:
-                retry_marker.unlink(missing_ok=True)
+            timing = check_early_retry(server, directory, players)
 
         for index, player in enumerate(players):
             player.set_level(server, index + 20)
-        start = len(server.log.read_text(encoding="utf-8"))
+        start = server.log_position()
         server.command("save-all flush", "Saved the game")
         saves = read_saves(server, start)
-        assert sorted(name for _, name, _ in saves) == expected_names, saves
-        assert len({tick for tick, _, _ in saves}) == 1, saves
+        assert sorted(save.name for save in saves) == expected_names, saves
+        assert len({save.tick for save in saves}) == 1, saves
         for index, player in enumerate(players):
             player.assert_saved(directory, index + 20)
         if expect_staggered:
@@ -168,17 +198,17 @@ def check_staggered(directory: Path, expect_staggered: bool) -> None:
         )
 
 
-def read_saves(server: Console, start: int) -> list[tuple[int, str, int]]:
-    log = server.log.read_text(encoding="utf-8")[start:]
+def read_saves(server: Console, start: int) -> list[PlayerSave]:
+    log = server.read_log(start)
     return [
-        (int(tick), name, int(xp))
+        PlayerSave(int(tick), name, int(xp))
         for tick, name, xp in re.findall(
             r"AUTOSAVE_TEST_PLAYER tick=(\d+) name=(\w+) xp=(\d+)", log
         )
     ]
 
 
-def read_autosave_timing(server: Console) -> tuple[float, ...]:
+def read_autosave_timing(server: Console) -> AutosaveTiming:
     line = server.command("takt status", "Last autosave:").string
     match = re.search(
         r"deadline ([\d.]+) ms \(player NBT ([\d.]+) ms, chunk saves ([\d.]+) ms, "
@@ -186,7 +216,7 @@ def read_autosave_timing(server: Console) -> tuple[float, ...]:
         line,
     )
     assert match, line
-    milliseconds = tuple(map(float, match.groups()))
+    milliseconds = AutosaveTiming(*map(float, match.groups()))
     deadline, nbt, chunks, other, *_ = milliseconds
     assert deadline > 0 and chunks > 0 and other > 0, line
     assert abs(deadline - nbt - chunks - other) <= 0.021, line
@@ -195,9 +225,8 @@ def read_autosave_timing(server: Console) -> tuple[float, ...]:
 
 def run_autosave(
     server: Console, directory: Path, remaining: int
-) -> tuple[int, list[tuple[int, str, int]]]:
-    log = server.log
-    start = len(log.read_text(encoding="utf-8"))
+) -> tuple[int, list[PlayerSave]]:
+    start = server.log_position()
     request = directory / "ARM_TEST_AUTOSAVE"
     staged = request.with_suffix(".pending")
     try:
@@ -214,11 +243,11 @@ def check_registration(
     directory: Path, expect_spark: bool, expect_autosave: bool, expect_diagnostics: bool
 ) -> None:
     with smoke_server(directory, "registration.log") as server:
-        before = len(server.log.read_text(encoding="utf-8"))
+        before = server.log_position()
         server.command("takt status", r"Takt features \|")
         server.send("takt sample status")
         server.command("takt extensions takt_test probe", "Takt test command active")
-        output = server.log.read_text(encoding="utf-8")[before:]
+        output = server.read_log(before)
 
         spark_state = "on (default)" if expect_spark else "off (missing spark)"
         autosave_state = "on (default)" if expect_autosave else "off (config)"
@@ -242,7 +271,7 @@ def check_registration(
         )
 
 
-def check_carpet(source: Path) -> None:
+def check_carpet(fixture: SmokeFixture) -> None:
     cases = (
         ("with-carpet", ("spark",), (), "on (default)"),
         ("no-carpet", ("spark", "carpet"), (), "off (missing carpet)"),
@@ -255,8 +284,8 @@ def check_carpet(source: Path) -> None:
         ("disabled", ("spark",), ("integration.carpet=false",), "off (config)"),
     )
     for name, omit, settings, expected in cases:
-        directory = prepare(
-            source, name, omit=omit, settings=settings, login=name == "with-carpet"
+        directory = fixture.prepare(
+            name, omit=omit, settings=settings, login=name == "with-carpet"
         )
         with smoke_server(directory, "carpet.log") as server:
             status = server.command(
@@ -273,8 +302,8 @@ def check_carpet(source: Path) -> None:
         print(f"CARPET_OK {name} {expected}", flush=True)
 
 
-def check_config(source: Path) -> None:
-    directory = prepare(source, "config", omit=("spark",))
+def check_config(fixture: SmokeFixture) -> None:
+    directory = fixture.prepare("config")
     path = directory / "config/takt.properties"
     path.parent.mkdir()
     original = b"# Local settings\r\n# mixin.spawning=true\r\ncustom=keep\r\nmixin.autosave=flase"
@@ -284,7 +313,7 @@ def check_config(source: Path) -> None:
         assert initial.startswith(original + b"\n")
         assert initial.count(b"# mixin.spawning=") == 1
         assert b"# integration.carpet=true" in initial
-        log = server.log.read_text(encoding="utf-8")
+        log = server.read_log()
         assert "Disabling mixin.autosave because its value 'flase' is invalid" in log
         server.send("takt status inactive")
         server.wait_for("mixin.autosave=off (invalid value)")
@@ -295,14 +324,14 @@ def check_config(source: Path) -> None:
 
         updated = initial.replace(b"flase", b"true")
         path.write_bytes(updated)
-        before = len(server.log.read_text(encoding="utf-8"))
+        before = server.log_position()
         server.send("takt config check")
         server.wait_for("Takt next restart")
         server.wait_for("mixin.autosave off -> on (config)")
         server.send("takt status mixin.autosave")
         server.wait_for("mixin.autosave=off (invalid value)")
         server.wait_for("Spread periodic player saves")
-        output = server.log.read_text(encoding="utf-8")[before:]
+        output = server.read_log(before)
         assert "integration.spark" not in output and "mixin.spawning" not in output, (
             output
         )
@@ -343,80 +372,100 @@ def check_config(source: Path) -> None:
     )
 
 
-def main() -> None:
+class Scenario(Enum):
+    SAVE = "save"
+    ALL = "all"
+    CARPET = "carpet"
+    CONFIG = "config"
+    REGISTRATION = "registration"
+    STAGGERED = "staggered"
+    VANILLA = "vanilla-periodic"
+    FORCE_FAILURE = "force-failure"
+
+
+class Arguments(argparse.Namespace):
+    source: Path
+    output: Path
+    scenario: Scenario
+    with_spark: bool
+    without_autosave: bool
+    without_diagnostics: bool
+
+
+def parse_arguments() -> Arguments:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "source",
         type=Path,
         help="Local Fabric server with the Takt and test probe JARs",
     )
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=DEFAULT_OUTPUT,
+        help="Parent directory for disposable servers",
+    )
     modes = parser.add_mutually_exclusive_group()
-    for mode in (
-        "all",
-        "carpet",
-        "config",
-        "registration",
-        "staggered",
-        "vanilla-periodic",
-        "force-failure",
-    ):
-        modes.add_argument(f"--{mode}", action="store_true")
+    parser.set_defaults(scenario=Scenario.SAVE)
+    for scenario in Scenario:
+        if scenario != Scenario.SAVE:
+            modes.add_argument(
+                f"--{scenario.value}",
+                dest="scenario",
+                action="store_const",
+                const=scenario,
+            )
     parser.add_argument("--with-spark", action="store_true")
     parser.add_argument("--without-autosave", action="store_true")
     parser.add_argument("--without-diagnostics", action="store_true")
-    args = parser.parse_args()
-    source = cast(Path, args.source).resolve(strict=True)
-    if (args.with_spark or args.without_autosave or args.without_diagnostics) and not (
-        args.registration or args.all
-    ):
+    args = parser.parse_args(namespace=Arguments())
+    registration = args.with_spark or args.without_autosave or args.without_diagnostics
+    if registration and args.scenario not in (Scenario.REGISTRATION, Scenario.ALL):
         parser.error("Registration options require --registration or --all")
-    if args.all or args.carpet:
-        check_carpet(source)
-    if args.all or args.config:
-        check_config(source)
-    if args.all or args.registration:
-        settings: list[str] = []
-        if args.without_autosave:
-            settings.append("mixin.autosave=false")
-        if args.without_diagnostics:
-            settings.append("mixin.diagnostics=false")
-        directory = prepare(
-            source,
-            "registration",
-            omit=() if args.with_spark else ("spark",),
-            settings=tuple(settings),
+    return args
+
+
+def run_registration(fixture: SmokeFixture, args: Arguments) -> None:
+    settings: list[str] = []
+    if args.without_autosave:
+        settings.append("mixin.autosave=false")
+    if args.without_diagnostics:
+        settings.append("mixin.diagnostics=false")
+    directory = fixture.prepare("registration", omit=(), settings=tuple(settings))
+    check_registration(
+        directory,
+        expect_spark=args.with_spark,
+        expect_autosave=not args.without_autosave,
+        expect_diagnostics=not args.without_diagnostics,
+    )
+    if args.scenario == Scenario.ALL and not args.without_diagnostics:
+        disabled = fixture.prepare(
+            "no-diagnostics", settings=("mixin.diagnostics=false",)
         )
         check_registration(
-            directory,
-            args.with_spark,
-            not args.without_autosave,
-            not args.without_diagnostics,
+            disabled, expect_spark=False, expect_autosave=True, expect_diagnostics=False
         )
-        if args.all and not args.without_diagnostics:
-            disabled = prepare(
-                source,
-                "no-diagnostics",
-                omit=("spark",),
-                settings=("mixin.diagnostics=false",),
-            )
-            check_registration(disabled, False, True, False)
-    if args.all or args.staggered:
-        check_staggered(prepare(source, "staggered", omit=("spark",)), True)
-    if args.all or args.vanilla_periodic:
-        directory = prepare(
-            source, "vanilla", omit=("spark",), settings=("mixin.autosave=false",)
-        )
-        check_staggered(directory, False)
-    if args.all or args.force_failure:
-        check(prepare(source, "forced-failure", omit=("spark",)), True)
-    elif not (
-        args.carpet
-        or args.config
-        or args.registration
-        or args.staggered
-        or args.vanilla_periodic
-    ):
-        check(prepare(source, "save", omit=("spark",)), False)
+
+
+def main() -> None:
+    args = parse_arguments()
+    fixture = SmokeFixture.load(args.source, args.output, with_spark=args.with_spark)
+    scenario = args.scenario
+    if scenario in (Scenario.ALL, Scenario.CARPET):
+        check_carpet(fixture)
+    if scenario in (Scenario.ALL, Scenario.CONFIG):
+        check_config(fixture)
+    if scenario in (Scenario.ALL, Scenario.REGISTRATION):
+        run_registration(fixture, args)
+    if scenario in (Scenario.ALL, Scenario.STAGGERED):
+        check_staggered(fixture.prepare("staggered"), expect_staggered=True)
+    if scenario in (Scenario.ALL, Scenario.VANILLA):
+        directory = fixture.prepare("vanilla", settings=("mixin.autosave=false",))
+        check_staggered(directory, expect_staggered=False)
+    if scenario in (Scenario.ALL, Scenario.FORCE_FAILURE):
+        check_save_rotation(fixture.prepare("forced-failure"), test_failure=True)
+    if scenario == Scenario.SAVE:
+        check_save_rotation(fixture.prepare("save"), test_failure=False)
 
 
 if __name__ == "__main__":

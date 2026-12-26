@@ -34,7 +34,14 @@ from benchmark_stress import (
 )
 from benchmark_workload import BUILDER, FARMER, FIGHTER, STATS, WALKERS, create_pack
 from fabric_mods import installed_mods, mod_id
-from local_server import Console, local_server
+from local_server import (
+    LOOPBACK,
+    Console,
+    configure_server,
+    local_port,
+    local_server,
+    write_properties,
+)
 
 
 WORLD = "benchmark-world"
@@ -83,14 +90,6 @@ def write_json(path: Path, value: object) -> None:
     path.write_text(json.dumps(value, indent=4) + "\n", encoding="utf-8")
 
 
-def properties(path: Path, overrides: dict[str, str]) -> None:
-    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
-    kept = [line for line in lines if line.partition("=")[0].strip() not in overrides]
-    kept.extend(f"{key}={value}" for key, value in overrides.items())
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(kept) + "\n", encoding="utf-8")
-
-
 def digest(path: Path) -> str:
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
@@ -106,31 +105,19 @@ def world_digest(directory: Path) -> str:
 
 
 def apply_local_settings(directory: Path) -> None:
-    properties(
-        directory / "server.properties",
-        {
-            "server-ip": "127.0.0.1",
-            "server-port": "0",
-            "enable-rcon": "false",
-            "enable-query": "false",
-            "online-mode": "false",
-            "level-name": WORLD,
-            "motd": "Takt Benchmark",
-            "pause-when-empty-seconds": "-1",
-            "view-distance": "4",
-            "simulation-distance": "4",
-        },
+    configure_server(
+        directory,
+        {"level-name": WORLD, "motd": "Takt Benchmark"},
+        distance=4,
     )
     # Simple Voice Chat opens a separate UDP listener even when Minecraft uses port zero
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
-    properties(
+    port = local_port(socket.SOCK_DGRAM)
+    write_properties(
         directory / "config/voicechat/voicechat-server.properties",
         {
-            "bind_address": "127.0.0.1",
-            "port": str(port),
-            "voice_host": f"127.0.0.1:{port}",
+            "bind_address": LOOPBACK,
+            "port": port,
+            "voice_host": f"{LOOPBACK}:{port}",
         },
     )
     spark = directory / "config/spark/config.json"

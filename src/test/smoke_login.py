@@ -10,9 +10,9 @@ from pathlib import Path
 from typing import BinaryIO, Generator
 from zipfile import ZipFile
 
+from smoke_server import LOOPBACK, SERVER_JAR
 
 PROTOCOL = 777
-HOST = "127.0.0.1"
 
 
 def varint(value: int) -> bytes:
@@ -51,7 +51,7 @@ def receive(stream: BinaryIO) -> tuple[int, bytes]:
 
 @contextmanager
 def login(directory: Path, name: str) -> Generator[None, None, None]:
-    with ZipFile(directory / "versions/26.3/server-26.3.jar") as archive:
+    with ZipFile(directory / SERVER_JAR) as archive:
         version = json.loads(archive.read("version.json"))
     if version["protocol_version"] != PROTOCOL:
         raise ValueError(
@@ -65,14 +65,17 @@ def login(directory: Path, name: str) -> Generator[None, None, None]:
             line.split("=")[1] for line in properties if line.startswith("server-port=")
         )
     )
-    with socket.create_connection((HOST, port), timeout=15) as connection:
+    with socket.create_connection((LOOPBACK, port), timeout=15) as connection:
 
         def send(packet_id: int, body: bytes = b"") -> None:
             packet = varint(packet_id) + body
             connection.sendall(varint(len(packet)) + packet)
 
         with connection.makefile("rb") as stream:
-            send(0, varint(PROTOCOL) + text(HOST) + struct.pack(">H", port) + varint(2))
+            send(
+                0,
+                varint(PROTOCOL) + text(LOOPBACK) + struct.pack(">H", port) + varint(2),
+            )
             send(0, text(name) + uuid.uuid4().bytes)
             packet_id, body = receive(stream)
             if packet_id != 2:

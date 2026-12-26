@@ -12,8 +12,8 @@ Run this command from a Git checkout. CI runs the same check on Linux and Window
 python scripts/check.py
 ```
 
-The script checks text files and links, runs the Python benchmark tests, builds Takt and both probes, and runs
-GameTests and Spotless. Format Java with
+The script checks text files and links, runs the Python tests and builds Takt and both probes.
+Gradle also runs GameTests and Spotless. Format Java with
 
 ```sh
 ./gradlew spotlessApply
@@ -61,8 +61,9 @@ python src/test/server_smoke.py /path/to/test-server --config
 python src/test/server_smoke.py /path/to/test-server --staggered
 ```
 
-Each scenario gets its own directory under `build/smoke/`. The runner starts Fabric from the installed JARs on
-`127.0.0.1` and keeps the console log there. Check the log for `BLOCK_TRAVERSAL_PARITY_OK` on each start.
+The runner checks the source once and copies each scenario into its own directory under `build/smoke/`.
+Use `--output /path/to/runs` to keep these copies on another drive, outside the source server.
+Each start binds to `127.0.0.1` and checks for `BLOCK_TRAVERSAL_PARITY_OK` in the console log.
 Only a restart within the same scenario reuses the world
 
 `--carpet` checks four setups. With Carpet and Fabric API present, a fake player and a local network client join
@@ -82,7 +83,8 @@ leftover temporary files and reloads the next successful save after restart. `--
 checks that the deadline retry saves the new level, rotates the previous save into the backup and leaves no temp file
 
 Smoke tests and benchmarks use [the same server runner](../scripts/local_server.py). It logs console output, sends
-`stop` after a successful run and terminates the child process if startup or a test fails
+`stop` after a successful run and terminates the child process if startup, a test or shutdown times out.
+Run `python -B -m unittest discover -s scripts -p test_local_server.py` to exercise these paths without Minecraft
 
 Run `pyright` from the repo root to check all Python scripts in strict mode. Use `ruff check scripts src/test` and
 `ruff format --check scripts src/test` before opening a PR
