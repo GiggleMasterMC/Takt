@@ -39,6 +39,10 @@ repeated the preceding direction input. Reusing the normalized distance for TNT 
 
 ## Block rays and chunk reads
 
+Minecraft asks the entity stored in `EntityBasedExplosionDamageCalculator` for block resistance and
+destruction rules. Lithium also calls that entity. A dangerous wither skull can lower obsidian resistance
+to 0.8 even when TNT caused the explosion. Both shortcuts require the calculator to use that exact TNT
+
 A power 4 ray samples at most 24 points. A 15 by 15 by 15 box covers them. Takt marks obsidian and
 bedrock in a 512-byte mask. Other blocks or missing chunks take the original path. Minecraft needs air
 positions in order, so Takt precomputes 1,352 steps in 31.7 KiB and tracks first visits in another 512 bytes.

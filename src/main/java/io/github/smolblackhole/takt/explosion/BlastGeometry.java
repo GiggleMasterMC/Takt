@@ -1,5 +1,6 @@
 package io.github.smolblackhole.takt.explosion;
 
+import io.github.smolblackhole.takt.features.explosionrays.mixins.EntityBasedExplosionDamageCalculatorAccessor;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.item.PrimedTnt;
@@ -39,7 +40,9 @@ public final class BlastGeometry {
         if (source == null
                 || source.getClass() != PrimedTnt.class
                 || explosion.radius() != 4.0F
-                || calculator.getClass() != EntityBasedExplosionDamageCalculator.class) {
+                || calculator.getClass() != EntityBasedExplosionDamageCalculator.class
+                || !(calculator instanceof EntityBasedExplosionDamageCalculatorAccessor access)
+                || access.takt$source() != source) {
             return null;
         }
         var level = explosion.level();
