@@ -20,18 +20,15 @@ import net.minecraft.util.Util;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/**
- * Measures a fixed number of native tick samples in a disposable benchmark
- * server
- */
+/** Measures a fixed number of native tick samples in a disposable benchmark server */
 public final class TickBench implements DedicatedServerModInitializer {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(TickBench.class);
     private static final int MAX_TICKS = 100_000;
-    private static final ThreadMXBean THREADS
-            = ManagementFactory.getPlatformMXBean(ThreadMXBean.class);
-    private static final OperatingSystemMXBean SYSTEM
-            = ManagementFactory.getPlatformMXBean(OperatingSystemMXBean.class);
+    private static final ThreadMXBean THREADS =
+            ManagementFactory.getPlatformMXBean(ThreadMXBean.class);
+    private static final OperatingSystemMXBean SYSTEM =
+            ManagementFactory.getPlatformMXBean(OperatingSystemMXBean.class);
 
     private static Run run;
 
@@ -148,8 +145,8 @@ public final class TickBench implements DedicatedServerModInitializer {
                     writer.write('\n');
                 }
             }
-            var metrics
-                    = new Metrics(
+            var metrics =
+                    new Metrics(
                             count,
                             start.epochMillis,
                             end.epochMillis,
@@ -190,8 +187,8 @@ public final class TickBench implements DedicatedServerModInitializer {
         private static Counters read() {
             long gcCollections = 0;
             long gcMillis = 0;
-            for (GarbageCollectorMXBean collector
-                    : ManagementFactory.getGarbageCollectorMXBeans()) {
+            for (GarbageCollectorMXBean collector :
+                    ManagementFactory.getGarbageCollectorMXBeans()) {
                 gcCollections += Math.max(0, collector.getCollectionCount());
                 gcMillis += Math.max(0, collector.getCollectionTime());
             }

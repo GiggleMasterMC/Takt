@@ -4,10 +4,7 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.util.ArrayDeque;
 
-/**
- * Optional server-thread trace of actual ArrayDeque growth, including growth
- * after a clear
- */
+/** Optional server-thread trace of actual ArrayDeque growth, including growth after a clear */
 public final class MovementQueue {
 
     public static final boolean ENABLED = Boolean.getBoolean("taktbench.movement");

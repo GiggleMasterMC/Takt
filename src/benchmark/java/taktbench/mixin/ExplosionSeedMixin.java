@@ -14,11 +14,8 @@ import taktbench.TickBench;
 @Mixin(ServerExplosion.class)
 abstract class ExplosionSeedMixin {
 
-    @Unique
-    private static final boolean TNT_SCENARIO = Boolean.getBoolean("taktbench.tnt");
-    @Shadow
-    @Final
-    private ServerLevel level;
+    @Unique private static final boolean TNT_SCENARIO = Boolean.getBoolean("taktbench.tnt");
+    @Shadow @Final private ServerLevel level;
 
     @Inject(method = "explode", at = @At("HEAD"))
     private void taktbench$seedBlast(CallbackInfoReturnable<Integer> callback) {
