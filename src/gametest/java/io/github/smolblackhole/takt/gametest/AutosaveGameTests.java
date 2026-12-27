@@ -16,6 +16,37 @@ import net.minecraft.world.level.storage.LevelResource;
 public final class AutosaveGameTests {
 
     @GameTest
+    public void claimsOnlyOnePeriodicPass(GameTestHelper test) throws IOException {
+        var server = test.getLevel().getServer();
+        var players = server.getPlayerList();
+        var saves = PlayerAutosaves.forServer(server);
+        try (var roster = new TestRoster(test)) {
+            var first = roster.connect(10);
+            saves.beforeDeadline(players, 2);
+            first.experienceLevel = 11;
+            var late = roster.connect(20);
+            long attempts = saves.stats().deadlineAttempts();
+            saves.periodicSave(
+                    () -> {
+                        saves.savePlayers(players);
+                        test.assertTrue(roster.hasSave(late), "Save a last-tick arrival");
+                        test.assertValueEqual(
+                                saves.stats().deadlineAttempts() - attempts,
+                                1L,
+                                "Skip the early save");
+                        late.experienceLevel = 21;
+                        saves.savePlayers(players);
+                        return true;
+                    });
+            test.assertValueEqual(
+                    roster.savedLevel(first), 11, "Manual pass saves the early player");
+            test.assertValueEqual(roster.savedLevel(late), 21, "Manual pass saves the late player");
+            test.assertFalse(saves.isAtDeadline(), "Release the periodic pass");
+        }
+        test.succeed();
+    }
+
+    @GameTest
     public void retriesFailedStatsAtDeadline(GameTestHelper helper) throws IOException {
         checkJsonRetry(helper, LevelResource.PLAYER_STATS_DIR);
     }

@@ -39,6 +39,13 @@ public final class MovementQueueGameTests {
         helper.assertTrue(
                 queue.getLast() == previousTail,
                 "Removing the last move restores the previous tail");
+        drop.tick();
+        helper.assertTrue(queue.isEmpty(), "Block effects drain the folded movements");
+        var next = drop.position();
+        drop.move(MoverType.SELF, STEP);
+        helper.assertValueEqual(queue.size(), 1, "Reuse the empty queue");
+        helper.assertValueEqual(
+                from.invoke(queue.getFirst()), next, "No origin from the previous tick");
         helper.succeed();
     }
 }

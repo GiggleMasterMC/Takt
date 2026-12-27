@@ -64,6 +64,7 @@ public final class FarmSpawns {
 
     private static final class Site {
         private static final int UNKNOWN = Integer.MIN_VALUE;
+        private static final int RETRY_TICKS = 20;
         private final Station station;
         private int roofY;
         private long retryAt;
@@ -78,9 +79,13 @@ public final class FarmSpawns {
                     || Math.abs(player.getZ() - station.centerZ()) > Station.RADIUS) {
                 return false;
             }
-            if (roofY == UNKNOWN && level.getGameTime() >= retryAt) {
+            if (roofY == UNKNOWN) {
+                long now = level.getGameTime();
+                if (now < retryAt) {
+                    return false;
+                }
                 roofY = findRoof(level);
-                retryAt = level.getGameTime() + 20;
+                retryAt = now + RETRY_TICKS;
             }
             return y < roofY && player.getY() > roofY;
         }

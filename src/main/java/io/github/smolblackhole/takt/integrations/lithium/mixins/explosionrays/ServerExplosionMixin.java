@@ -24,6 +24,11 @@ abstract class ServerExplosionMixin {
     @Shadow @Final private ExplosionDamageCalculator damageCalculator;
     @Unique private boolean takt$ignoreAirCount;
 
+    @Inject(method = "lithium$setSkipAir", at = @At("RETURN"), require = 0, remap = false)
+    private void takt$restoreAirCount(CallbackInfo ci) {
+        takt$ignoreAirCount = false;
+    }
+
     @Inject(
             method = "lithium$setSkipAirWithoutCounting",
             at = @At("RETURN"),
@@ -42,7 +47,7 @@ abstract class ServerExplosionMixin {
                                     "Lnet/minecraft/world/level/ServerExplosion;calculateExplodedPositions()Ljava/util/List;"))
     private List<BlockPos> takt$skipAirRays(
             ServerExplosion explosion, Operation<List<BlockPos>> original) {
-        if (!takt$ignoreAirCount || BlastGeometry.find(explosion, damageCalculator) == null) {
+        if (!takt$ignoreAirCount || !BlastGeometry.canSkipAirRays(explosion, damageCalculator)) {
             return original.call(explosion);
         }
         TntRays.consumeStrengths(explosion.level().getRandom());

@@ -88,12 +88,12 @@ public record FarmSettings(List<Station> stations) implements RuleSettings {
         var roof = required(properties, "roofY");
         return new Station(
                 dimension,
-                coordinate(properties, "centerX"),
-                coordinate(properties, "centerZ"),
+                integer(properties, "centerX"),
+                integer(properties, "centerZ"),
                 roof.equals("auto")
                         ? OptionalInt.empty()
-                        : OptionalInt.of(coordinate(properties, "roofY")),
-                coordinate(properties, "belowRoofPercent"));
+                        : OptionalInt.of(parseInteger("roofY", roof)),
+                integer(properties, "belowRoofPercent"));
     }
 
     private static String required(Properties properties, String key) {
@@ -104,9 +104,13 @@ public record FarmSettings(List<Station> stations) implements RuleSettings {
         return value.strip();
     }
 
-    private static int coordinate(Properties properties, String key) {
+    private static int integer(Properties properties, String key) {
+        return parseInteger(key, required(properties, key));
+    }
+
+    private static int parseInteger(String key, String value) {
         try {
-            return Integer.parseInt(required(properties, key));
+            return Integer.parseInt(value);
         } catch (NumberFormatException failure) {
             throw new IllegalArgumentException("invalid " + key, failure);
         }

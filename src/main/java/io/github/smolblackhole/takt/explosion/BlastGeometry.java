@@ -12,6 +12,11 @@ import net.minecraft.world.level.chunk.LevelChunkSection;
 import org.jetbrains.annotations.Nullable;
 
 public final class BlastGeometry {
+    private enum Inspection {
+        AIR_ONLY,
+        CHECK_SHIELDS,
+        TRACE_RAYS
+    }
 
     // At power 4 the strongest ray makes 24 samples, at most 23 * 0.3 blocks from the center
     private static final int REACH = 7;
@@ -36,6 +41,17 @@ public final class BlastGeometry {
     @Nullable
     public static BlastGeometry find(
             ServerExplosion explosion, ExplosionDamageCalculator calculator) {
+        return find(explosion, calculator, Inspection.TRACE_RAYS);
+    }
+
+    public static boolean canSkipAirRays(
+            ServerExplosion explosion, ExplosionDamageCalculator calculator) {
+        return find(explosion, calculator, Inspection.CHECK_SHIELDS) != null;
+    }
+
+    @Nullable
+    private static BlastGeometry find(
+            ServerExplosion explosion, ExplosionDamageCalculator calculator, Inspection mode) {
         var source = explosion.getDirectSourceEntity();
         if (source == null
                 || source.getClass() != PrimedTnt.class
@@ -52,14 +68,14 @@ public final class BlastGeometry {
         if (!level.isInWorldBounds(min) || !level.isInWorldBounds(max)) {
             return null;
         }
-        return inspect(level, min, max, true);
+        return inspect(level, min, max, mode);
     }
 
     // Entity callbacks can edit blocks after the block rays. Read live sections for each target
     public static boolean isAir(ServerLevel level, BlockPos min, BlockPos max) {
         return level.isInWorldBounds(min)
                 && level.isInWorldBounds(max)
-                && inspect(level, min, max, false) == CLEAR;
+                && inspect(level, min, max, Inspection.AIR_ONLY) == CLEAR;
     }
 
     public static boolean emptySection(ServerLevel level, int x, int y, int z) {
@@ -72,7 +88,7 @@ public final class BlastGeometry {
 
     @Nullable
     private static BlastGeometry inspect(
-            ServerLevel level, BlockPos min, BlockPos max, boolean collectShields) {
+            ServerLevel level, BlockPos min, BlockPos max, Inspection mode) {
         long[] shields = null;
         for (int cx = min.getX() >> 4; cx <= max.getX() >> 4; cx++) {
             for (int cz = min.getZ() >> 4; cz <= max.getZ() >> 4; cz++) {
@@ -85,10 +101,11 @@ public final class BlastGeometry {
                     if (section.hasOnlyAir()) {
                         continue;
                     }
-                    if (collectShields && shields == null) {
+                    if (mode == Inspection.TRACE_RAYS && shields == null) {
                         shields = new long[WORDS];
                     }
-                    if (!inspectSection(shields, section, min, max, cx << 4, cy << 4, cz << 4)) {
+                    if (!inspectSection(
+                            mode, shields, section, min, max, cx << 4, cy << 4, cz << 4)) {
                         return null;
                     }
                 }
@@ -98,6 +115,7 @@ public final class BlastGeometry {
     }
 
     private static boolean inspectSection(
+            Inspection mode,
             @Nullable long[] shields,
             LevelChunkSection section,
             BlockPos min,
@@ -118,12 +136,14 @@ public final class BlastGeometry {
                     if (state.isAir()) {
                         continue;
                     }
-                    if (shields == null
+                    if (mode == Inspection.AIR_ONLY
                             || !(state.is(Blocks.OBSIDIAN) || state.is(Blocks.BEDROCK))) {
                         return false;
                     }
-                    int cell = cell(x, y, z);
-                    shields[cell >>> 6] |= 1L << cell;
+                    if (shields != null) {
+                        int cell = cell(x, y, z);
+                        shields[cell >>> 6] |= 1L << cell;
+                    }
                 }
             }
         }

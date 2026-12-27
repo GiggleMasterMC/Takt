@@ -67,6 +67,21 @@ public final class InventoryListenerGameTests {
             helper.assertFalse(progress.isDone(), "Only the changed stack counts for one item");
             CriteriaTriggers.INVENTORY_CHANGED.trigger(player, inventory, cobblestone);
             helper.assertTrue(progress.isDone(), "The restored listener can award Stone Age again");
+
+            helper.assertTrue(advancements.revoke(stone, "get_stone"), "Revoke before reload");
+            advancements.save();
+            var trigger = CriteriaTriggers.INVENTORY_CHANGED;
+            var previous = advancements.getTriggerMapForType(trigger);
+            advancements.reload(server.getAdvancements());
+            helper.assertTrue(
+                    previous != advancements.getTriggerMapForType(trigger),
+                    "Discard the previous index");
+            var restored = advancements.getOrStartProgress(stone);
+            trigger.trigger(player, inventory, sword);
+            trigger.trigger(player, inventory, sword);
+            helper.assertFalse(restored.isDone(), "Reload preserves the revoked criterion");
+            trigger.trigger(player, inventory, cobblestone);
+            helper.assertTrue(restored.isDone(), "The rebuilt index awards Stone Age");
         }
         helper.succeed();
     }

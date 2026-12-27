@@ -15,8 +15,63 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
 
 public final class NetherFarmGameTests {
+    @GameTest(maxTicks = 40)
+    public void retryMissingRoofAndKeepResolvedHeight(GameTestHelper helper) {
+        var level = helper.getLevel().getServer().getLevel(Level.NETHER);
+        var roof = new BlockPos(16384, level.getMaxY() - 12, 16384);
+        var below = roof.below();
+        var station =
+                new FarmSettings.Station(
+                        "minecraft:the_nether", roof.getX(), roof.getZ(), OptionalInt.empty(), 0);
+        var settings = new FarmSettings(List.of(station));
+        var farm = new FarmSpawns(settings, Level.NETHER);
+        var farmer = helper.makeMockPlayer(GameType.SURVIVAL);
+        farmer.setPos(roof.getX() + 0.5, roof.getY() + 4, roof.getZ() + 0.5);
+        int cx = roof.getX() >> 4;
+        int cz = roof.getZ() >> 4;
+        var chunks = level.getChunkSource();
+        helper.assertTrue(chunks.getChunkNow(cx, cz) == null, "Missing center chunk");
+        helper.assertFalse(
+                farm.blocks(level, below, farmer, 25, List.of()), "Missing roof allows spawns");
+        helper.assertTrue(
+                chunks.getChunkNow(cx, cz) == null, "Roof scan did not request the chunk");
+        for (int tick : new int[] {19, 20}) {
+            helper.runAfterDelay(
+                    tick,
+                    () -> {
+                        var previous = level.getBlockState(roof);
+                        helper.assertTrue(previous.isAir(), "Free space above the Nether ceiling");
+                        try {
+                            level.setBlockAndUpdate(roof, Blocks.BEDROCK.defaultBlockState());
+                            helper.assertValueEqual(
+                                    farm.blocks(level, below, farmer, 25, List.of()),
+                                    tick == 20,
+                                    "Roof retry at tick " + tick);
+                            helper.assertFalse(
+                                    farm.blocks(level, roof, farmer, 16, List.of()),
+                                    "Roof itself stays eligible");
+                        } finally {
+                            level.setBlockAndUpdate(roof, previous);
+                        }
+                    });
+        }
+        helper.runAfterDelay(
+                21,
+                () -> {
+                    helper.assertTrue(
+                            farm.blocks(level, below, farmer, 25, List.of()),
+                            "Keep the resolved height");
+                    var fresh = new FarmSpawns(settings, Level.NETHER);
+                    helper.assertFalse(
+                            fresh.blocks(level, below, farmer, 25, List.of()),
+                            "New level rescans the column");
+                    helper.succeed();
+                });
+    }
+
     @GameTest
     public void farmerCrossesStationEdgeAboveTheRoof(GameTestHelper helper) {
         var farm =
@@ -103,21 +158,23 @@ public final class NetherFarmGameTests {
     @GameTest
     public void protectsOnlyTheFarmersSpawnArea(GameTestHelper helper) {
         var settings = new FarmSettings(List.of(station(Level.NETHER, 0, 0, 191)));
-        var farm = new FarmSpawns(settings, Level.NETHER);
+        var level = helper.getLevel().getServer().getLevel(Level.NETHER);
+        boolean enabled = Boolean.getBoolean("takt.test.optIns");
+        helper.assertValueEqual(
+                level instanceof FarmSpawns.Source, enabled, "Farm rule attached to level");
+        var farm =
+                enabled
+                        ? ((FarmSpawns.Source) level).takt$farmSpawns()
+                        : new FarmSpawns(settings, Level.NETHER);
         var farmer = helper.makeMockPlayer(GameType.SURVIVAL);
         farmer.setPos(0.5, 243, 0.5);
         var below = new BlockPos(0, 180, 0);
         var above = new BlockPos(30, 244, 0);
+        helper.assertTrue(farm.blocks(level, below, farmer, 63 * 63, List.of()), "Below the roof");
+        helper.assertFalse(farm.blocks(level, above, farmer, 901, List.of()), "On a platform");
+        helper.assertFalse(farm.blocks(level, below, farmer, 129 * 129, List.of()), "Out of range");
         helper.assertTrue(
-                farm.blocks(helper.getLevel(), below, farmer, 63 * 63, List.of()),
-                "Below the roof");
-        helper.assertFalse(
-                farm.blocks(helper.getLevel(), above, farmer, 901, List.of()), "On a platform");
-        helper.assertFalse(
-                farm.blocks(helper.getLevel(), below, farmer, 129 * 129, List.of()),
-                "Out of range");
-        helper.assertTrue(
-                farm.blocks(helper.getLevel(), below, farmer, 128 * 128, List.of()),
+                farm.blocks(level, below, farmer, 128 * 128, List.of()),
                 "Include the exact spawn radius");
         helper.assertFalse(
                 new FarmSpawns(settings, Level.OVERWORLD)
@@ -128,7 +185,6 @@ public final class NetherFarmGameTests {
                         .blocks(helper.getLevel(), below, farmer, 63 * 63, List.of()),
                 "Keep End spawns");
 
-        var level = helper.getLevel();
         var visitor =
                 new ServerPlayer(
                         level.getServer(),
@@ -137,20 +193,19 @@ public final class NetherFarmGameTests {
                         ClientInformation.createDefault());
         visitor.setPos(80.5, 180, 0.5);
         helper.assertFalse(
-                farm.blocks(helper.getLevel(), below, farmer, 63 * 63, List.of(visitor)),
+                farm.blocks(level, below, farmer, 63 * 63, List.of(visitor)),
                 "Another player is in range");
         visitor.setPos(128.5, 180, 0.5);
         helper.assertFalse(
-                farm.blocks(helper.getLevel(), below, farmer, 63 * 63, List.of(visitor)),
+                farm.blocks(level, below, farmer, 63 * 63, List.of(visitor)),
                 "Protect a visitor at the exact spawn radius");
         visitor.setPos(129.5, 180, 0.5);
         helper.assertTrue(
-                farm.blocks(helper.getLevel(), below, farmer, 63 * 63, List.of(visitor)),
+                farm.blocks(level, below, farmer, 63 * 63, List.of(visitor)),
                 "Visitor is outside the spawn radius");
         farmer.setPos(20.5, 243, 0.5);
         helper.assertFalse(
-                farm.blocks(helper.getLevel(), below, farmer, 4369, List.of()),
-                "Farmer left the station");
+                farm.blocks(level, below, farmer, 4369, List.of()), "Farmer left the station");
         helper.succeed();
     }
 
@@ -172,6 +227,8 @@ public final class NetherFarmGameTests {
         settings.setProperty("roofY", "3000");
         assertInvalid(helper, settings, "roofY outside build height");
         settings.setProperty("roofY", "191");
+        settings.setProperty("belowRoofPercent", "five");
+        assertInvalid(helper, settings, "invalid belowRoofPercent");
         settings.remove("belowRoofPercent");
         assertInvalid(helper, settings, "missing belowRoofPercent");
         settings.setProperty("belowRoofPercent", "101");

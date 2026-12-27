@@ -66,15 +66,20 @@ testRun.configure {
 if (testOptIns) {
     def metadata = layout.buildDirectory.file('resources/main/takt-features.json')
     def config = testRun.get().runDirectory.file('config/takt.properties')
+    def station = layout.projectDirectory.file('src/gametest/fixtures/nether.properties')
     tasks.named('runGameTest') {
         dependsOn tasks.named('processResources')
         inputs.file(metadata)
+        inputs.file(station)
         doFirst {
             def features = new JsonSlurper().parse(metadata.get().asFile, 'UTF-8')
             def options = features.findAll { it.id.startsWith('mixin.') && !it.enabledByDefault }
             def file = config.get().asFile
             file.parentFile.mkdirs()
-            file.setText(options.collect { it.id + '=true\n' }.join(), 'UTF-8')
+            def farm = new File(file.parentFile, 'takt/farms/nether.properties')
+            farm.parentFile.mkdirs()
+            farm.bytes = station.asFile.bytes
+            file.setText(options.collect { it.id + '=true\n' }.join() + 'rule.netherfarm=true\n', 'UTF-8')
         }
     }
 }

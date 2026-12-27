@@ -68,6 +68,13 @@ public final class WaterCurrentGameTests {
         helper.assertTrue(
                 WaterCurrent.straight(level, pos.offset(-(pos.getX() & 15), 0, 0), state) == null,
                 "Chunk boundary");
+        var distant = pos.east(16384);
+        var chunks = level.getChunkSource();
+        int cx = distant.getX() >> 4;
+        int cz = distant.getZ() >> 4;
+        helper.assertTrue(chunks.getChunkNow(cx, cz) == null, "Missing distant chunk");
+        helper.assertTrue(WaterCurrent.straight(level, distant, state) == null, "Unknown flow");
+        helper.assertTrue(chunks.getChunkNow(cx, cz) == null, "Flow check did not load the chunk");
         helper.succeed();
     }
 }

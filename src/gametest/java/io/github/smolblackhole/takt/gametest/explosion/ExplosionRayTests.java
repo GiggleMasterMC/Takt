@@ -113,6 +113,22 @@ public final class ExplosionRayTests {
                 int loops = GameTestPaths.rayLoops;
                 helper.assertValueEqual(explosion.explode(), 0, "Air hits ignored");
                 helper.assertValueEqual(GameTestPaths.rayLoops, loops, "Lithium skipped TNT rays");
+                var counted = blast(level, tnt, calculator);
+                skipAir(counted);
+                ServerExplosion.class.getMethod("lithium$setSkipAir").invoke(counted);
+                var control = blast(level, tnt, new EntityBasedExplosionDamageCalculator(tnt) {});
+                ServerExplosion.class.getMethod("lithium$setSkipAir").invoke(control);
+                var random = level.getRandom();
+                random.setSeed(17);
+                int expectedCount = control.explode();
+                long next = random.nextLong();
+                random.setSeed(17);
+                int before = GameTestPaths.rayLoops;
+                helper.assertValueEqual(
+                        counted.explode(), expectedCount, "Restored Lithium hit count");
+                helper.assertValueEqual(
+                        GameTestPaths.rayLoops - before, 1, "Lithium resumed counting");
+                helper.assertValueEqual(random.nextLong(), next, "Next draw after counting");
             }
             var floor = origin.below();
             var wall = origin.east(2);
@@ -120,6 +136,8 @@ public final class ExplosionRayTests {
             fixture.set(wall, Blocks.BEDROCK);
             var space = BlastGeometry.find(explosion, calculator);
             helper.assertTrue(space != null, "Air with two shield blocks");
+            helper.assertTrue(
+                    BlastGeometry.canSkipAirRays(explosion, calculator), "Shield-only volume");
             for (long seed : SEEDS) {
                 var vanilla = RandomSource.create(seed);
                 var standalone = RandomSource.create(seed);
@@ -132,11 +150,24 @@ public final class ExplosionRayTests {
                 helper.assertValueEqual(standalone.nextLong(), next, "Vanilla next draw");
                 helper.assertValueEqual(lithium.nextLong(), next, "Lithium next draw");
             }
+            // Translate by whole sections to reuse the same shield cells at a negative integer
+            // corner
+            var corner =
+                    new BlockPos(
+                            (origin.getX() & 15) - 16, origin.getY(), (origin.getZ() & 15) - 16);
+            var point = Vec3.atLowerCornerOf(corner);
+            var expectedHits =
+                    reference(point, corner.below(), corner.east(2), RandomSource.create(17));
+            helper.assertTrue(
+                    expectedHits.equals(TntRays.trace(point, space, RandomSource.create(17))),
+                    "Ordered hits at a negative block corner");
             helper.assertFalse(BlastGeometry.isAir(level, origin, wall), "Bedrock blocks sight");
             helper.assertTrue(BlastGeometry.isAir(level, origin, origin.east()), "Air above floor");
             fixture.set(wall, Blocks.GLASS);
             helper.assertFalse(BlastGeometry.isAir(level, origin, wall), "Glass blocks sight");
             helper.assertTrue(BlastGeometry.find(explosion, calculator) == null, "Breakable wall");
+            helper.assertFalse(
+                    BlastGeometry.canSkipAirRays(explosion, calculator), "Glass needs rays");
             fixture.set(wall, Blocks.WATER);
             helper.assertTrue(BlastGeometry.find(explosion, calculator) == null, "Fluid");
             helper.assertFalse(BlastGeometry.isAir(level, origin, wall), "Fluid needs raycast");

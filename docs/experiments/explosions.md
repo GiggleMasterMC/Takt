@@ -48,6 +48,11 @@ bedrock in a 512-byte mask. Other blocks or missing chunks take the original pat
 positions in order, so Takt precomputes 1,352 steps in 31.7 KiB and tracks first visits in another 512 bytes.
 In air the mask took 138 to 141 µs. Checking the last cell first took 191 to 197 µs. Keep the mask
 
+Lithium 0.26.6 uses the same predicate for both skip-air modes. Calling `lithium$setSkipAir` again restores
+counting. Takt kept returning zero after that switch while Lithium counted 1,155 hits in the GameTest.
+The adapter must follow both setters. When counting is off it only needs to reject unsupported blocks.
+Only the standalone tracer reads the 512-byte shield mask
+
 Lithium can skip traversal when it explicitly discards air positions and their count. Both paths draw one
 strength per ray. With visibility enabled, we toggled `mixin.explosionrays` and the adapter together.
 After 20 and 1,000 warm-up TNT, we reset the glass, golems and seeds between bursts.

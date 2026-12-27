@@ -18,6 +18,16 @@ import net.minecraft.world.phys.AABB;
 
 public final class ExplosionDropTests {
     @GameTest
+    public void preservesSingleStackForSpawning(GameTestHelper helper) {
+        var drops = new DropList();
+        helper.assertFalse(drops.candidates().hasNext(), "No candidates before the first drop");
+        drops.add(() -> true);
+        helper.assertFalse(drops.candidates().hasNext(), "Full stack has no space for merging");
+        helper.assertTrue(drops.iterator().hasNext(), "Full stack remains in spawn order");
+        helper.succeed();
+    }
+
+    @GameTest
     public void retainComponentsOrderAndOriginalPositions(GameTestHelper helper)
             throws ReflectiveOperationException {
         var append =
@@ -28,6 +38,7 @@ public final class ExplosionDropTests {
         var named = new ItemStack(Items.NETHERRACK, 3);
         named.set(DataComponents.CUSTOM_NAME, Component.literal("Named"));
         append.invoke(null, drops, new ItemStack(Items.NETHERRACK, 16), BlockPos.ZERO);
+        helper.assertValueEqual(drops.size(), 1, "First stack is collected");
         append.invoke(null, drops, named, BlockPos.ZERO.east());
         append.invoke(null, drops, new ItemStack(Items.NETHERRACK, 15), BlockPos.ZERO.west());
         append.invoke(null, drops, new ItemStack(Items.NETHERRACK, 2), BlockPos.ZERO.north());

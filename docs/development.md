@@ -43,8 +43,9 @@ The default server runs without Lithium or VMP. CI also runs these four combinat
 ./gradlew runGameTest -PtestOptIns -PwithLithium -PwithVmp
 ```
 
-`-PtestOptIns` enables every off-by-default `mixin.*` from the generated feature list. Gradle rewrites
-`build/run/gameTestOptIns/config/takt.properties` before each run. The default server keeps its own config.
+`-PtestOptIns` enables every off-by-default `mixin.*` and the farm rule. Before each run Gradle writes
+`takt.properties` and the [test station](../src/gametest/fixtures/nether.properties) under
+`build/run/gameTestOptIns/config`. The default server keeps its own config.
 Both mod flags also work on the default server and accept `true` or `false`. For a local VMP build, replace
 `-PwithVmp` with `-PvmpJar=/path/to/vmp.jar`. Gradle checks the mod ID before launch
 

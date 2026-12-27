@@ -4,12 +4,54 @@ import io.github.smolblackhole.takt.gametest.GameTestPaths;
 import io.github.smolblackhole.takt.gametest.fixtures.ExplosionFixture;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.animal.golem.IronGolem;
 import net.minecraft.world.level.Explosion;
+import net.minecraft.world.level.ExplosionDamageCalculator;
+import net.minecraft.world.level.ServerExplosion;
 import net.minecraft.world.phys.Vec3;
 
 public final class ExplosionDamageTests {
+    @GameTest
+    public void preservesCustomTntDamageAndKnockback(GameTestHelper test) {
+        try (var fixture = ExplosionFixture.inAir(test)) {
+            var source = fixture.charge(0, 0, 0);
+            var target = fixture.spawn(fixture.charge(2, 0, 0));
+            var calculator = new HalfKnockback();
+            var blast =
+                    new ServerExplosion(
+                            test.getLevel(),
+                            source,
+                            null,
+                            calculator,
+                            source.position(),
+                            4,
+                            false,
+                            Explosion.BlockInteraction.KEEP);
+            blast.explode();
+            test.assertTrue(calculator.damaged == target, "Invoke the custom damage callback");
+            test.assertValueEqual(
+                    target.getDeltaMovement(), new Vec3(0.375, 0, 0), "Custom knockback");
+        }
+        test.succeed();
+    }
+
+    private static final class HalfKnockback extends ExplosionDamageCalculator {
+        private Entity damaged;
+
+        @Override
+        public float getEntityDamageAmount(Explosion explosion, Entity target, float exposure) {
+            damaged = target;
+            return super.getEntityDamageAmount(explosion, target, exposure);
+        }
+
+        @Override
+        public float getKnockbackMultiplier(Entity target) {
+            return 0.5F;
+        }
+    }
+
     @GameTest
     public void preserveTntKnockback(GameTestHelper helper) {
         try (var fixture = ExplosionFixture.inAir(helper)) {

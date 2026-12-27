@@ -52,6 +52,10 @@ public final class EntityTrackingTests {
         helper.assertFalse(tracking.move(-16, 32, -16), "Up");
         helper.assertFalse(tracking.move(-16, 32, 0), "South");
         helper.assertValueEqual(tracking.section(), SectionPos.of(-1, 2, 0), "Final section");
+        helper.assertFalse(tracking.move(4096, -0.01, -4096.01), "Teleport across all three axes");
+        helper.assertValueEqual(
+                tracking.section(), SectionPos.of(256, -1, -257), "Signed destination");
+        helper.assertTrue(tracking.move(4111, -16, -4112), "Reuse the destination at its edges");
         helper.succeed();
     }
 }

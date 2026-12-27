@@ -60,9 +60,10 @@ abstract class StructureTemplateManagerMixin implements TemplateSizeLookup {
         var verified = takt$verifiedTemplates;
         var resource = source.takt$templateFiles().idToFile(id);
         var resources = source.takt$resources();
-        return verified.computeIfAbsent(id, ignored -> entry.matches(resources, resource))
-                ? entry.size()
-                : null;
+        boolean matches =
+                verified.computeIfAbsent(id, ignored -> entry.matches(resources, resource));
+        // A reload can finish while the old resource stream is still open
+        return matches && verified == takt$verifiedTemplates ? entry.size() : null;
     }
 
     @Inject(method = "onResourceManagerReload", at = @At("RETURN"))

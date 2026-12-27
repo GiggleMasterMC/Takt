@@ -268,6 +268,25 @@ public final class PistonMovementTests {
     }
 
     @GameTest
+    public void downwardPushLandsOnTheSupportingBlock(GameTestHelper helper) {
+        var cell = new BlockPos(2, 2, 2);
+        helper.setBlock(cell.below(), Blocks.OBSIDIAN);
+        var fixture = PistonFixture.at(helper, cell);
+        var tnt = fixture.tnt();
+        tnt.setPos(fixture.start().add(0, 0.125, 0));
+        var push = new Vec3(0, -0.25, 0);
+        tnt.move(MoverType.PISTON, push);
+        helper.assertTrue(tnt.verticalCollision && tnt.onGround(), "Downward piston contact");
+        helper.assertValueEqual(tnt.getY(), fixture.start().y, "Land on the top face");
+        helper.assertFalse(
+                PistonMovement.canSkipGroundRead(tnt, MoverType.PISTON, push), "Landing");
+        helper.assertFalse(
+                PistonMovement.canSkipGroundRead(tnt, MoverType.PISTON, PistonFixture.PUSH),
+                "Grounded");
+        helper.succeed();
+    }
+
+    @GameTest
     public void blockedPushKeepsTheGroundLookup(GameTestHelper helper) {
         var cell = new BlockPos(1, 1, 1);
         helper.setBlock(cell.east(), Blocks.OBSIDIAN);

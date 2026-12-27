@@ -66,8 +66,8 @@ The station activates when a player stands above the roof and within 16 blocks o
 `0` to block them all or `100` to allow them all. A nearby player outside the active stations keeps normal spawns
 
 With `roofY=auto`, Takt looks for the highest bedrock block in the upper half of the center column in a dimension
-with a ceiling. It caches the height after the first successful lookup. If the center chunk is missing, Takt allows
-spawns and retries after 20 ticks
+with a ceiling. The height stays fixed until the level unloads. If the center chunk or the bedrock is missing,
+Takt allows spawns and retries on the first eligible check at least 20 ticks later
 
 For an open dimension, set a fixed height such as `roofY=64` and use the matching dimension ID, such as
 `minecraft:overworld`. Check `/takt status rule.netherfarm` after restart

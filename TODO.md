@@ -2,6 +2,12 @@
 
 [Experiments](docs/README.md#experiments) | [Contributing](CONTRIBUTING.md) | [Benchmarks](docs/benchmarks/README.md)
 
+## Current work
+
+The cleanup checks passed locally. Start with
+[piston geometry](#piston-movement), then [chunk access](#chunk-access-across-workloads) and
+[TNT explosions](#tnt-explosions). Keep the existing workloads and controls
+
 ## Review production code
 
 ### Piston movement
@@ -47,7 +53,7 @@ Extend the piston head, slime and retracting honey GameTests as each case comes 
 
 ### TNT explosions
 
-Defer explosion work until the piston review is complete
+Investigate explosion performance after piston movement and chunk access
 
 - [ ] First isolate the [13-charge regression](docs/experiments/explosions.md#small-tnt-waves).
       Separate entity lookup, visibility fallback and block work on the slow wave ticks.

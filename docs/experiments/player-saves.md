@@ -21,6 +21,13 @@ varied by one and kills ranged from 57 to 59. B1 peaked at 25.32 ms during GC af
 Keep scanning the roster. A cursor saved 47 to 191 ns per selection cycle with six to ten stable players.
 One roster change per cycle erased the gain and added 792 B. GameTests cover late arrivals and the deadline
 
+### Roster order
+
+On Minecraft 26.3, `PlayerList.getPlayers()` exposes the live list. A replacement or reorder can move an
+unsaved player to the front without changing the count. Neither Lithium 0.26.6 nor VMP xuX8fZOf provides a
+roster revision for this loop. With six stable players the early ticks inspect 1 + 2 + 3 + 4 + 5 + 6 entries.
+The deadline checks six identities again. Only the six early attempts need a result for the retry decision
+
 ## Failed JSON writes
 
 Check both JSON writers after an early save. Minecraft logs stats and advancement write failures and returns

@@ -4,6 +4,10 @@
 
 ## Saved Nether fortress chunks
 
+A reload during a template read used to return the previous pack's dimensions to the in-flight caller.
+The loader now checks that the result still belongs to the active pack. The regression test changes packs
+while opening the stream and checks that the next lookup reads the replacement
+
 Keep `mixin.structurebounds`. With C2ME and the full pack, Chunky loaded 749 saved chunks and generated none.
 All 2,815 fortress pieces matched, including junctions. The patch skipped 39 template loads and conversions
 on a cold cache. JVM allocation during the audit fell in both orders
