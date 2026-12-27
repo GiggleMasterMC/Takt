@@ -4,8 +4,8 @@
 
 ## Current work
 
-The cleanup checks passed locally. Next, check the
-[ground reads](docs/experiments/pistons.md#ground-reads) left after a piston push. Finish the piston review before
+The cleanup checks passed locally. Next, trace sticky piston
+retraction and pushes out of the base. Finish the [piston review](#piston-movement) before
 [chunk access](#chunk-access-across-workloads) and [TNT explosions](#tnt-explosions)
 
 ## Review production code
@@ -20,10 +20,10 @@ Work down this list in order
 2. [x] Keep the [original lookup](docs/experiments/pistons.md#empty-piston-searches). One drop at a chunk
    edge left 126 of 128 searches empty. The guard skipped 62 and cost time with and without Lithium.
    The corner GameTest checks an item arriving between half steps across two section boundaries
-3. [ ] Trace [piston movement](docs/experiments/pistons.md#block-contacts) after contact.
-   Check for redundant movement calculations. Keep block effects when the target stays put
-   - [ ] Check [ground reads](docs/experiments/pistons.md#ground-reads) left after the TNT guard.
-         Preserve landings, collisions and the speed factor
+3. [x] Traced [piston movement](docs/experiments/pistons.md#block-contacts) after contact.
+   Keep block effects even when a wall stops all movement
+   - [x] Keep the [ground shortcut](docs/experiments/pistons.md#ground-reads) limited to airborne TNT.
+         Skipping item reads saved no allocations and slowed both trials without Lithium
    - [x] Reuse [contact layers](docs/experiments/pistons.md#horizontal-contact-layers) on short horizontal pushes.
          All 628 destination checks repeated earlier work in the sample. Keep the sweep when clipping adds cells
 4. [ ] Check sticky piston retraction and pushes back out of the base

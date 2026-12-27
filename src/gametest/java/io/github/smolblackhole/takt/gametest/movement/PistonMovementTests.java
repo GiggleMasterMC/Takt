@@ -388,14 +388,57 @@ public final class PistonMovementTests {
     }
 
     @GameTest
+    public void pushedItemSubclassReceivesTheSupportingBlock(GameTestHelper helper) {
+        var cell = new BlockPos(2, 2, 2);
+        helper.setBlock(cell.below(), Blocks.SOUL_SAND);
+        var start = Vec3.atBottomCenterOf(helper.absolutePos(cell));
+        var drop =
+                new ItemEntity(
+                        helper.getLevel(),
+                        start.x,
+                        start.y,
+                        start.z,
+                        Items.STONE.getDefaultInstance()) {
+                    boolean checkedGround;
+
+                    @Override
+                    protected void checkFallDamage(
+                            double dy, boolean grounded, BlockState state, BlockPos pos) {
+                        helper.assertValueEqual(
+                                pos, helper.absolutePos(cell.below()), "Ground position");
+                        helper.assertTrue(
+                                state.is(Blocks.SOUL_SAND), "Item callback sees soul sand");
+                        checkedGround = true;
+                        super.checkFallDamage(dy, grounded, state, pos);
+                    }
+                };
+        drop.setDeltaMovement(1, 0, 0);
+        drop.move(MoverType.PISTON, PistonFixture.PUSH);
+        helper.assertTrue(drop.checkedGround, "Item received the fall callback");
+        helper.assertValueEqual(drop.position(), start.add(PistonFixture.PUSH), "Clear item push");
+        helper.assertValueEqual(
+                drop.getDeltaMovement().x,
+                (double) Blocks.SOUL_SAND.getSpeedFactor(),
+                "Item speed");
+        helper.succeed();
+    }
+
+    @GameTest
     public void blockedPushKeepsTheGroundLookup(GameTestHelper helper) {
         var cell = new BlockPos(1, 1, 1);
+        helper.setBlock(cell.below(), Blocks.SOUL_SAND);
         helper.setBlock(cell.east(), Blocks.OBSIDIAN);
         var fixture = PistonFixture.at(helper, cell);
         var tnt = fixture.tnt();
         var push = PistonFixture.PUSH;
+        tnt.setDeltaMovement(1, 0, 1);
         fixture.push();
         helper.assertTrue(tnt.horizontalCollision, "TNT reached the wall");
+        helper.assertTrue(tnt.getDeltaMovement().x == 0, "Wall stops eastward velocity");
+        helper.assertValueEqual(
+                tnt.getDeltaMovement().z,
+                (double) Blocks.SOUL_SAND.getSpeedFactor(),
+                "Speed along the wall");
         helper.assertFalse(
                 PistonMovement.canSkipGroundRead(tnt, MoverType.PISTON, push), "Wall contact");
         helper.succeed();

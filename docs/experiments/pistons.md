@@ -157,6 +157,24 @@ or landing and always read the speed factor. With 3,000 TNT this skipped all 6,0
 path and 3,000 at the wall. Both pairs saved 24 bytes per skipped lookup. Move time varied in both
 directions. GameTests cover soul sand and the obsidian stop
 
+Keep the shortcut off for dropped items. In Minecraft 26.3, `Entity.move` passes the ground state to
+`checkFallDamage` and collision response. A subclass can read it even during a free push. Lithium 0.26.6
+changes collision resolution but leaves that lookup and the two reads in `getBlockSpeedFactor` intact
+
+We pushed 1,500 drops horizontally over soul sand per batch. Skipping the first lookup saved 1,500 reads
+on free pushes and none against obsidian. All 3,000 speed reads remained. Position, velocity, collision flags
+and fall distance matched. Allocations per move stayed flat in each pair
+
+| Free push (ns/move) | Without Lithium | With Lithium |
+| ------------------- | --------------: | -----------: |
+| Original hook       |   1,225 / 1,301 |    599 / 507 |
+| Direct arguments    |       900 / 968 |    402 / 408 |
+
+Each cell compares normal / skipped item reads. The first run used 11 alternating pairs after 20 warm-up pairs.
+The second used 21 after 32, passed the move arguments directly and cleared movement records between pushes.
+Compare medians within each pair. The first Lithium gain disappeared on the second setup. The unchanged wall
+control also varied, from 1,264 to 1,431 ns without Lithium in the first run
+
 ## Lithium collision lists
 
 For ordinary TNT moving horizontally on one axis without stepping up, pass Lithium's sweeper directly to
