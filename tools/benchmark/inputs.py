@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import shutil
 
+from tools.takt import RuntimeState
 from tools.matrix import ModSet
 from tools.variant import ResolvedVariant
 
@@ -104,3 +105,27 @@ class FrozenInputs:
         config = directory / "config/takt.properties"
         if (config.read_bytes() if config.exists() else None) != variant.config:
             raise ValueError("Installed config differs from the requested variant")
+
+
+def verify_activation(
+    state: RuntimeState,
+    variant: ResolvedVariant,
+    inputs: FrozenInputs,
+    previous: dict[str, RuntimeState],
+    feature: str | None,
+) -> None:
+    state.validate(variant, inputs.mods.required, inputs.mods.environment.mods.exclude)
+    if variant.name in previous and state != previous[variant.name]:
+        raise ValueError(f"Runtime changed between runs of {variant.name}")
+    if previous and feature:
+        other = next(iter(previous.values()))
+        if other.mods != state.mods:
+            raise ValueError("Loaded mods changed during feature comparison")
+        changed = {
+            key
+            for key, value in state.features.items()
+            if other.features.get(key) != value
+        }
+        if changed != (set() if variant == inputs.variants[0] else {feature}):
+            raise ValueError(f"Unexpected feature changes: {changed}")
+    previous[variant.name] = state

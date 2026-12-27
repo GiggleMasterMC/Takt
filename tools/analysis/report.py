@@ -16,6 +16,7 @@ import subprocess
 import sys
 from typing import cast
 
+from tools.analysis.parity import compare_replay
 from tools.analysis.jfr import jfr_summary
 from tools.benchmark.schedule import MEASUREMENT_TICKS, WARMUP_TICKS, orders
 from tools.benchmark.scenarios import tnt
@@ -438,6 +439,14 @@ def report(results: Path, tool: Path | None) -> int:
             print(f"Unsupported stress scenario: {name!r}", file=sys.stderr)
             return 1
         scenario = name
+    if scenario == "tnt":
+        try:
+            a, b = (results / "parity" / run.variant for run in runs[:2])
+            compare_replay("tnt", a, b)
+        except (ValueError, OSError) as error:
+            print(f"TNT parity failed: {error}", file=sys.stderr)
+            return 1
+        print("TNT parity passed for two controlled explosions")
     title = f"stress/{scenario}" if scenario else workload
     if manifest.get("sprint") is True:
         title += " sprint"
@@ -449,6 +458,16 @@ def report(results: Path, tool: Path | None) -> int:
             if not (run.path / COMPLETE).is_file():
                 raise ValueError("Missing completion marker")
             measurement = read_measurement(run, manifest, scenario)
+            if scenario == "tnt":
+                interrupted = tnt.interrupted_bursts(
+                    run.path / "bench-console.log", MEASUREMENT_TICKS
+                )
+                if interrupted:
+                    print(
+                        f"{run.path.name}: command limit reached during {', '.join(sorted(interrupted))} burst(s). "
+                        "Discard burst timings. The report covers earlier waves only",
+                        file=sys.stderr,
+                    )
         except (OSError, ValueError, KeyError, csv.Error) as error:
             issues.append(f"{run.path.name}: {error}")
             continue

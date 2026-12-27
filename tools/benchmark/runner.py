@@ -9,7 +9,14 @@ from tempfile import TemporaryDirectory
 from time import monotonic, monotonic_ns, sleep
 
 from tools.analysis import report as results
-from tools.benchmark.inputs import FrozenInputs, digest, world_digest, write_json
+from tools.benchmark import replay
+from tools.benchmark.inputs import (
+    FrozenInputs,
+    digest,
+    world_digest,
+    write_json,
+    verify_activation,
+)
 from tools.benchmark.platform import configure_mods, pinned_process
 from tools.benchmark.schedule import Comparison, WARMUP_TICKS, MEASUREMENT_TICKS, orders
 from tools.benchmark.scenarios import tnt
@@ -35,7 +42,6 @@ from tools.server import Console, Fixture, Server, ServerConfig
 from tools.server.config import LOCAL
 from tools.server.mods import installed_mods
 from tools.takt import RuntimeState
-from tools.variant import ResolvedVariant
 
 WORLD = "benchmark-world"
 CPU_COUNT = 3
@@ -399,6 +405,7 @@ def execute_workload(args: Benchmark, directory: Path, console: Console) -> None
     stop_profiles(args, directory, console)
     if args.scenario == "tnt":
         # Reject a failed wave before arming either large burst
+        tnt.interrupted_bursts(console.log, MEASUREMENT_TICKS)
         tnt.validate_waves(before, WARMUP_TICKS, warm_blasts)
         tnt.validate_waves(counts, MEASUREMENT_TICKS, blasts)
         observations["explosions"] = {
@@ -474,30 +481,6 @@ def verify_fixture(fixture: Path) -> dict[str, object]:
     } != metadata.get("mods"):
         raise ValueError(f"Benchmark fixture modpack changed: {fixture / 'mods'}")
     return metadata
-
-
-def verify_activation(
-    state: RuntimeState,
-    variant: ResolvedVariant,
-    inputs: FrozenInputs,
-    previous: dict[str, RuntimeState],
-    feature: str | None,
-) -> None:
-    state.validate(variant, inputs.mods.required, inputs.mods.environment.mods.exclude)
-    if variant.name in previous and state != previous[variant.name]:
-        raise ValueError(f"Runtime changed between runs of {variant.name}")
-    if previous and feature:
-        other = next(iter(previous.values()))
-        if other.mods != state.mods:
-            raise ValueError("Loaded mods changed during feature comparison")
-        changed = {
-            key
-            for key, value in state.features.items()
-            if other.features.get(key) != value
-        }
-        if changed != (set() if variant == inputs.variants[0] else {feature}):
-            raise ValueError(f"Unexpected feature changes: {changed}")
-    previous[variant.name] = state
 
 
 def run(args: Benchmark, *additional: Benchmark) -> None:
@@ -579,6 +562,17 @@ def run_environment(
     manifest["serverSettings"] = settings
     results.planned_runs(output, manifest)
     write_json(output / "benchmark.json", manifest)
+    if args.scenario == "tnt":
+        # Capture ordered traces in separate JVMs so the timed loops have no replay hooks
+        replay.pair(
+            "tnt",
+            output / "parity",
+            matrix.fixture,
+            args.java,
+            inputs,
+            args.feature,
+            args.keep_server,
+        )
     previous: dict[str, RuntimeState] = {}
     for repeat, pair in enumerate(orders(*inputs.variants), 1):
         for index, variant in enumerate(pair, 1):

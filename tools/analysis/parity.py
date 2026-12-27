@@ -1,6 +1,9 @@
 """Compare TNT probe evidence in capture order, independent of timing"""
 
+import json
+from pathlib import Path
 import re
+from typing import cast
 from struct import Struct
 
 
@@ -104,3 +107,83 @@ def compare_bore(reference: str, candidate: str) -> None:
     for field in BORE_FIELDS:
         if before[field] != after[field]:
             raise ValueError(f"Different {field}: {before[field]} != {after[field]}")
+
+
+# Only deterministic fields participate in the comparison. CSVs hold the per-run diagnostics
+EXPECTED: dict[str, dict[str, int | None]] = {
+    "tnt": {
+        "explosions": 2,
+        "hits": 4,
+        "pushes": 6,
+        "success": 4,
+        "damage": None,
+        "tntDmg": 0,
+        "blocks": 10,
+        "world": None,
+        "items": 10,
+        "stacks": None,
+        "drops": None,
+        "rng": None,
+    },
+    "pistons": {"pushes": 12000, "free": None, "wall": None},
+    "path": {
+        "missing": 2,
+        "partial": 3,
+        "reached": 18,
+        "nodes": 1029,
+        "routeHash": None,
+    },
+    "donjon": {
+        "pieces": 14867,
+        "queries": 59734,
+        "hits": 34018,
+        "orderedHash": 2974228376923629885,
+    },
+    "cold-access": {
+        "chunks": 6,
+        "structureLookups": 12,
+        "fullLookups": 6,
+        "orderedHash": None,
+    },
+    "inventory": {"changes": 8, "awards": None, "order": None},
+    "save-phase": {"saves": 4, "checkedSlots": 205},
+    "tracking": {"staged": 597199, "handled": 368001, "survivors": 2501},
+}
+
+
+def observations(name: str, directory: Path) -> dict[str, int]:
+    expected = EXPECTED[name]
+    path = directory / "taktbench-replay.json"
+    values: object = json.loads(path.read_text(encoding="utf-8"))
+    if (
+        not isinstance(values, dict)
+        or set(cast(dict[str, object], values)) != expected.keys()
+    ):
+        raise ValueError(f"{path}: expected {', '.join(expected)}")
+    counters = cast(dict[str, int], values)
+    for key, value in counters.items():
+        wanted = expected[key]
+        if type(value) is not int or (wanted is not None and value != wanted):
+            raise ValueError(f"{path}: unexpected {key}={value!r}")
+    if name == "tnt" and not 0 < counters["stacks"] <= counters["items"]:
+        raise ValueError(f"{path}: invalid drop count")
+    if name == "inventory" and counters["awards"] not in (4, 12):
+        raise ValueError(f"{path}: invalid advancement count")
+    return counters
+
+
+def compare_replay(name: str, reference: Path, candidate: Path) -> dict[str, int]:
+    before = observations(name, reference)
+    after = observations(name, candidate)
+    for key, value in before.items():
+        if after[key] != value:
+            raise ValueError(f"{name}: different {key}: {value} != {after[key]}")
+    if name == "tnt":
+        for key, compare in (("hits", compare_hits), ("pushes", compare_pushes)):
+            file = f"taktbench-{key}.bin"
+            compare(
+                (reference / file).read_bytes(),
+                (candidate / file).read_bytes(),
+                before[key],
+            )
+    return before

@@ -49,7 +49,9 @@ def run_tests(argv: list[str]) -> int:
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, prog="python -m tools")
-    parser.add_argument("command", choices=("test", "bench", "report", "prepare"))
+    parser.add_argument(
+        "command", choices=("test", "bench", "replay", "report", "prepare")
+    )
     command = parser.parse_args(argv[:1]).command
     if command == "test":
         return run_tests(argv[1:])

@@ -10,6 +10,8 @@ from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
 from dataclasses import replace
+from tools.analysis.parity import EXPECTED
+from tools.checks.test_parity import hit, push
 from tools.analysis import report as benchmark_report
 from tools.benchmark import runner
 from tools.benchmark.scenarios.stress import validate_flow_clock
@@ -61,6 +63,9 @@ class BenchmarkTests(unittest.TestCase):
         self.root = Path(self.enterContext(TemporaryDirectory(dir=LOCAL)))
         fixture = self.root / "fixture"
         (fixture / "mods").mkdir(parents=True)
+        (fixture / "libraries").mkdir()
+        (fixture / "versions").mkdir()
+        (fixture / "eula.txt").touch()
         (fixture / runner.WORLD).mkdir()
         runner.write_json(
             fixture / "takt-bench-fixture.json",
@@ -97,7 +102,68 @@ class BenchmarkTests(unittest.TestCase):
             patch.object(runner.Server, "stop", autospec=True, side_effect=self.stop)
         )
         self.enterContext(patch.object(runner.tnt, "arm_burst"))
+        self.enterContext(patch.object(runner.replay, "start"))
+        self.enterContext(patch.object(runner.replay, "capture", self.capture))
         self.enterContext(redirect_stdout(StringIO()))
+
+    def capture(self, server: runner.Server, name: str, target: Path) -> None:
+        self.assertEqual(name, "tnt")
+        runner.write_json(
+            target / "taktbench-replay.json",
+            {
+                key: 1 if value is None else value
+                for key, value in EXPECTED[name].items()
+            },
+        )
+        (target / "taktbench-hits.bin").write_bytes(b"".join(hit(i) for i in range(4)))
+        (target / "taktbench-pushes.bin").write_bytes(push(1) * 6)
+
+    def test_burst_limit_is_reported_separately_from_waves(self) -> None:
+        runner.run(self.args)
+        log = self.last / "bench-console.log"
+        limit = "Command execution stopped due to limit (executed 65536 commands)\n"
+        log.write_text(
+            "TAKT_BENCH_DONE ticks=2400 explosions=1560\nTAKT_BURST_READY\n"
+            + limit
+            + "TAKT_BURST_READY\n"
+            + limit,
+            encoding="utf-8",
+        )
+        self.assertIn("first, repeat", self.report(0))
+        log.write_text(limit, encoding="utf-8")
+        output = self.report(1)
+        self.assertIn("before waves finished", output)
+        self.assertNotIn("Per-variant medians", output)
+
+    def test_bad_trace_prevents_warmup(self) -> None:
+        def reordered(server: runner.Server, name: str, target: Path) -> None:
+            self.capture(server, name, target)
+            if target.name == "B":
+                (target / "taktbench-hits.bin").write_bytes(
+                    b"".join(hit(i) for i in (0, 2, 1, 3))
+                )
+
+        with (
+            patch.object(runner.replay, "capture", reordered),
+            self.assertRaisesRegex(ValueError, "hit 2 differs in target"),
+        ):
+            runner.run(self.args)
+        self.assertEqual(self.started, [])
+        self.assertIn("TNT parity failed", self.report(1))
+
+    def test_report_rechecks_traces_before_aggregating(self) -> None:
+        runner.run(self.args)
+        path = self.results / "parity/B/taktbench-replay.json"
+        counts = benchmark_report.read_json(path)
+        for key in ("world", "rng", "hits", "blocks", "items", "drops", "damage"):
+            with self.subTest(key=key):
+                runner.write_json(path, {**counts, key: 42})
+                output = self.report(1)
+                self.assertIn(key, output)
+                self.assertNotIn("2 run(s)", output)
+        runner.write_json(path, counts)
+        (path.parent / "taktbench-pushes.bin").unlink()
+        self.assertIn("taktbench-pushes.bin", self.report(1))
 
     def jar(self, name: str, mod: str) -> Path:
         path = self.root / f"{name}.jar"
@@ -129,6 +195,7 @@ class BenchmarkTests(unittest.TestCase):
         directory = instance.directory
         target = instance.results
         assert target is not None
+        (target / "bench-console.log").touch()
         self.workspaces.append(directory)
         self.started.append(target.name)
         i = 0 if target.name.endswith("-A") else 1
@@ -154,7 +221,7 @@ class BenchmarkTests(unittest.TestCase):
             patch.object(runner, "stress_counts", side_effect=[self.before, self.after])
         )
         self.enterContext(patch.object(runner, "probe_ticks", probe))
-        return Mock()
+        return Mock(log=target / "bench-console.log")
 
     def stop(self, instance: runner.Server) -> None:
         if self.interrupt and instance.results == self.last:

@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 
 from tools.analysis.report import report
-from tools.benchmark import runner, schedule
+from tools.benchmark import replay, runner, schedule
 from tools.benchmark.scenarios import vertical
 from tools.benchmark.scenarios.stress import SCENARIOS
 from tools.environment import ModSelection
@@ -110,7 +110,9 @@ def plan(args: argparse.Namespace, java: Path) -> list[runner.Benchmark]:
         if workload == "worldgen"
         else f"{schedule.WARMUP_TICKS} + {schedule.MEASUREMENT_TICKS} ticks ({'sprint' if sprint else 'paced'})"
     )
-    print(f"{order}  {timing}  {len(jobs) * len(pair.schedule())} JVMs")
+    if scenario == "tnt":
+        print(f"Controlled TNT replay before timing: {2 * len(jobs)} separate JVMs")
+    print(f"{order}  {timing}  {len(jobs) * len(pair.schedule())} measured JVMs")
     return jobs
 
 
@@ -127,6 +129,9 @@ def execute(command: str, argv: list[str]) -> int:
         parser.add_argument("--jfr-tool", type=Path)
         args = parser.parse_args(argv)
         path = result_path(args.result)
+        if (path / "replays.json").exists():
+            replay.report(path)
+            return 0
         if (path / "manifest.json").exists():
             vertical.report(path)
             return 0
@@ -137,7 +142,8 @@ def execute(command: str, argv: list[str]) -> int:
             raise ValueError(f"No benchmark manifest under {path}")
         return max(report(child.parent, args.jfr_tool) for child in children)
     parser.add_argument("--java", type=Path)
-    parser.add_argument("--cpus", type=cpu_list, default=(0, 2, 4))
+    if command != "replay":
+        parser.add_argument("--cpus", type=cpu_list, default=(0, 2, 4))
     parser.add_argument("--fixture", default="modpack")
     if command == "prepare":
         parser.add_argument("--source", type=Path, required=True)
@@ -154,7 +160,10 @@ def execute(command: str, argv: list[str]) -> int:
         )
         return 0
     parser.add_argument(
-        "scenario", choices=(*SCENARIOS, "items", "mixed", "worldgen", "vertical")
+        "scenario",
+        choices=("all", *replay.EXPECTED)
+        if command == "replay"
+        else (*SCENARIOS, "items", "mixed", "worldgen", "vertical"),
     )
     parser.add_argument("--output")
     mode = parser.add_mutually_exclusive_group()
@@ -171,15 +180,42 @@ def execute(command: str, argv: list[str]) -> int:
     parser.add_argument(
         "--without", dest="exclude", action="append", default=[], metavar="MOD"
     )
+    for flag in ("matrix", "plan", "keep-server"):
+        parser.add_argument("--" + flag, action="store_true")
+    if command == "replay":
+        parser.add_argument("--pack", action="store_true")
+        args = parser.parse_args(argv)
+        java = args.java.resolve(strict=True) if args.java else java_executable()
+        matrix = Matrix.load(fixture_path(args.fixture))
+        base = (
+            ModSelection.pack()
+            if args.pack
+            else ModSelection.minimal("fabric-api", "carpet")
+        )
+        choices = environments(
+            base.with_mods(*args.include).without(*args.exclude), args.matrix
+        )
+        jobs = replay.plan(
+            args.scenario,
+            matrix,
+            tuple(matrix.resolve(env, probe=args.probe) for env in choices),
+        )
+        pair = comparison(args)
+        pair.resolve()
+        output = result_path(args.output or "replay-" + args.scenario)
+        for job in jobs:
+            print(f"{job.path}  {len(job.mods.jars)} JARs  A B")
+        if not args.plan:
+            replay.run(
+                jobs, matrix.fixture, java, pair, output, args.feature, args.keep_server
+            )
+        return 0
     parser.add_argument("--sprint", action=argparse.BooleanOptionalAction, default=None)
     for option in (
         "minimal",
-        "matrix",
-        "plan",
         "jfr",
         "spark",
         "movement-queue",
-        "keep-server",
     ):
         parser.add_argument("--" + option, action="store_true")
     parser.add_argument("--dimension", default="minecraft:the_nether")
