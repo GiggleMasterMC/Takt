@@ -4,9 +4,9 @@
 
 ## Current work
 
-The cleanup checks passed locally. Next, check pushability,
-connected block groups and the movement limit. Finish the [piston review](#piston-movement) before
-[chunk access](#chunk-access-across-workloads) and [TNT explosions](#tnt-explosions)
+The [piston review](#piston-movement) covered all seven code paths. Next, trace
+[chunk access](#chunk-access-across-workloads) by caller and requested status before
+[TNT explosions](#tnt-explosions)
 
 ## Review production code
 
@@ -32,9 +32,12 @@ Work down this list in order
    section filter for drops and stream their single-axis horizontal collisions with Lithium
 6. [x] Keep both [horizontal honey searches](docs/experiments/pistons.md#honey-blocks). A push can add a rider
    in the same half step. A combined empty check added a third search whenever a drop rode the block
-7. [ ] Check pushability and connected block groups, including the movement limit
+7. [x] Skip [empty side branches](docs/experiments/pistons.md#connected-blocks) before reading the same air
+   block twice. Keep the pushability checks and shared 12-block limit
+   - [ ] Verify the gain under sustained farm load with and without Lithium. Compare empty side branches per
+         tick and time in the resolver with the full cost of moving the blocks
 
-Extend the piston head, slime and retracting honey GameTests as each case comes up
+Extend the piston GameTests as each case comes up
 
 - [ ] Cover normal and sticky pistons, free and blocked pushes, both horizontal and vertical
 - [ ] Cover slime and honey assemblies, flying machines, small farms and large stacks

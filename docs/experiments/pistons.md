@@ -256,6 +256,36 @@ searches and added 256 B per step without Lithium or 232 B with it. Keep the two
 Reusing the local surface box saved 64 B against a hook that always built a fresh box. The unmodified
 empty step already allocated the same 392 B without Lithium and 376 B with it. We dropped the hook
 
+## Connected blocks
+
+Minecraft 26.3 resolves an extension before scheduling the block event and again when moving the blocks.
+The world can change between those calls. Keep both checks. Within one call, `addBranchingBlocks` reads
+each side neighbor of a slime or honey block. For air, `addBlockLine` would read the same position again
+and immediately return success. Takt skips that branch at the first read
+
+Lithium 0.26.6 reuses the direction array in this loop. The transformed resolver still calls the attachment
+check and `addBlockLine`. Takt leaves both in place for non-air neighbors. Minecraft handles push reactions,
+the world border, block entities, line ordering and the shared push limit
+
+Median ns per eastward resolution, including construction and hashing the ordered push and destroy lists.
+Each pair shows the guard off / on. Skips count second reads avoided per resolution
+
+| Layout         | Skips | Without Lithium | With Lithium |
+| -------------- | ----: | --------------: | -----------: |
+| Stone          |     0 |       157 / 168 |    114 / 108 |
+| Slime          |     4 |       435 / 296 |    212 / 181 |
+| Slime, no air  |     0 |       562 / 532 |    293 / 295 |
+| 12 honey, line |    48 |     2702 / 1944 |  2886 / 2108 |
+| 4 x 3 slime    |    32 |     4651 / 2929 |  2186 / 1751 |
+
+We alternated 11 pairs after 18 warm-up pairs in each JVM. Batches ran 4,096 resolutions for small layouts
+and 1,024 for the two large ones. Ordered lists matched and median bytes allocated stayed flat. Stone never
+reaches the hook. The two controls show how much short timings can vary. Farm throughput remains untested
+
+GameTests check the order of three honey rows, breaking a torch at the limit, refusing a thirteenth block
+and recovering when it becomes cave air. Obsidian stops a row from the front but stays behind on the side.
+Retracting slime pulls the attached stones and leaves adjacent honey in place
+
 ## Lithium collision lists
 
 For ordinary TNT and drops moving horizontally on one axis without stepping up, pass Lithium's sweeper directly to
