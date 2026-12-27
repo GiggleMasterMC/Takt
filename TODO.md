@@ -4,7 +4,8 @@
 
 ## Current work
 
-Trace [explosion visibility](#tnt-explosions) with Lithium and Polymer
+Start with benchmark discovery and the piston scenarios. Then trace
+[explosion visibility](#tnt-explosions) with Lithium and Polymer
 
 ## Piston movement
 
