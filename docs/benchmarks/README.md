@@ -119,6 +119,7 @@ warm-up and at the end. Only bridge scenarios need a Carpet player. All arenas e
 - [`piston-farm`](#piston-farm) adds ten slime or honey blocks to each lane
 - [`piston-single`](#piston-farm) spaces the 16 pistons four blocks apart and powers each separately
 - [`tnt`](#tnt-explosions) checks repeated detonations, block drops and two bursts of 10,000 TNT
+- [`tnt-waves`](#small-tnt-waves) measures setup, visibility and drops without the two large bursts
 
 ```sh
 python -m tools bench moving-drops --feature mixin.watercurrent --output item-stress --sprint --jfr --movement-queue
@@ -187,6 +188,22 @@ at 49 positions above obsidian with four glass blocks and three iron golems. It 
 Each burst must finish in one tick. Read `first-ticks.csv` and `repeat-ticks.csv` for durations and the matching
 `*-metrics.json` files for CPU and allocation. The report covers only the waves. A command limit during setup or
 waves invalidates the run. A later limit in a burst invalidates that burst's timing even if all TNT exploded
+
+### Small TNT waves
+
+```sh
+python -m tools bench tnt-waves --output visibility
+python -m tools bench tnt-waves --baseline .local/reference.jar --output floor
+```
+
+`tnt-waves` runs the same parity check and waves. It toggles `mixin.explosionvisibility` unless you supply a
+baseline or another feature. Match the zero-based `index` in `taktbench-waves.csv` to rows in `taktbench-ticks.csv`.
+`spawned` marks setup and `blasts` marks detonations. Group the remaining ticks separately
+
+Compare TNT targets with calls to `getSeenPercent` (`tntTraces`). Each skipped call avoids a grid of rays.
+`tickBytes` measures server thread allocations. Windows reports thread time in coarse steps, so the probe reads
+`cycles` with `QueryThreadCycleTime`. Linux records `cpuNanos`. Both exclude work between ticks.
+Use `serverCpuNanos` in the metrics file for the whole window
 
 ## Trace movement queues
 

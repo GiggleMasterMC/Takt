@@ -174,7 +174,7 @@ class BenchmarkTests(unittest.TestCase):
             if mod == "takt_benchmark_probe":
                 archive.writestr(
                     "taktbench-probes.json",
-                    '{"samples":["explosion-seed","movement-queue","piston-movement"],"replays":["tnt"]}',
+                    '{"samples":["explosion-seed","movement-queue","piston-movement","tnt-waves"],"replays":["tnt"]}',
                 )
             if mod == "takt":
                 archive.writestr("takt-features.json", '[{"id":"mixin.spawning"}]')
@@ -390,6 +390,16 @@ class BenchmarkTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "repeat burst ended after 9999"):
             runner.run(self.args)
         self.assertIn("A: no complete runs", self.report(1))
+
+    def test_wave_comparison_keeps_parity_and_skips_bursts(self) -> None:
+        self.args = replace(self.args, scenario="tnt-waves")
+        self.blasts = [4680, 1560]
+        self.assertEqual(self.args.probes, ("explosion-seed", "tnt-waves"))
+        with patch.object(tnt.Tnt, "measure_bursts") as bursts:
+            runner.run(self.args)
+            bursts.assert_not_called()
+        self.assertTrue((self.results / "parity/A/taktbench-replay.json").is_file())
+        self.assertIn("B: 2 run(s)", self.report(0))
 
     def test_incomplete_waves_stop_before_bursts(self) -> None:
         self.blasts[1] -= 1
