@@ -18,8 +18,36 @@ import net.minecraft.world.phys.AABB;
 
 public final class ExplosionDropTests {
     @GameTest
+    public void leaveNoDropsAfterASingleStack(GameTestHelper helper) {
+        var level = helper.getLevel();
+        try (var fixture = ExplosionFixture.inAir(helper)) {
+            var origin = fixture.origin();
+            var block = origin.east();
+            var area = new AABB(origin).inflate(3);
+            fixture.set(block, Blocks.NETHERRACK);
+            fixture.explode(fixture.charge(0, 0, 0), Explosion.BlockInteraction.DESTROY);
+            var drops = level.getEntitiesOfClass(ItemEntity.class, area);
+            try {
+                helper.assertValueEqual(drops.size(), 1, "One dropped stack");
+                var drop = drops.getFirst();
+                helper.assertValueEqual(drop.blockPosition(), block, "Original block position");
+                helper.assertTrue(drop.getItem().is(Items.NETHERRACK), "Netherrack drop");
+                helper.assertValueEqual(drop.getItem().getCount(), 1, "One item");
+            } finally {
+                drops.forEach(ItemEntity::discard);
+            }
+            fixture.explode(fixture.charge(0, 0, 0), Explosion.BlockInteraction.DESTROY);
+            helper.assertTrue(
+                    level.getEntitiesOfClass(ItemEntity.class, area).isEmpty(),
+                    "The next explosion has no drops");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
     public void preservesSingleStackForSpawning(GameTestHelper helper) {
         var drops = new DropList();
+        helper.assertFalse(drops.iterator().hasNext(), "Nothing to spawn before the first drop");
         helper.assertFalse(drops.candidates().hasNext(), "No candidates before the first drop");
         drops.add(() -> true);
         helper.assertFalse(drops.candidates().hasNext(), "Full stack has no space for merging");

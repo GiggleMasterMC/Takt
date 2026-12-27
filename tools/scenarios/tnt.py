@@ -45,7 +45,7 @@ def burst() -> Iterator[str]:
     yield "say TAKT_BURST_READY"
 
 
-def create_tnt_pack(pack: Datapack) -> None:
+def create_tnt_pack(pack: Datapack, *, single_drop: bool = False) -> None:
     pack.function("load", [NETHER + "forceload add 624 -16 672 32"])
     corners = " ".join(f"if loaded {x} 208 {z}" for x in (624, 672) for z in (-16, 32))
     pack.function(
@@ -81,7 +81,12 @@ def create_tnt_pack(pack: Datapack) -> None:
             ],
             NETHER + "setblock 646 208 8 redstone_block",
             # Keep one blast outside the stack so later blasts cannot destroy all the drops
-            NETHER + "fill 658 208 7 660 210 9 netherrack",
+            NETHER
+            + (
+                "setblock 658 208 8 netherrack"
+                if single_drop
+                else "fill 658 208 7 660 210 9 netherrack"
+            ),
             NETHER
             + 'summon tnt 657.5 208 8.5 {fuse:8s,Motion:[0.0d,0.0d,0.0d],Tags:["tb_tnt"]}',
             "schedule function takt_stress:pushed 4t",

@@ -8,15 +8,17 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import taktbench.ProbeMixin;
+import taktbench.tnt.DropStats;
 import taktbench.tnt.TntScenario;
 
-@ProbeMixin("tnt")
+@ProbeMixin({"tnt", "explosion-drops"})
 @Mixin(ServerLevel.class)
 abstract class DropTraceMixin {
     @Inject(method = "addFreshEntity", at = @At("RETURN"))
     private void recordDrop(Entity entity, CallbackInfoReturnable<Boolean> callback) {
+        if (!(entity instanceof ItemEntity item) || !callback.getReturnValueZ()) return;
         var trace = TntScenario.active;
-        if (trace != null && entity instanceof ItemEntity item && callback.getReturnValueZ())
-            trace.drop(item);
+        if (trace != null) trace.drop(item);
+        DropStats.spawned(item);
     }
 }

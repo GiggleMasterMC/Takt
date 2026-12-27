@@ -401,6 +401,22 @@ class BenchmarkTests(unittest.TestCase):
         self.assertTrue((self.results / "parity/A/taktbench-replay.json").is_file())
         self.assertIn("B: 2 run(s)", self.report(0))
 
+    def test_drop_probe_changes_only_the_isolated_charge(self) -> None:
+        def commands(scenario: str) -> list[str]:
+            pack = self.root / scenario
+            replace(self.args, scenario=scenario).case().write_pack(pack)
+            path = pack / "data/takt_stress/function/wave.mcfunction"
+            return path.read_text(encoding="utf-8").splitlines()
+
+        scenario = replace(self.args, scenario="tnt-drops")
+        self.assertEqual(scenario.probes, ("explosion-seed", "explosion-drops"))
+        self.assertEqual(scenario.definition.parity, "tnt")
+        self.assertFalse(scenario.definition.bursts)
+        wave = commands("tnt-waves")
+        index = wave.index(tnt.NETHER + "fill 658 208 7 660 210 9 netherrack")
+        wave[index] = tnt.NETHER + "setblock 658 208 8 netherrack"
+        self.assertEqual(commands("tnt-drops"), wave)
+
     def test_incomplete_waves_stop_before_bursts(self) -> None:
         self.blasts[1] -= 1
         with patch.object(tnt.Tnt, "measure_bursts") as bursts:

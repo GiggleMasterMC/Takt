@@ -120,6 +120,7 @@ warm-up and at the end. Only bridge scenarios need a Carpet player. All arenas e
 - [`piston-single`](#piston-farm) spaces the 16 pistons four blocks apart and powers each separately
 - [`tnt`](#tnt-explosions) checks repeated detonations, block drops and two bursts of 10,000 TNT
 - [`tnt-waves`](#small-tnt-waves) measures setup, visibility and drops without the two large bursts
+- [`tnt-drops`](#explosion-drops) splits block interactions by the number of stacks spawned
 
 ```sh
 python -m tools bench moving-drops --feature mixin.watercurrent --output item-stress --sprint --jfr --movement-queue
@@ -204,6 +205,21 @@ Compare TNT targets with calls to `getSeenPercent` (`tntTraces`). Each skipped c
 `tickBytes` measures server thread allocations. Windows reports thread time in coarse steps, so the probe reads
 `cycles` with `QueryThreadCycleTime`. Linux records `cpuNanos`. Both exclude work between ticks.
 Use `serverCpuNanos` in the metrics file for the whole window
+
+### Explosion drops
+
+```sh
+python -m tools bench tnt-drops --output drops
+python -m tools bench tnt-drops --baseline .local/reference.jar --output iterator
+```
+
+`tnt-drops` toggles `mixin.explosiondrops`. Supply a baseline to compare two builds at their defaults.
+The isolated charge breaks one Netherrack block. The other twelve charges give empty and multi-stack cases
+
+Compare rows in `taktbench-drops.csv` in file order. Each explosion records its tick index, affected block
+count, stack and item counts and a hash of item IDs, counts and block positions in spawn order.
+`nanos` and `bytes` cover the whole block interaction, including loot generation (`loot`), stack merging
+(`collect`) and item spawning (`spawn`). Group by `stacks` and compare the same phase across runs
 
 ## Trace movement queues
 

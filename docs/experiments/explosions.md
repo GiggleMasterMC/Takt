@@ -252,6 +252,33 @@ For 1,200 inputs of one type the cursor took 30.5 µs, a mask 33.1 µs, the guar
 167.8 µs. Groups won with eight types. At 27 inputs the guard beat the cursor, 0.65 vs 1.13 µs. A GameTest
 checks that 27 Netherrack blocks yield 27 items in two stacks
 
+### Empty and single-stack drops
+
+The [drop probe](../benchmarks/README.md#explosion-drops) ran 120 waves of 13 TNT per JVM with the full pack
+(153 mod JARs, including Lithium and Polymer), JDK 25, three logical CPUs and a 4 GiB heap. Each uncapped run
+used 7,200 warm-up ticks and 2,400 measured ticks. Of 1,560 explosions, 1,200 had no blocks to process,
+240 spawned one stack and 120 spawned three. The empty case says nothing about blocks that roll no loot
+
+Toggling `mixin.explosiondrops` raised allocation from 88 to 96 B per empty interaction and from 112 to 136 B
+when collecting the first stack. There is nothing to merge yet. We tried sharing an empty iterator and calling
+the list directly for Takt's own short lists. A used the existing cursor and B added both shortcuts
+
+| Run |   TPS | CPU µs/tick |  B/tick | p95 ms | p99 ms | Max ms |
+| --- | ----: | ----------: | ------: | -----: | -----: | -----: |
+| 1 A | 3,480 |       240.9 | 122,021 |  0.951 |  1.081 |  1.450 |
+| 1 B | 3,173 |       260.4 | 122,515 |  1.048 |  1.220 |  1.770 |
+| 2 B | 3,091 |       266.9 | 122,998 |  1.021 |  1.208 | 20.046 |
+| 2 A | 3,431 |       227.9 | 118,286 |  1.016 |  1.135 |  2.106 |
+
+CPU and allocations cover the server thread. B cut empty interactions to 64 B and single-stack collection
+to 80 B. Collecting all 240 singles saved 13 µs and 4 µs per run. Spawning one item alone averaged 17 to 22 µs.
+All 1,200 empty interactions combined took at most 113 µs
+
+Keep the existing cursor. Both pairs lost throughput and allocated more overall. Ticks without explosions
+also took 27 and 70 ms longer in total, so the drop timings cannot explain the gap. JFR showed an 18.43 ms
+GC pause during the 20.05 ms tick. All runs matched on spawn order, block positions, item IDs and counts
+(600 stacks, 2,520 items). The separate replay matched on damage, pushes, blocks, drops and the next random draw
+
 ## Repeated explosions and large bursts
 
 We compared the combined visibility and damage patch (A) with the split patches (B), both enabled.

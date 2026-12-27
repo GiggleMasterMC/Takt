@@ -4,12 +4,10 @@
 
 ## Current work
 
-Check the cost of [zero or one dropped stack](#tnt-explosions) per explosion
+Trace the [first explosion ray](#tnt-explosions) into each missing chunk
 
 ## TNT explosions
 
-- [ ] Check [small explosion drops](docs/experiments/explosions.md#small-tnt-waves) for zero or one stack.
-      Compare order, counts, positions and cost
 - [ ] Trace the [first ray](docs/experiments/explosions.md#block-rays-and-chunk-reads) into each missing chunk.
       Check which [blocking reads](docs/experiments/explosions.md#damage-with-visibility-enabled) can be skipped
       before requesting a chunk. Match block damage and the next random draw with and without Lithium
@@ -39,6 +37,8 @@ Check the cost of [zero or one dropped stack](#tnt-explosions) per explosion
 
 ## Stress tests and benchmarks
 
+- [ ] Reproduce the intermittent `PistonMovementTests.secondHalfStepMovesMixedStackIntoNextChunk` failure.
+      The player stayed 0.005 blocks short of the chunk boundary on tick zero
 - [ ] Combine a structure boundary and a sorter. Check piece hits, spawn lists, item flow and inventories
 - [ ] Run the [Piglin Donjon](docs/benchmarks/piglin-donjon.md) with C2ME and the full pack on approach and loaded.
       Cross 0 or 400 mobs with 0 or 64 hoppers. Reset only test mobs so drops survive
