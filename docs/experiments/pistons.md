@@ -286,6 +286,35 @@ GameTests check the order of three honey rows, breaking a torch at the limit, re
 and recovering when it becomes cave air. Obsidian stops a row from the front but stays behind on the side.
 Retracting slime pulls the attached stones and leaves adjacent honey in place
 
+## Branch center reads
+
+The main loop in `resolve` and the reorder loop in `addBlockLine` both read the center for `isSticky`.
+Each loop writes that argument to the resolver before the test. On a match, `addBranchingBlocks` takes
+the state and clears the slot before visiting neighbors. The next test overwrites any unused value.
+The backward search in `addBlockLine` stays untouched. Lithium still supplies the direction array
+
+We counted resolver calls to `Level.getBlockState` separately with Lithium 0.26.6. Each avoided call
+would request a full chunk that was already loaded. The timing probe kept both hooks installed and
+toggled the state transfer. Times are median ns per resolution before / after, including construction
+and hashing both ordered lists
+
+| Layout            |    Reads | Without Lithium | With Lithium |
+| ----------------- | -------: | --------------: | -----------: |
+| Stone             |    4 / 4 |       108 / 105 |      84 / 79 |
+| Slime             |   10 / 9 |       240 / 214 |    155 / 147 |
+| 12 honey, line    |  87 / 75 |     1750 / 1608 |  1213 / 1116 |
+| 4 x 3 slime       | 105 / 93 |     2304 / 2217 |  1712 / 1641 |
+| Intersecting rows |  62 / 56 |     1448 / 1381 |  1124 / 1081 |
+
+We alternated 13 pairs after 20 warm-up pairs per JVM, with 8,192 resolutions per small batch and 1,536
+for the last three layouts. The line improved in 13 and 12 pairs, the grid in 10 and 12. Stone skipped
+no reads. The short comparison covers the resolver only
+
+Wrapping the sticky test added 96 B on intersecting rows in both builds. Capturing its argument instead
+restored the original 1,632 B without Lithium and 1,320 B with it. Ordered hashes matched. One of the
+six saved reads came from reordering. GameTests check that row order and switch the same resolver from
+slime to honey between pulls
+
 ## Lithium collision lists
 
 For ordinary TNT and drops moving horizontally on one axis without stepping up, pass Lithium's sweeper directly to

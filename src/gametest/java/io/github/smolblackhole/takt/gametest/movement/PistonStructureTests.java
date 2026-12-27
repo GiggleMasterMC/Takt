@@ -48,6 +48,33 @@ public final class PistonStructureTests {
     }
 
     @GameTest
+    public void intersectingSlimeBranchesKeepBothRowsInPushOrder(GameTestHelper helper) {
+        helper.setBlock(BASE, Blocks.PISTON);
+        var first = BASE.east();
+        var second = first.east();
+        helper.setBlock(first, Blocks.STONE);
+        helper.setBlock(second, Blocks.SLIME_BLOCK);
+        helper.setBlock(second.above(), Blocks.STONE);
+        helper.setBlock(second.south(), Blocks.SLIME_BLOCK);
+        helper.setBlock(first.south(), Blocks.SLIME_BLOCK);
+        helper.setBlock(first.south().above(), Blocks.SLIME_BLOCK);
+        // The side branch reaches this stone after the block in front of it is already queued
+        helper.setBlock(first.above(), Blocks.STONE);
+        var resolver =
+                new PistonStructureResolver(
+                        helper.getLevel(), helper.absolutePos(BASE), Direction.EAST, true);
+        helper.assertTrue(resolver.resolve(), "The two rows can move together");
+        var a = helper.absolutePos(first);
+        var b = a.east();
+        helper.assertValueEqual(
+                resolver.getToPush(),
+                List.of(a, b, a.above(), b.above(), a.south(), b.south(), a.south().above()),
+                "The upper row moves in order after the branches meet");
+        helper.assertTrue(resolver.getToDestroy().isEmpty(), "The collision breaks nothing");
+        helper.succeed();
+    }
+
+    @GameTest
     public void retractingSlimePullsOnlyAttachedBlocks(GameTestHelper helper) {
         helper.setBlock(BASE, Blocks.STICKY_PISTON);
         var slime = BASE.east(2);
@@ -66,6 +93,13 @@ public final class PistonStructureTests {
                 List.of(first, first.above(), first.south()),
                 "Slime pulls both stones in order and leaves honey");
         helper.assertTrue(resolver.getToDestroy().isEmpty(), "Retraction breaks nothing");
+
+        helper.setBlock(slime, Blocks.HONEY_BLOCK);
+        helper.assertTrue(resolver.resolve(), "The same piston can pull honey instead");
+        helper.assertValueEqual(
+                resolver.getToPush(),
+                List.of(first, first.above(), first.north(), first.south()),
+                "The next resolution sees the new center and pulls the adjacent honey");
         helper.succeed();
     }
 }

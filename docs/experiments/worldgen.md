@@ -2,6 +2,49 @@
 
 [Documentation index](../README.md) · [Piglin Donjon benchmark](../benchmarks/piglin-donjon.md)
 
+## Chunk access
+
+We compared Minecraft 26.3 with the transformed GameTest server classes. The local run used Lithium 0.26.6,
+C2ME 0.4.2-alpha.0.126, VMP 0.2.0+beta.7.239 and ScalableLux 0.3.0-alpha.0.7 with Takt opt-ins enabled
+
+### What a lookup does
+
+- Vanilla `ServerChunkCache.getChunk` checks four entries by position and exact status on the server thread.
+  On a miss with loading requested, it adds an `UNKNOWN` ticket, updates distances if needed and asks the
+  holder for a future. A completed future can return immediately
+- Lithium replaces that loop with four packed keys. On a miss, `getChunkBlocking` checks the holder and
+  can use a completed status future. It suppresses repeated ticket refreshes at the same or weaker level
+  within a tick. A stronger request can still need a ticket
+- C2ME wraps the lookup. Its early return in `shortcutGetChunk` applies off the server thread. On the server
+  thread, the holder check uses C2ME's managed level. Its holder can trigger deferred work and wrap an
+  existing status future. Two different wrapper futures can refer to the same underlying work
+- During a synchronous wait, `managedBlock` polls tasks and calls `waitForTasks` when idle. Time inside
+  `getChunk` includes work on those tasks. Count the outer interval once and split it by activity
+
+### Where to cut work
+
+1. Both [piston loops](pistons.md#branch-center-reads) now pass the state tested by `isSticky` to the branch.
+   This avoids a second `Level.getBlockState` call, which requests `FULL` for valid positions
+2. In [TNT visibility](explosions.md#visibility-between-charges), a nonempty section can pass through
+   `BlastGeometry.emptySection` and then `inspect` for the same target. Try scanning the bounded cells
+   with the section already in hand. Preserve the empty fast path and recheck after each damage callback
+3. Lithium's `traverseBlock` already reuses the last chunk. A position cache miss followed by a chunk change
+   requests `FULL` with loading enabled. In a [separate burst](explosions.md#block-rays-and-chunk-reads),
+   all 99 slow reads were first requests. Trace those transitions before considering more caching
+
+### What the old probe missed
+
+`getChunkNow` checks vanilla's four slots for `FULL` and can populate them on a holder hit. Lithium's
+`getChunk` uses separate slots. C2ME checks both current and target status on a holder read. A null result
+doesn't establish whether a request started work, joined a pending load or needed disk I/O. The
+[51 nulls](explosions.md#chunk-activation) can't be classified from the recorded totals
+
+For the next trace, observe the existing branches without calling `getChunkNow` first. Group by caller,
+dimension, position, tick, requested status and load flag. Record ticket changes and the underlying status
+transition. Compare block reads with `StructureManager`, which requests `STRUCTURE_REFERENCES` for the
+queried chunk and `STRUCTURE_STARTS` for referenced starts. Keep the
+[existing fallback](#natural-spawning-in-the-full-modpack)
+
 ## Saved Nether fortress chunks
 
 A reload during a template read used to return the previous pack's dimensions to the in-flight caller.

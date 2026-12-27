@@ -4,9 +4,8 @@
 
 ## Current work
 
-The [piston review](#piston-movement) covered all seven code paths. Next, trace
-[chunk access](#chunk-access-across-workloads) by caller and requested status before
-[TNT explosions](#tnt-explosions)
+Next, trace [cold chunk requests](#chunk-access-across-workloads) by caller and status.
+Compare structure loading with TNT activation before [TNT explosions](#tnt-explosions)
 
 ## Review production code
 
@@ -45,16 +44,18 @@ Extend the piston GameTests as each case comes up
 
 ### Chunk access across workloads
 
+- [x] Compare [Minecraft, Lithium and C2ME](docs/experiments/worldgen.md#chunk-access) in the transformed server.
+      Lithium and `getChunkNow` use separate caches. Keep ticket and status checks intact
+- [x] Reuse the [branch center](docs/experiments/pistons.md#branch-center-reads) in both piston loops.
+      The slime grid dropped from 105 to 93 block reads. Intersecting rows saved six, one during reordering
 - [ ] Trace `getChunk` by caller, dimension, position and tick. Compare the requested status with the available
       status, ticket level and block/entity ticking state. Compare the
       [224,474 calls](docs/experiments/explosions.md#chunk-activation) with a non-TNT workload such as
       [structure loading](docs/experiments/worldgen.md)
-- [ ] Count cache hits, chunks ready after a cache miss, new requests and joins on existing futures.
-      Separate first requests from repeated calls for the same status. Identify ticket changes, disk reads,
-      generation and dependencies
+- [ ] Count hits, ready misses, new requests and joins at the existing branches. Avoid a `getChunkNow` preflight.
+      Follow C2ME's underlying status work across wrapper futures. Record ticket changes, disk reads and generation
 - [ ] Split elapsed time into lookup, work on the server thread while waiting, parking and synchronization.
-      Trace C2ME handoffs. Avoid double-counting nested tasks. Check which of the 51 calls without an immediately
-      available chunk actually required a status change
+      Trace C2ME handoffs. Avoid double-counting nested tasks. Replay the activation and classify new waits
 - [ ] Check for redundant requests at the caller before changing the lookup. Preserve required status,
       loading behavior and ticket lifetime. Compare ready and cold chunks separately
 
@@ -65,8 +66,8 @@ Investigate explosion performance after piston movement and chunk access
 - [ ] First isolate the [13-charge regression](docs/experiments/explosions.md#small-tnt-waves).
       Separate entity lookup, visibility fallback and block work on the slow wave ticks.
       Neither the scan nor the drop cursor explained it. Keep the 10,000-charge repeat as a separate control
-- [ ] [Visibility](docs/experiments/explosions.md#visibility-between-charges) - Count duplicate section reads.
-      Keep geometry live across damage callbacks
+- [ ] [Visibility](docs/experiments/explosions.md#visibility-between-charges) - Count repeat `getChunkNow` calls
+      from `emptySection` into `inspect` for one target. Keep geometry live across damage callbacks
 - [ ] [Damage](docs/experiments/explosions.md#damage-and-knockback) - Check avoidable entity queries and processing.
       Compare damage, target order, knockback and resulting velocities
 - [ ] [Drops](docs/experiments/explosions.md#block-drops) - Check overhead on small blasts with zero or one stack.
