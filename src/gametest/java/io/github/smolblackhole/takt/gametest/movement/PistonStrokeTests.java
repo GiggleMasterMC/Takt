@@ -1,5 +1,7 @@
 package io.github.smolblackhole.takt.gametest.movement;
 
+import io.github.smolblackhole.takt.gametest.GameTestPaths;
+import io.github.smolblackhole.takt.gametest.fixtures.PistonFixture;
 import java.util.List;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
@@ -9,9 +11,77 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ObserverBlock;
 import net.minecraft.world.level.block.piston.PistonBaseBlock;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
 
 public final class PistonStrokeTests {
     private static final int SETTLE_TICKS = 6;
+
+    @GameTest
+    public void onlyIdenticalQueuedExtensionsSkipResolution(GameTestHelper test) {
+        var base = new BlockPos(2, 2, 2);
+        var pos = test.absolutePos(base);
+        var area = new BoundingBox(pos);
+        var level = test.getLevel();
+        var piston = Blocks.STICKY_PISTON;
+        int extend = PistonBaseBlock.TRIGGER_EXTEND;
+        int east = Direction.EAST.get3DDataValue();
+        test.setBlock(
+                base, piston.defaultBlockState().setValue(PistonBaseBlock.FACING, Direction.EAST));
+        test.setBlock(base.east(), Blocks.STONE);
+        test.setBlock(base.west(), Blocks.REDSTONE_BLOCK);
+        level.clearBlockEvents(area);
+        try {
+            level.blockEvent(pos, Blocks.PISTON, extend, east);
+            level.blockEvent(pos, piston, PistonBaseBlock.TRIGGER_CONTRACT, east);
+            level.blockEvent(pos, piston, extend, Direction.UP.get3DDataValue());
+            checkExtension(test, pos, 1);
+            // Put a different event last so checking just the tail cannot pass
+            level.blockEvent(pos, piston, extend, Direction.WEST.get3DDataValue());
+            checkExtension(test, pos, GameTestPaths.enabled("mixin.pistonmovement") ? 0 : 1);
+        } finally {
+            level.clearBlockEvents(area);
+        }
+        checkExtension(test, pos, 1);
+        test.setBlock(base.east(2), Blocks.OBSIDIAN);
+        test.startSequence()
+                .thenIdle(SETTLE_TICKS)
+                .thenExecute(
+                        () -> {
+                            expect(test, base.east(), Blocks.STONE);
+                            expect(test, base.east(2), Blocks.OBSIDIAN);
+                            test.assertFalse(
+                                    test.getBlockState(base).getValue(PistonBaseBlock.EXTENDED),
+                                    "New obstruction blocks the queued stroke");
+                            test.setBlock(base.east(2), Blocks.AIR);
+                            level.neighborChanged(pos, Blocks.REDSTONE_BLOCK, null);
+                        })
+                .thenIdle(SETTLE_TICKS)
+                .thenExecute(() -> expect(test, base.east(2), Blocks.STONE))
+                .thenSucceed();
+    }
+
+    @GameTest
+    public void movingHeadStopsExtensionBeforeResolution(GameTestHelper test) {
+        var base = new BlockPos(2, 2, 2);
+        test.setBlock(
+                base,
+                Blocks.PISTON.defaultBlockState().setValue(PistonBaseBlock.FACING, Direction.EAST));
+        PistonFixture.placeMovingPiston(test, base.east(), Blocks.STONE.defaultBlockState(), true);
+        test.setBlock(base.west(), Blocks.REDSTONE_BLOCK);
+        checkExtension(
+                test,
+                test.absolutePos(base),
+                GameTestPaths.enabled("mixin.pistonmovement") ? 0 : 1);
+        expect(test, base.east(), Blocks.MOVING_PISTON);
+        test.succeed();
+    }
+
+    private static void checkExtension(GameTestHelper test, BlockPos pos, int expected) {
+        int before = GameTestPaths.pistonResolutions;
+        test.getLevel().neighborChanged(pos, Blocks.REDSTONE_BLOCK, null);
+        test.assertValueEqual(
+                GameTestPaths.pistonResolutions - before, expected, "Extension resolutions");
+    }
 
     @GameTest
     public void unblockingPoweredPistonsRestartsBothAxes(GameTestHelper test) {

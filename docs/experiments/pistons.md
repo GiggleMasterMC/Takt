@@ -346,6 +346,117 @@ movement feature, including changes outside the resolver
 GameTests cover blocked and released horizontal and vertical strokes, a slime and honey flying machine that
 runs to an obsidian stop after one pulse, and a mixed stack crossing a chunk edge on the second half step
 
+### Resolver only
+
+We removed only `PistonStructureResolverMixin` from A's registration. B used the normal build.
+Both kept Lithium, the other movement hooks and the same full pack. Each fresh JVM ran 7,200 warm-up
+and 2,400 measured ticks with JFR. All four passed the same 1,920 pushes and 1,920 returns
+
+CPU and allocations are per server tick. Pull and resolve are medians over 120 pull ticks.
+Resolve covers all 16 rows on that tick. The last column shows how much of the worst tick overlapped GC
+
+| Run | CPU µs |   Bytes | Pull ms | Resolve µs | p99 ms | Max ms | GC ms |
+| --- | -----: | ------: | ------: | ---------: | -----: | -----: | ----: |
+| A1  |    378 | 179,015 |   1.047 |       41.9 |  1.198 |  49.72 | 39.92 |
+| B1  |    384 | 183,607 |   0.942 |       34.5 |  1.107 |  51.40 | 43.44 |
+| B2  |    391 | 183,655 |   0.993 |       37.8 |  1.304 |   1.91 |  0.00 |
+| A2  |    306 | 172,364 |   0.818 |       39.9 |  1.195 |  48.95 | 47.72 |
+
+Median resolution time fell in both pairs. Whole pull ticks went in opposite directions and server CPU
+rose in both. The two slowest pulls happened in A. The resolver took 47 and 38 µs on those ticks
+
+Four ticks exceeded 5 ms without a GC pause. On three (8.09, 7.99 and 7.62 ms), JFR caught Lithium's
+`WorldBorderPositionListenerMulti.add` resizing a `WeakHashMap` twice and clearing stale entries once.
+All three stacks came from `BoundTickingBlockEntity.startWorldBorderCaching` during block entity ticking.
+`moveBlocks` took 0.25 to 0.35 ms on those ticks. Samples don't identify the block entity type or time
+the whole registration. The 8.73 ms pull had no matching server sample
+
+### Pending extensions
+
+The [farm](../benchmarks/README.md#piston-farm) ran 79 resolutions per extension tick. Of the 63 calls
+from `checkIfExtend`, 16 queued the first event for a lane and 15 repeated a pending event. Only one
+matched the tail of the queue. The other 32 checks hit a moving piston and failed with an empty push list.
+The 16 remaining resolutions came from `moveBlocks` when the events ran
+
+Check the live `ServerLevel.blockEvents` set for the same position, piston, event type and facing before
+constructing a resolver. On a miss, read the front block. For a moving piston, use Minecraft's pushability
+and destruction rules to reject a blocked extension. This adds a front read on successful extensions.
+`moveBlocks` still checks the current structure. The GameTests change the obstruction after queueing,
+clear pending events and check that other piston types, directions and retractions don't suppress a push
+
+We toggled just the two early exits in the full pack with Lithium. Each fresh JVM ran 7,200 warm-up
+and 2,400 measured sprint ticks with JFR. All four runs matched on 1,920 pushes, 1,920 returns,
+138,240 moving piston ticks and the per-tick order hashes
+
+Each extension tick went from 79 resolutions to 32. Each pull still ran 16. Across 120 cycles that
+removed 5,640 of 11,400 calls. Resolve and push are medians over extension ticks. Push includes the
+whole tick. CPU and allocated bytes are per server tick
+
+| Run | Resolve µs | Push ms | CPU µs |   Bytes |   TPS | p99 ms | Max ms |
+| --- | ---------: | ------: | -----: | ------: | ----: | -----: | -----: |
+| A1  |     108.30 |  0.7188 |    313 | 176,688 | 2,666 |  0.971 |  30.97 |
+| B1  |      70.05 |  0.6816 |    332 | 175,751 | 2,554 |  0.888 |  43.52 |
+| B2  |      74.90 |  0.6852 |    345 | 177,435 | 2,614 |  0.898 |   1.51 |
+| A2  |     101.10 |  0.7666 |    358 | 184,187 | 2,478 |  0.973 |   1.34 |
+
+With the checks enabled (B), median push ticks fell 5.2% and 10.6%. CPU and TPS changed direction.
+Both B maxima were higher. A1 and B1 overlapped GC for 29.99 and 42.92 ms with no resolver calls.
+B2 peaked on a pull with 0.95 ms in movement and 0.037 ms in resolution. A2 peaked between strokes
+
+### Isolated pistons
+
+[`piston-single`](../benchmarks/README.md#piston-farm) powers 16 sticky pistons four blocks apart.
+Each pushes one concrete block. Both builds skip duplicate events. Only B reads the front block
+before constructing the resolver. Each fresh JVM ran the full pack with Lithium and JFR for 7,200
+warm-up and 2,400 measured uncapped ticks
+
+Each piston hit its own moving head twice per push. B skipped all 3,840 failed resolutions.
+Calls fell from 64 to 32 per extension tick and stayed at 16 per pull, or 9,600 to 5,760 per run.
+All runs matched on 1,920 pushes, 1,920 returns, 23,040 moving piston ticks and every tick order hash
+
+Check sums time in `checkIfExtend` across the 16 pistons. Push covers the whole extension tick.
+Both columns show medians over 120 extensions. CPU and allocated bytes are per server tick.
+The last three columns cover all measured ticks
+
+| Run | Check µs | Push µs | CPU µs |   Bytes |   TPS | p99 ms | Max ms |
+| --- | -------: | ------: | -----: | ------: | ----: | -----: | -----: |
+| A1  |    42.90 |  499.60 |    280 | 102,419 | 2,763 |  0.805 |  67.15 |
+| B1  |    37.70 |  444.55 |    247 | 104,291 | 3,379 |  0.608 |   1.26 |
+| B2  |    40.85 |  460.10 |    241 | 102,726 | 3,273 |  0.666 |   1.05 |
+| A2  |    17.45 |  400.80 |    228 | 100,876 | 3,639 |  0.565 |   1.74 |
+
+With the read enabled, push ticks were 11.0% faster in A/B and 14.8% slower in B/A.
+Even within A2 the median check time fell from 36.40 µs in the first 20 extensions to 16.95 µs
+in the last 20 with the same call counts. A1's peak overlapped a 66.11 ms GC pause.
+Keep the check for the [farm result](#pending-extensions). The isolated runs show fewer calls
+but no consistent time saving or penalty
+
+### Moving piston border listeners
+
+Lithium 0.26.6 registers each new block entity ticker in a weak map to invalidate cached border checks.
+The [farm](../benchmarks/README.md#piston-farm) registered 46,080 moving piston tickers for 138,240 calls
+to `PistonMovingBlockEntity.tick`. No other block entity ticker registered during the measured interval
+
+With `integration.lithium` and `mixin.pistonmovement` enabled, Takt skips cache initialization for exact
+`PistonMovingBlockEntity` instances. Lithium then checks the live border and still checks chunk readiness.
+The GameTest ticks a piston and a furnace across stationary, growing and shrinking borders. Only the furnace
+registers with Lithium. Without Lithium, both tickers use Minecraft's border check
+
+Only the border hook changed between A (off) and B (on). Each fresh full-pack JVM ran 7,200 warm-up and
+2,400 measured sprint ticks with JFR. All four matched on per-tick piston order hashes, 138,240 piston ticks,
+1,920 pushes and 1,920 returns. CPU and allocated bytes are per server tick
+
+| Run | Listeners | CPU µs |   Bytes |   TPS | p99 ms | Max ms | GC overlap ms |
+| --- | --------: | -----: | ------: | ----: | -----: | -----: | ------------: |
+| A1  |    46,080 |    339 | 185,607 | 2,407 |  0.994 |  51.16 |         50.27 |
+| B1  |         0 |    365 | 183,832 | 2,376 |  0.988 |  29.97 |         28.66 |
+| B2  |         0 |    345 | 180,825 | 2,410 |  1.036 |  32.33 |         30.63 |
+| A2  |    46,080 |    397 | 185,376 | 2,183 |  1.029 |  41.60 |         40.25 |
+
+Allocations fell in both pairs. CPU, TPS and p99 changed direction. Each maximum overlapped a GC pause.
+The only tick above 5 ms without a pause was an 8.28 ms pull in A2. JFR sampled `WeakHashMap.resize`
+under `WorldBorderPositionListenerMulti.add` on that tick. The sample identifies the call, not its duration
+
 ## Lithium collision lists
 
 For ordinary TNT and drops moving horizontally on one axis without stepping up, pass Lithium's sweeper directly to

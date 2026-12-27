@@ -23,7 +23,7 @@ abstract class ResolveMixin {
 
     @Inject(method = "resolve", at = @At("RETURN"))
     private void endResolution(CallbackInfoReturnable<Boolean> info) {
-        FarmStats.resolved(System.nanoTime() - taktbench$start);
+        FarmStats.resolved(System.nanoTime() - taktbench$start, info.getReturnValueZ());
     }
 
     // The branch center is always sticky. Only side reads can return air

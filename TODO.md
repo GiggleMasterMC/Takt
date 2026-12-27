@@ -4,24 +4,17 @@
 
 ## Current work
 
-Isolate slow [explosion damage](#tnt-explosions) bursts with visibility enabled
-
-## Piston movement
-
-- [ ] Isolate the [slow retraction ticks](docs/experiments/pistons.md#sustained-farm-load) with Lithium.
-      Match per-tick resolver and movement times to the pull event and JVM pauses. Toggle just the resolver
-      hooks to separate branch handling from the other `mixin.pistonmovement` changes
+Split [13-TNT CPU time](#tnt-explosions) by setup, blast and other ticks
 
 ## TNT explosions
 
-- [ ] Isolate the [13-charge slowdown](docs/experiments/explosions.md#small-tnt-waves) on detonation ticks.
-      Separate entity lookup, visibility fallback and block work from wave setup. Check drop order, counts,
-      positions and cost for zero or one stack
-- [ ] Isolate slow `mixin.explosiondamage` bursts with `mixin.explosionvisibility` on. Time queries, damage callbacks and
-      block rays separately. Match [hit order, damage and knockback](docs/experiments/explosions.md#damage-and-knockback)
-      and compare the resulting velocities
-- [ ] Trace the [first ray](docs/experiments/explosions.md#block-rays-and-chunk-reads) into each missing chunk
-      with and without Lithium. Match block damage and the next random draw
+- [ ] Split [13-TNT CPU time](docs/experiments/explosions.md#final-visibility-toggle) by setup, blast and other ticks.
+      Count air shortcuts and fallbacks on blast ticks with `mixin.explosionvisibility` enabled
+- [ ] Check [small explosion drops](docs/experiments/explosions.md#small-tnt-waves) for zero or one stack.
+      Compare order, counts, positions and cost
+- [ ] Trace the [first ray](docs/experiments/explosions.md#block-rays-and-chunk-reads) into each missing chunk.
+      Check which [blocking reads](docs/experiments/explosions.md#damage-with-visibility-enabled) can be skipped
+      before requesting a chunk. Match block damage and the next random draw with and without Lithium
 - [ ] Verify pressure plate rearming in a block-ticking chunk without a manual reset. Match activation ticks
       and pre-blast positions. Separate initial drop velocity from knockback
 - [ ] Verify the Incendium blacksmith's TNT, special drops and follow-up functions under burst load

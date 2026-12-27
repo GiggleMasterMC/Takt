@@ -7,6 +7,8 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.animal.golem.IronGolem;
+import net.minecraft.world.entity.item.PrimedTnt;
+import net.minecraft.world.entity.projectile.hurtingprojectile.LargeFireball;
 import net.minecraft.world.level.Explosion;
 import net.minecraft.world.level.ExplosionDamageCalculator;
 import net.minecraft.world.level.ServerExplosion;
@@ -64,6 +66,26 @@ public final class ExplosionDamageTests {
     public void preserveKnockbackAcrossSectionBoundary(GameTestHelper helper) {
         try (var fixture = ExplosionFixture.atSectionBoundary(helper)) {
             checkPush(helper, fixture, -1);
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void redirectFireballAlongsidePrimedTnt(GameTestHelper helper) {
+        var level = helper.getLevel();
+        try (var fixture = ExplosionFixture.inAir(helper)) {
+            var center = Vec3.atCenterOf(fixture.origin());
+            var owner = new IronGolem(EntityTypes.IRON_GOLEM, level);
+            owner.setPos(center.add(12, 0, 0));
+            fixture.spawn(owner);
+            var source = new PrimedTnt(level, center.x, center.y, center.z, owner);
+            var target = fixture.spawn(fixture.charge(2, 0, 0));
+            var fireball = new LargeFireball(EntityTypes.FIREBALL, level);
+            fireball.setPos(center.add(-2, 0, 0));
+            fixture.spawn(fireball);
+            fixture.explode(source, Explosion.BlockInteraction.KEEP);
+            helper.assertTrue(fireball.getOwner() == owner, "Fireball redirected by the TNT owner");
+            helper.assertValueEqual(target.getDeltaMovement(), new Vec3(0.75, 0, 0), "TNT push");
         }
         helper.succeed();
     }

@@ -4,7 +4,7 @@
 
 ## Visibility between charges
 
-Keep `mixin.explosionvisibility` opt-in. For each TNT target, check the live sections from the center to the
+`mixin.explosionvisibility` defaults to on. For each TNT target, check the live sections from the center to the
 target box, including both endpoints. In nonempty sections, inspect only the intersecting cells. Missing chunks
 or any non-air cell require the original raycast. A hit callback can place a block before the next target.
 Collision shapes can depend on the target, so sharing a shape by position alone would be unsafe
@@ -46,8 +46,30 @@ changes, drops and the next RNG draw
 
 CPU and allocations cover the server thread. Each burst detonated 10,000 TNT in one tick. Wave p99 and CPU
 fell in both pairs. JFR recorded 19.56 and 17.80 ms GC pauses inside the two B maxima. The repeat burst
-tied on CPU in B/A and allocations went in opposite directions. Keep the simpler single lookup and leave
-visibility opt-in
+tied on CPU in B/A and allocations went in opposite directions
+
+### Final visibility toggle
+
+We compared the integer scan off (A) and on (B) in the full pack with Lithium and Polymer. Damage
+skipping stayed off. Each fresh JVM ran 7,200 warm-up ticks and 2,400 measured ticks with JFR, without
+large bursts. A local server and client were running throughout
+
+| Run | Server CPU ms/tick | Server kB/tick | p99 ms | Max ms | Blast median ms |
+| --- | -----------------: | -------------: | -----: | -----: | --------------: |
+| A1  |              0.280 |          137.2 |  1.316 |   1.95 |           1.239 |
+| B1  |              0.293 |          138.4 |  1.401 |   2.30 |           1.297 |
+| B2  |              0.280 |          136.0 |  1.490 |  10.09 |           1.315 |
+| A2  |              0.260 |          134.3 |  1.476 |  25.77 |           1.313 |
+
+Each window passed 120 drop checks, 1,440 pushes and 1,560 explosions. The separate replay matched ordered
+hits and pushes, damage, world state, drops and the next RNG draw. We inferred blast ticks from the 20-tick
+cycle and eight-tick fuse. Their median rose by 58 µs in A/B and 2 µs in B/A
+
+Outside setup and blast ticks, B spent another 32 and 67 ms per window. B2's worst tick fell on setup.
+One server sample caught `ServerChunkCache.addEntity` during tracking. A2's worst tick overlapped an
+18.81 ms GC pause. Two extra windows per JVM reversed the p99 result in the first extra window of both
+pairs. Server CPU and p99 rose in both main comparisons. The default favors the allocation savings
+in large bursts. Set `mixin.explosionvisibility=false` to skip the scan
 
 ### Earlier visibility tests
 
@@ -78,6 +100,46 @@ Block ray time varied from 2.34 to 6.37 s. The probe adds overhead
 Keep distance checks in hit order. An earlier hit can move a later target. Only 376 of 7,383,887 pushes
 repeated the preceding direction input. Reusing the normalized distance for TNT raised entity time from
 971 to 1,001 ms and 847 to 941 ms. Reusing distance for damage at 1,000 TNT also gave no consistent gain
+
+### Damage with visibility enabled
+
+We toggled damage in the full pack with Lithium 0.26.6, Polymer 0.18.8, Carpet and C2ME. Each JVM used
+three pinned cores and a 4 GB heap. A local server and SMP client shared the machine. Client CPU during
+the wave samples ranged from 0.26 to 6.90 cores, so we excluded those wave timings from the decision
+
+| Damage | First s | Ray waits s | Repeat s | Repeat CPU s | Repeat MB |
+| ------ | ------: | ----------: | -------: | -----------: | --------: |
+| Off    |    8.18 |        5.57 |     1.04 |         0.95 |       771 |
+| On     |   10.16 |        7.08 |     1.44 |         1.13 |       720 |
+| On     |    7.96 |        5.17 |     1.11 |         1.00 |       719 |
+| Off    |    6.90 |        1.10 |     0.95 |         0.91 |       721 |
+
+Each burst detonated 10,000 TNT. CPU and allocations cover the server thread. Ray waits sum the recorded
+JFR park events under Lithium's `traverseBlock` through C2ME's `getChunkBlocking` hook. Short waits below
+the recording threshold are missing. The slowest burst spent 7.08 s parked here and 1.52 s on CPU.
+The same call path accounted for just 12 ms of recorded waits on the repeat
+
+With damage off, `doTeamsAllowDamage` looks up both teams before `hurtServer` returns false for primed TNT.
+Enabling the shortcut removed those lookups for TNT pairs. Neither repeat used less CPU with it enabled
+
+### Projectile tag after knockback
+
+Minecraft tests `REDIRECTABLE_PROJECTILE` before checking `instanceof Projectile`. We tried skipping
+the tag lookup for plain TNT pairs. Both builds had damage and visibility enabled. The tag lookup dropped
+from 25 and 31 server-thread samples to zero in the repeat bursts. Entity queries still accounted for
+48 to 62 samples per repeat, mostly in `EntitySection.getEntities`
+
+| Run | Wave p99 / max ms | First s | Repeat ms | Repeat CPU ms | Repeat MB |
+| --- | ----------------: | ------: | --------: | ------------: | --------: |
+| A1  |       1.69 / 7.35 |    8.26 |       837 |           766 |       714 |
+| B1  |      1.61 / 16.66 |    8.43 |       916 |           750 |       727 |
+| B2  |      4.05 / 79.14 |    7.43 |       855 |           828 |       725 |
+| A2  |       1.53 / 2.54 |    7.56 |       881 |           797 |       721 |
+
+A used the existing code. B skipped the tag check. The local server process changed during the first pair.
+Each JVM ran 7,200 warm-up ticks and 2,400 measured ticks before the bursts. Both replays matched hit
+and push order, damage, blocks, drops and RNG. CPU and elapsed time changed direction between pairs.
+We dropped the hook and kept the fireball ownership and TNT knockback test
 
 ## Block rays and chunk reads
 

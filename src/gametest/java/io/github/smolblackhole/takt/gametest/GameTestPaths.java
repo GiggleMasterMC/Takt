@@ -7,9 +7,11 @@ import net.minecraft.gametest.framework.GameTestHelper;
 
 public final class GameTestPaths {
     // Sample deltas around synchronous server calls. Direct helper tests also hit these probes
+    public static int borderListeners;
     public static int damageCalls;
     public static int inventorySelections;
     public static int sightChecks;
+    public static int pistonResolutions;
     public static int rayLoops;
     public static int straightCurrents;
 

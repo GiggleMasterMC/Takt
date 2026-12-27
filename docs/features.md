@@ -11,7 +11,7 @@ Set the feature ID in `config/takt.properties` and restart. Use `/takt status` t
   Requires `carpet`, `fabric-networking-api-v1`
 
 - `integration.lithium` (On by default)
-  Use section counts for resting items, skip TNT air rays and stream single-axis collisions for drops and TNT
+  Use section counts, skip TNT air rays, stream axis collisions and check moving pistons against the live border
   Adapts `mixin.blockcontacts`, `mixin.explosionrays`, `mixin.pistonmovement`
   Requires `lithium`
 
@@ -51,14 +51,14 @@ Set the feature ID in `config/takt.properties` and restart. Use `/takt status` t
 - `mixin.explosionrays` (On by default)
   Trace TNT through verified air with precomputed steps and preserve vanilla block order
 
-- `mixin.explosionvisibility` (Off by default)
+- `mixin.explosionvisibility` (On by default)
   Skip visibility rays between primed TNT when the entire path is air
 
 - `mixin.inventory` (Off by default)
   Skip unrelated single-item advancement checks on inventory changes
 
 - `mixin.pistonmovement` (On by default)
-  Reuse bounds and branch states. Skip air branches, drop/TNT collisions and ground reads on free horizontal TNT pushes
+  Skip redundant extensions, air branches and TNT collision work. Reuse piston bounds and branch states
 
 - `mixin.portals` (On by default)
   Reuse the current chunk while reading portal creation candidates

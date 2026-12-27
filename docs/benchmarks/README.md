@@ -23,7 +23,7 @@ python -m tools report mixed-run
 fixture. Its world and mod inventory must match the recorded hashes. Each JVM gets a disposable working copy.
 Use `--keep-server` only for debugging. Use a fresh output name under `.local/results/` for each comparison
 
-- `pistons` and `piston-farm` toggle `mixin.pistonmovement` by default. Use `--no-feature` to compare
+- `pistons`, `piston-farm` and `piston-single` toggle `mixin.pistonmovement` by default. Use `--no-feature` to compare
   A without Takt against B with the current build. Other scenarios default to that comparison
 - `--feature mixin.pistonmovement` disables the feature on A and enables it on B using the same build.
   The runner discovers feature IDs from each JAR. It clears inherited Takt overrides in the working copy
@@ -117,6 +117,7 @@ warm-up and at the end. Only bridge scenarios need a Carpet player. All arenas e
 - `item-merging` spawns waves of single items at age -6,000 in 36 separate cells
 - `pistons` checks 16 sticky pistons moving different concrete colors out and back every 20 ticks
 - [`piston-farm`](#piston-farm) adds ten slime or honey blocks to each lane
+- [`piston-single`](#piston-farm) spaces the 16 pistons four blocks apart and powers each separately
 - [`tnt`](#tnt-explosions) checks repeated detonations, block drops and two bursts of 10,000 TNT
 
 ```sh
@@ -138,6 +139,7 @@ tick. The return schedule stays fixed across variants
 ```sh
 python -m tools bench piston-farm --output piston-farm-lithium
 python -m tools bench piston-farm --without lithium --output piston-farm-plain
+python -m tools bench piston-single --baseline .local/reference.jar --output single-strokes
 ```
 
 Sixteen sticky pistons move parallel rows every 20 ticks. Slime and honey alternate so neighboring rows stay
@@ -148,6 +150,19 @@ Check `taktbench-pistons.json` in each run directory. Compare `resolutions`, `mo
 before comparing `resolveNanos` and `moveNanos`. The latter times `moveBlocks` including its own resolution.
 Extension checks also resolve before the event. Adding the two times would count some work twice.
 The tick samples include moving block entities, redstone and the position checks
+
+Match the zero-based `index` in `taktbench-pistons.csv` to the data row in `taktbench-ticks.csv`.
+`pushes` and `pulls` count calls to `moveBlocks` by direction. Use them to find the stroke, then compare
+its resolver and movement times with the whole tick and any overlapping JFR pauses
+
+For `piston-single`, use a reference JAR that keeps event deduplication and omits the moving head check
+to isolate the extra read. Each sticky piston moves one concrete block. On rows with `pushes`, compare
+the whole tick and `checkNanos`, the total time inside `checkIfExtend` including the front block read.
+`blocked` counts calls that returned false from `resolve`. Checks skipped before `resolve` never count as blocked
+
+Compare `pistonTicks` and the per-tick `tickOrder` hashes (position and direction) across runs.
+`pistonListeners` and `otherListeners` count Lithium world border registrations from moving pistons
+and other block entity tickers. Both counters stay zero without Lithium's border cache
 
 ## TNT explosions
 

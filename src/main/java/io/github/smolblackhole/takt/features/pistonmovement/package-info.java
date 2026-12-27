@@ -1,6 +1,6 @@
 @MixinOption(
         description =
-                "Reuse bounds and branch states. Skip air branches, drop/TNT collisions and ground reads on free horizontal TNT pushes")
+                "Skip redundant extensions, air branches and TNT collision work. Reuse piston bounds and branch states")
 package io.github.smolblackhole.takt.features.pistonmovement;
 
 import io.github.smolblackhole.takt.config.MixinOption;

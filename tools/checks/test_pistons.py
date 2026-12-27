@@ -79,10 +79,33 @@ class PistonTests(unittest.TestCase):
                 self.assertIn(f"if block {x} {cell}", home)
             self.assertIn(f"if block 15 {y} {z} minecraft:air", home)
 
-    def test_only_the_farm_requests_timing_and_both_reject_explosions(self) -> None:
-        for name, probes in (("pistons", ()), ("piston-farm", ("piston-movement",))):
+    def test_single_pistons_have_independent_power_and_one_block_each(self) -> None:
+        pack = self.root / "takt_stress"
+        tick_scenario("piston-single").write_pack(pack)
+        functions = pack / "data/takt_stress/function"
+        build = (functions / "build.mcfunction").read_text(encoding="utf-8")
+        push = (functions / "push.mcfunction").read_text(encoding="utf-8")
+        pull = (functions / "pull.mcfunction").read_text(encoding="utf-8")
+        home = (functions / "home.mcfunction").read_text(encoding="utf-8")
+        bases = re.findall(r"setblock 3 (\d+) (\d+) minecraft:sticky_piston", build)
+        self.assertEqual(len(bases), 16)
+        positions = [(int(y), int(z)) for y, z in bases]
+        for i, (y, z) in enumerate(positions):
+            for other_y, other_z in positions[:i]:
+                self.assertGreaterEqual(abs(y - other_y) + abs(z - other_z), 4)
+            cargo = f"{y} {z} minecraft:{pistons.COLORS[i]}_concrete"
+            self.assertIn(f"setblock 4 {cargo}", build)
+            self.assertIn(f"setblock 2 {y} {z} minecraft:redstone_block", push)
+            self.assertIn(f"setblock 2 {y} {z} minecraft:air", pull)
+            self.assertIn(f"if block 5 {cargo}", pull)
+            self.assertIn(f"if block 4 {cargo}", home)
+
+    def test_timing_probes_and_explosion_checks(self) -> None:
+        for name in ("pistons", "piston-farm", "piston-single"):
             scenario = tick_scenario(name)
-            self.assertEqual(scenario.probes, probes)
+            self.assertEqual(
+                scenario.probes, () if name == "pistons" else ("piston-movement",)
+            )
             with self.assertRaisesRegex(ValueError, "explosions"):
                 scenario.validate(Snapshot(2400, sample(1920), explosions=1))
 
