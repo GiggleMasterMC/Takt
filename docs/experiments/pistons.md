@@ -83,6 +83,31 @@ The guard handles a piston finishing during a callback. Even the specialized loo
 push. In the last 16 real pushes, moving targets took 5.86 of 6.54 ms in Minecraft and 5.71 of 6.32 ms with
 prepared boxes. Over the last eight, totals were 6.21 and 6.32 ms. All 55 pushes after startup matched
 
+## Empty piston searches
+
+Keep the original `moveCollidedEntities` lookup. On Minecraft 26.3 the section search reaches two blocks
+past each horizontal face and four below the box. A drop in a neighboring section can reach into the sweep.
+`Level.getEntities` also checks dragon parts separately. Vanilla walks the sorted section IDs for each X.
+Lithium 0.26.6 injects `forEachInBox` before that walk and checks section keys directly for small boxes
+
+We recorded both half steps of 64 eastward heads in an 8 by 8 grid, two blocks apart around a chunk corner.
+Drops stayed fixed during capture. The prototype returned an empty list only when every section in the
+expanded range was absent or empty and the level had no dragon parts. Otherwise it ran the original query
+
+Each row covers 128 calls. Empty results and skips matched across both setups. Times are median ns per query,
+original / guarded, over nine alternating batches of 120 replays after warm-up. Ordered entity IDs matched
+
+| Layout                      | Empty | Skipped | Without Lithium |  With Lithium |
+| --------------------------- | ----: | ------: | --------------: | ------------: |
+| Clear sections              |   128 |     128 |     16.4 / 14.5 |   26.2 / 19.8 |
+| One drop at the chunk edge  |   126 |      62 |     38.1 / 42.4 |   32.0 / 39.5 |
+| Four drops outside the grid |   128 |       0 |     58.0 / 73.5 |   50.0 / 63.6 |
+| One drop per head           |     0 |       0 |   199.5 / 204.0 | 134.0 / 147.9 |
+
+Clear sections saved 48 B per call without Lithium and 88 B with it in the replay. A single nearby drop
+already made the second check cost more than it saved. The GameTest lets an item enter across the Y and Z
+boundaries between half steps and checks that a second drop just outside the sweep stays put
+
 ## Block contacts
 
 A stationary target can still touch the moving piston and fire. Of 1,200 pushes against a stop, 300 left

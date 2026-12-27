@@ -4,9 +4,9 @@
 
 ## Current work
 
-The cleanup checks passed locally. Next, check empty
-[piston searches](#piston-movement). Finish the piston review before [chunk access](#chunk-access-across-workloads)
-and [TNT explosions](#tnt-explosions)
+The cleanup checks passed locally. Next, trace
+[piston movement](#piston-movement) after contact. Finish the piston review before
+[chunk access](#chunk-access-across-workloads) and [TNT explosions](#tnt-explosions)
 
 ## Review production code
 
@@ -17,8 +17,9 @@ Work down this list in order
 1. [x] Keep the [part loop](docs/experiments/pistons.md#small-farm-pushes). Reusing the first sweep slowed
    both head steps with eight drops, with and without Lithium. The warmed loop allocated 0 B with parts
    supplied. Revisit `toAabbs()` only if a farm profile points there. Rod and callback GameTests passed
-2. [ ] Check which empty searches can stop before the entity lookup. Count empty results and calls that
-   a section check could skip. Include neighboring sections with entities reaching into the search box
+2. [x] Keep the [original lookup](docs/experiments/pistons.md#empty-piston-searches). One drop at a chunk
+   edge left 126 of 128 searches empty. The guard skipped 62 and cost time with and without Lithium.
+   The corner GameTest checks an item arriving between half steps across two section boundaries
 3. [ ] Trace [piston movement](docs/experiments/pistons.md#block-contacts) after contact.
    Check for redundant movement calculations. Keep block effects when the target stays put
    - [ ] Check [ground reads](docs/experiments/pistons.md#ground-reads) left after the TNT guard.

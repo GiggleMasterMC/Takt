@@ -8,6 +8,7 @@ import java.util.List;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.SectionPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.MoverType;
@@ -27,6 +28,39 @@ public final class PistonMovementTests {
     @GameTest
     public void pistonHeadPushesEachTargetByItsOwnOverlap(GameTestHelper helper) {
         checkPush(helper, EAST_HEAD, true, 0);
+    }
+
+    @GameTest
+    public void secondHalfStepFindsDropAcrossSectionCorner(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var cell = new BlockPos(2, 1, 2);
+        var origin = helper.absolutePos(cell);
+        int y = SectionPos.sectionToBlockCoord(SectionPos.blockToSectionCoord(level.getMaxY()) - 1);
+        int z = SectionPos.sectionToBlockCoord(SectionPos.blockToSectionCoord(origin.getZ() + 8));
+        var pos = new BlockPos(origin.getX(), y, z);
+        var previous = level.getBlockState(pos);
+        helper.assertTrue(previous.isAir(), "Free space at the section corner");
+        try (var entities = new TestEntities(helper)) {
+            var piston = PistonFixture.placeMovingPiston(level, pos, EAST_HEAD, true);
+            PistonFixture.advanceHalfBlock(helper, piston);
+
+            // Both drops start below and north of the plate. Only one reaches into its sweep
+            var inside = entities.dropNetherrack(cell);
+            var outside = entities.dropNetherrack(cell);
+            inside.setPos(pos.getX() + 0.75, y - 0.05, z - 0.05);
+            outside.setPos(pos.getX() + 0.75, y - 0.05, z - 0.25);
+            var before = outside.position();
+            PistonFixture.advanceHalfBlock(helper, piston);
+
+            helper.assertTrue(
+                    Math.abs(inside.getBoundingBox().minX - (pos.getX() + 1.01)) < 1e-6,
+                    "Push the drop reaching across both section boundaries");
+            helper.assertValueEqual(
+                    outside.position(), before, "Leave the neighboring drop in place");
+        } finally {
+            level.setBlockAndUpdate(pos, previous);
+        }
+        helper.succeed();
     }
 
     @GameTest

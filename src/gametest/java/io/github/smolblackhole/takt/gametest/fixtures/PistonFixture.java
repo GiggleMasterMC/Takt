@@ -3,6 +3,7 @@ package io.github.smolblackhole.takt.gametest.fixtures;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.item.PrimedTnt;
 import net.minecraft.world.level.block.Blocks;
@@ -25,8 +26,11 @@ public record PistonFixture(Vec3 start, PrimedTnt tnt) {
 
     public static PistonMovingBlockEntity placeMovingPiston(
             GameTestHelper helper, BlockPos cell, BlockState moved, boolean extending) {
-        var level = helper.getLevel();
-        var pos = helper.absolutePos(cell);
+        return placeMovingPiston(helper.getLevel(), helper.absolutePos(cell), moved, extending);
+    }
+
+    public static PistonMovingBlockEntity placeMovingPiston(
+            ServerLevel level, BlockPos pos, BlockState moved, boolean extending) {
         var state =
                 Blocks.MOVING_PISTON
                         .defaultBlockState()
