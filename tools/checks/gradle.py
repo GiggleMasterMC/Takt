@@ -118,6 +118,13 @@ class GradleTests(unittest.TestCase):
                 jars[identifier] = set(entries)
                 if identifier == "takt_benchmark_probe":
                     self.assertNotIn("takt", metadata["depends"])
+                    for name in metadata["mixins"]:
+                        config = json.loads(archive.read(name))
+                        for mixin in config["mixins"]:
+                            symbol = config["package"] + "." + mixin
+                            self.assertIn(symbol.replace(".", "/") + ".class", entries)
+                        if plugin := config.get("plugin"):
+                            self.assertIn(plugin.replace(".", "/") + ".class", entries)
 
         self.assertEqual(set(jars), {"takt", "takt_test", "takt_benchmark_probe"})
         self.assertIn("takt-features.json", jars["takt"])

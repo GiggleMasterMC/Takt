@@ -24,7 +24,7 @@ public final class ColdAccessScenario implements Scenario {
     private final Map<ChunkPos, List<String>> references = new HashMap<>();
     private final StringBuilder trace =
             new StringBuilder(
-                    "pass,x,z,requested,statusBefore,ticketBefore,statusAfter,ticketAfter,threadWaits,references\n");
+                    "pass,x,z,requested,statusBefore,ticketBefore,statusAfter,ticketAfter,threadWaits,elapsed_ns,thread_cpu_ns,references\n");
     private long structureLookups;
     private long fullLookups;
     private long orderedHash;
@@ -61,6 +61,8 @@ public final class ColdAccessScenario implements Scenario {
 
         Map<Structure, LongSet> found;
         long waits = threadWaits();
+        long cpu = THREADS.getCurrentThreadCpuTime();
+        long started = System.nanoTime();
         if (requested == ChunkStatus.FULL) {
             var chunk = level.getChunk(pos.x(), pos.z());
             if (!chunk.getPos().equals(pos) || chunk.getPersistedStatus() != ChunkStatus.FULL) {
@@ -74,6 +76,8 @@ public final class ColdAccessScenario implements Scenario {
                             .getAllStructuresAt(pos.getMinBlockX(), 100, pos.getMinBlockZ());
             structureLookups++;
         }
+        long elapsed = System.nanoTime() - started;
+        cpu = cpu < 0 ? -1 : THREADS.getCurrentThreadCpuTime() - cpu;
         waits = threadWaits() - waits;
         var after = chunks.getUpdatingChunkIfPresent(pos.pack());
         if (after == null
@@ -118,6 +122,10 @@ public final class ColdAccessScenario implements Scenario {
                         + after.getTicketLevel()
                         + ","
                         + waits
+                        + ","
+                        + elapsed
+                        + ","
+                        + cpu
                         + ","
                         + snapshot.size()
                         + "\n");

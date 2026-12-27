@@ -57,6 +57,40 @@ Add `--spark` for a local profile if the server has Spark
 python -m tools report mixed-run --jfr-tool /jdk/bin/jfr
 ```
 
+## Replay a behavior change
+
+Use `replay` to check one invariant before spending time on a full comparison. Each case starts two fresh
+Fabric servers on seed 321. A and B use the same probe and mod set. The replays have no warm-up or timing verdict
+
+```sh
+python -m tools replay all --plan
+python -m tools replay all --output behavior
+python -m tools report behavior
+python -m tools replay pistons --matrix --feature mixin.pistonmovement
+python -m tools replay cold-access --with c2me
+```
+
+By default the replays use Fabric API and Carpet. Add individual mods with `--with ID` or select the fixture's
+mod set with `--pack`. The build, feature and config options work as in `bench`. Tracking requires VMP, so
+the runner adds it for that case and skips the two matrix entries without VMP
+
+- `pistons` pushes two stacks of 3,000 TNT, each with 64 item stacks in the same section. It checks every
+  displacement and compares ordered movement hashes separately for free space and a wall
+- `tracking` follows 3,000 TNT through VMP's tick 200 handoff, a section change, 500 removals and a new arrival.
+  VMP chooses the initial tracker order. Each run checks subsequent visits against that order
+- `path` retries an unloaded target, closes and reopens a bridge and checks the nodes on shifted routes
+- `inventory` verifies listener order across eight changes, including the repeatable powder criterion when present
+- `save-phase` checks current and previous player NBT across four saves. The CSV separates capture, temp file,
+  write and replacement. Write includes compression and sync
+- `donjon` needs the local 14,867 piece boxes in `.local/experiments/donjon/donjon-boxes.csv`. It checks
+  59,734 positions against linear search and records box checks for both lookup paths
+- `cold-access` requests structure references twice for six fresh Nether chunks, then requests full chunks.
+  The CSV includes status, tickets, elapsed time, CPU time and server thread waits. Waits include nested work
+- `tnt` runs the [TNT parity check](#tnt-explosions) without the timed waves
+
+The report reads the recorded results again. A missing trace or changed observation fails the comparison.
+Keep CSV diagnostics separate from the deterministic results in `taktbench-replay.json`
+
 ## Run a stress scenario
 
 The runner builds each arena in a
@@ -103,10 +137,16 @@ before cleanup. The runner checks pushes, drops and explosions in both intervals
 python -m tools bench tnt --feature mixin.explosiondamage
 ```
 
+Before warm-up, two separate JVMs run a controlled pair of explosions with drops enabled. The runner compares
+the ordered hits, damage, success flags, impulses, resulting velocities, block changes, drops and the next RNG draw.
+The report repeats that check from `parity/`. A mismatch stops the comparison. The four timed JVMs load no trace
+hooks. Their 10,000-TNT bursts check explosion counts only
+
 The probe seeds explosions by index within each tick. After the waves the runner disables drops and fires 10,000 TNT
 at 49 positions above obsidian with four glass blocks and three iron golems. It repeats the setup in the same JVM.
 Each burst must finish in one tick. Read `first-ticks.csv` and `repeat-ticks.csv` for durations and the matching
-`*-metrics.json` files for CPU and allocation. The normal report covers only the waves
+`*-metrics.json` files for CPU and allocation. The report covers only the waves. A command limit during setup or
+waves invalidates the run. A later limit in a burst invalidates that burst's timing even if all TNT exploded
 
 ## Trace movement queues
 
