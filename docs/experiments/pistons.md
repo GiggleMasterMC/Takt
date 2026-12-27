@@ -280,7 +280,7 @@ Each pair shows the guard off / on. Skips count second reads avoided per resolut
 
 We alternated 11 pairs after 18 warm-up pairs in each JVM. Batches ran 4,096 resolutions for small layouts
 and 1,024 for the two large ones. Ordered lists matched and median bytes allocated stayed flat. Stone never
-reaches the hook. The two controls show how much short timings can vary. Farm throughput remains untested
+reaches the hook. The two controls show how much short timings can vary
 
 GameTests check the order of three honey rows, breaking a torch at the limit, refusing a thirteenth block
 and recovering when it becomes cave air. Obsidian stops a row from the front but stays behind on the side.
@@ -314,6 +314,37 @@ Wrapping the sticky test added 96 B on intersecting rows in both builds. Capturi
 restored the original 1,632 B without Lithium and 1,320 B with it. Ordered hashes matched. One of the
 six saved reads came from reordering. GameTests check that row order and switch the same resolver from
 slime to honey between pulls
+
+## Sustained farm load
+
+The [piston farm](../benchmarks/README.md#piston-farm) moves 16 rows of 11 blocks in the full pack.
+A disables `mixin.pistonmovement` and B enables it. Each row below is a fresh JVM with 7,200 warm-up ticks
+and 2,400 measured ticks. The second group removes only Lithium. All eight runs checked every lane after
+1,920 pushes and 1,920 returns. Each recorded 11,400 resolutions, 3,840 moves and 159,600 air neighbors
+(66.5 per tick). The air count measures opportunities to skip a second read
+
+Resolve and move are cumulative ms. The two timers overlap. CPU (µs) and allocated bytes are per server tick.
+Tick percentiles and maxima are in ms
+
+| Lithium | Run | Resolve |   Move |  TPS | CPU |   Bytes |   p95 |   p99 |    Max |
+| ------- | --- | ------: | -----: | ---: | --: | ------: | ----: | ----: | -----: |
+| On      | A1  |   19.86 |  99.13 | 2574 | 254 | 176,912 | 0.955 | 1.295 |  7.894 |
+| On      | B1  |   24.55 | 157.16 | 1629 | 475 | 180,906 | 1.256 | 2.150 | 62.994 |
+| On      | B2  |   17.07 |  69.32 | 2700 | 299 | 212,898 | 0.751 | 0.896 | 42.742 |
+| On      | A2  |   17.83 |  67.21 | 2497 | 345 | 182,436 | 0.792 | 0.931 |  7.429 |
+| Off     | A1  |   24.56 | 107.65 | 2779 | 293 | 182,099 | 0.816 | 1.140 | 30.206 |
+| Off     | B1  |   18.83 | 104.12 | 2856 | 293 | 187,151 | 0.816 | 1.025 | 28.881 |
+| Off     | B2  |   18.80 |  71.76 | 2712 | 293 | 190,690 | 0.804 | 0.941 | 29.608 |
+| Off     | A2  |   23.16 |  74.94 | 2825 | 299 | 195,105 | 0.837 | 0.943 | 14.901 |
+
+Without Lithium the resolver saved 23% and 19% across the two orders. The full move saved 3% and 4%.
+TPS changed direction. With Lithium the resolver lost 4.69 ms in A/B and saved 0.76 ms in B/A.
+Both B maxima fell on the pull tick. Median pull ticks went from 0.987 to 1.364 ms and from 0.830 to 0.789 ms.
+The aggregate timers cannot attribute either spike to a specific call. This comparison toggled the entire
+movement feature, including changes outside the resolver
+
+GameTests cover blocked and released horizontal and vertical strokes, a slime and honey flying machine that
+runs to an obsidian stop after one pulse, and a mixed stack crossing a chunk edge on the second half step
 
 ## Lithium collision lists
 

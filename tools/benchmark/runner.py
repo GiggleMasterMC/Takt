@@ -19,10 +19,11 @@ from tools.benchmark.inputs import (
 )
 from tools.benchmark.platform import configure_mods, pinned_process
 from tools.benchmark.schedule import Comparison, WARMUP_TICKS, MEASUREMENT_TICKS, orders
-from tools.benchmark.scenarios import tnt
+from tools.benchmark.scenarios import pistons, tnt
 from tools.benchmark.scenarios.stress import (
     BRIDGE_PLAYER,
     SCENARIOS,
+    SPRINT_ONLY,
     create_stress_pack,
     has_bridge,
     wanted_counts,
@@ -104,7 +105,7 @@ class Benchmark(Launch):
             raise ValueError(f"Unknown stress scenario {self.scenario}")
         if self.scenario and self.workload != "stress":
             raise ValueError("Only stress runs use scenarios")
-        if self.scenario in ("tnt", "pistons") and not self.sprint:
+        if self.scenario in SPRINT_ONLY and not self.sprint:
             raise ValueError(f"{self.scenario} requires sprint")
         if self.output.resolve().is_relative_to(
             self.fixture.resolve()
@@ -115,8 +116,8 @@ class Benchmark(Launch):
 
 def benchmark_config(args: Launch) -> ServerConfig:
     options: list[str] = list(JVM)
-    if args.scenario == "tnt":
-        options.append("-Dtaktbench.tnt=true")
+    if args.scenario and args.scenario in SPRINT_ONLY:
+        options.extend(SPRINT_ONLY[args.scenario])
     if args.movement_queue:
         options.extend(
             ("--add-opens=java.base/java.util=ALL-UNNAMED", "-Dtaktbench.movement=true")
@@ -376,7 +377,7 @@ def stop_profiles(args: Benchmark, directory: Path, console: Console) -> None:
 
 def execute_workload(args: Benchmark, directory: Path, console: Console) -> None:
     initial: dict[str, int] | None = None
-    freeze_flow = args.scenario in ("moving-drops", "tnt", "pistons") and args.sprint
+    freeze_flow = args.scenario in ("moving-drops", *SPRINT_ONLY) and args.sprint
     if args.scenario:
         initial = spawn_stress(console, args.scenario, freeze_flow=freeze_flow)
         sample = stress_counts
@@ -392,7 +393,7 @@ def execute_workload(args: Benchmark, directory: Path, console: Console) -> None
     before = sample(console)
     blasts = probe_ticks(console, MEASUREMENT_TICKS, args.sprint)
     after = sample(console)
-    if args.scenario == "pistons" and (warm_blasts or blasts):
+    if args.scenario in pistons.SCENARIOS and (warm_blasts or blasts):
         raise ValueError("Unexpected explosions during piston test")
     if before.keys() != after.keys():
         raise AssertionError(

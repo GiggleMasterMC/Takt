@@ -54,6 +54,24 @@ class PistonTests(unittest.TestCase):
         )
         self.assertEqual(functions["home"].count("minecraft:air"), 16)
 
+    def test_farm_checks_each_sticky_block_and_the_colored_tip(self) -> None:
+        pack = self.root / "takt_stress"
+        stress.create_stress_pack(pack, "piston-farm")
+        functions = pack / "data/takt_stress/function"
+        build = (functions / "build.mcfunction").read_text(encoding="utf-8")
+        pull = (functions / "pull.mcfunction").read_text(encoding="utf-8")
+        home = (functions / "home.mcfunction").read_text(encoding="utf-8")
+        y = stress.ARENA_FLOOR + 1
+        for z, color in enumerate(pistons.COLORS):
+            sticky = "honey_block" if z % 2 else "slime_block"
+            for x in range(4, 15):
+                block = f"{color}_concrete" if x == 14 else sticky
+                cell = f"{y} {z} minecraft:{block}"
+                self.assertIn(f"setblock {x} {cell}", build)
+                self.assertIn(f"if block {x + 1} {cell}", pull)
+                self.assertIn(f"if block {x} {cell}", home)
+            self.assertIn(f"if block 15 {y} {z} minecraft:air", home)
+
     def test_report_counts_only_measured_strokes(self) -> None:
         path = self.root / "work.json"
         counts = {

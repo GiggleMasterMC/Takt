@@ -108,6 +108,7 @@ need a Carpet player. All scenarios except TNT run in the Overworld
 - `hopper-idle` locks the same 64 hoppers with the same starting inventories
 - `item-merging` spawns waves of single items at age -6,000 in 36 separate cells
 - `pistons` checks 16 sticky pistons moving different concrete colors out and back every 20 ticks
+- [`piston-farm`](#piston-farm) adds ten slime or honey blocks to each lane
 - [`tnt`](#tnt-explosions) checks repeated detonations, block drops and two bursts of 10,000 TNT
 
 ```sh
@@ -123,6 +124,22 @@ moving items, item units, entity counts and `flow_recycled` before comparing TPS
 With `--sprint`, `moving-drops` freezes the world before spawning items. Each sprint adds one transition tick before
 the next freeze. The runner checks elapsed game time at all three boundaries and rejects returns on either transition
 tick. The return schedule stays fixed across variants
+
+## Piston farm
+
+```sh
+python -m tools bench piston-farm --feature mixin.pistonmovement --output piston-farm-lithium
+python -m tools bench piston-farm --feature mixin.pistonmovement --without lithium --output piston-farm-plain
+```
+
+Sixteen sticky pistons move parallel rows every 20 ticks. Slime and honey alternate so neighboring rows stay
+independent. Each row ends in a different concrete color. At both ends of a stroke the pack checks the piston,
+every block in the row and the space left behind. The measurement requires 1,920 pushes and 1,920 returns
+
+Check `taktbench-pistons.json` in each run directory. Compare `resolutions`, `movements` and `airNeighbors`
+before comparing `resolveNanos` and `moveNanos`. The latter times `moveBlocks` including its own resolution.
+Extension checks also resolve before the event. Adding the two times would count some work twice.
+The tick samples include moving block entities, redstone and the position checks
 
 ## TNT explosions
 

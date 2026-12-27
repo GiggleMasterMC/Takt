@@ -19,18 +19,18 @@ import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.players.PlayerList;
 import net.minecraft.world.level.storage.LevelResource;
 
-final class TestRoster implements AutoCloseable {
+public final class TestRoster implements AutoCloseable {
     private final ServerLevel level;
     private final PlayerList players;
     private final ArrayList<ServerPlayer> owned = new ArrayList<>();
 
-    TestRoster(GameTestHelper test) {
+    public TestRoster(GameTestHelper test) {
         level = test.getLevel();
         players = level.getServer().getPlayerList();
         test.assertValueEqual(players.getPlayerCount(), 0, "Start with an empty roster");
     }
 
-    ServerPlayer connect(int xp) {
+    public ServerPlayer connect(int xp) {
         var id = UUID.randomUUID();
         var profile = new GameProfile(id, "Save" + id.toString().substring(0, 8));
         var cookie = CommonListenerCookie.createInitial(profile, false);

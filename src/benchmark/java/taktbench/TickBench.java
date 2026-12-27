@@ -19,6 +19,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Util;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import taktbench.pistons.FarmStats;
 
 /** Measures a fixed number of native tick samples in a disposable benchmark server */
 public final class TickBench implements DedicatedServerModInitializer {
@@ -82,6 +83,7 @@ public final class TickBench implements DedicatedServerModInitializer {
             }
             LOGGER.info("TAKT_BENCH_STARTED ticks={}", run.durations.length);
             run.movement = MovementQueue.start(run.durations.length);
+            FarmStats.start();
             run.start = Counters.read();
             run.firstTick = server.getTickCount() + 1;
             return;
@@ -98,6 +100,7 @@ public final class TickBench implements DedicatedServerModInitializer {
             Run finished = run;
             run = null;
             try {
+                FarmStats.finish();
                 finished.write(end);
                 LOGGER.info(
                         "TAKT_BENCH_DONE ticks={} explosions={}",

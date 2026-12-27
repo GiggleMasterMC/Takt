@@ -4,15 +4,13 @@
 
 ## Current work
 
-Finish the piston checks, then trace the allocations in [explosion visibility](#tnt-explosions)
+Trace [explosion visibility](#tnt-explosions) with Lithium and Polymer
 
 ## Piston movement
 
-- [ ] Measure [empty side branches](docs/experiments/pistons.md#connected-blocks) under sustained farm load
-      with and without Lithium. Compare skips per tick, resolver time and complete strokes
-- [ ] Fill the gaps in the piston GameTests. Cover extension and retraction, blocked strokes, vertical pushes,
-      slime and honey assemblies, flying machines and chunk or section crossings with drops, mobs, players and TNT.
-      Run both Lithium configurations
+- [ ] Isolate the [slow retraction ticks](docs/experiments/pistons.md#sustained-farm-load) with Lithium.
+      Match per-tick resolver and movement times to the pull event and JVM pauses. Toggle just the resolver
+      hooks to separate branch handling from the other `mixin.pistonmovement` changes
 
 ## TNT explosions
 

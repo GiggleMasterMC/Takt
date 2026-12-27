@@ -1,8 +1,10 @@
 package io.github.smolblackhole.takt.gametest.movement;
 
 import io.github.smolblackhole.takt.features.pistonmovement.PistonMovement;
+import io.github.smolblackhole.takt.gametest.TestRoster;
 import io.github.smolblackhole.takt.gametest.fixtures.PistonFixture;
 import io.github.smolblackhole.takt.gametest.fixtures.TestEntities;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
@@ -11,6 +13,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.item.PrimedTnt;
@@ -60,6 +63,50 @@ public final class PistonMovementTests {
             helper.assertValueEqual(
                     outside.position(), before, "Leave the neighboring drop in place");
         } finally {
+            level.setBlockAndUpdate(pos, previous);
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void secondHalfStepMovesMixedStackIntoNextChunk(GameTestHelper helper)
+            throws IOException {
+        var level = helper.getLevel();
+        var cell = new BlockPos(2, 1, 2);
+        var origin = helper.absolutePos(cell);
+        int x = SectionPos.sectionToBlockCoord(SectionPos.blockToSectionCoord(origin.getX() + 8));
+        int y = SectionPos.sectionToBlockCoord(SectionPos.blockToSectionCoord(level.getMaxY()) - 1);
+        var pos = new BlockPos(x - 1, y, origin.getZ());
+        var previous = level.getBlockState(pos);
+        helper.assertTrue(previous.isAir(), "Free space at the chunk edge");
+        var cow = helper.spawn(EntityTypes.COW, cell);
+        try (var entities = new TestEntities(helper);
+                var roster = new TestRoster(helper)) {
+            var piston =
+                    PistonFixture.placeMovingPiston(level, pos, EAST_HEAD, Direction.EAST, true);
+            PistonFixture.advanceHalfBlock(helper, piston);
+
+            var targets = new ArrayList<Entity>();
+            targets.add(roster.connect(0));
+            targets.add(cow);
+            targets.add(entities.dropNetherrack(cell));
+            for (int i = 0; i < 64; i++) {
+                targets.add(entities.spawnTnt(cell));
+            }
+            for (var target : targets) {
+                target.setPos(x - 0.005, y - 0.05, pos.getZ() + 0.5);
+            }
+            PistonFixture.advanceHalfBlock(helper, piston);
+            for (var target : targets) {
+                helper.assertTrue(
+                        Math.abs(target.getBoundingBox().minX - (x + 0.01)) < 1e-6,
+                        "Piston must clear the chunk edge for "
+                                + target.getType()
+                                + " at "
+                                + target.getX());
+            }
+        } finally {
+            cow.discard();
             level.setBlockAndUpdate(pos, previous);
         }
         helper.succeed();

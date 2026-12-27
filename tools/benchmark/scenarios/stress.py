@@ -16,9 +16,12 @@ from .pack import Datapack
 from .tnt import create_tnt_pack
 
 
+SPRINT_ONLY = {
+    "tnt": ("-Dtaktbench.tnt=true",),
+    **{name: layout.jvm for name, layout in pistons.SCENARIOS.items()},
+}
 SCENARIOS = (
-    "tnt",
-    "pistons",
+    *SPRINT_ONLY,
     "fire",
     "flock",
     "drops",
@@ -73,7 +76,7 @@ def has_bridge(scenario: str) -> bool:
 
 
 def wanted_counts(scenario: str) -> dict[str, int]:
-    if scenario == "pistons":
+    if scenario in pistons.SCENARIOS:
         return {"piston_home": pistons.LANES}
     expected = wanted_extra_counts(scenario)
     if scenario in ("fire", "combined"):
@@ -130,7 +133,7 @@ def validate_stress_counts(
     warmup: int,
     sprint: bool,
 ) -> None:
-    if scenario == "pistons":
+    if scenario in pistons.SCENARIOS:
         pistons.validate_interval(warmup, ticks, sprint)
         pistons.validate_positions(initial, 0)
         pistons.validate_positions(before, warmup)
@@ -349,8 +352,10 @@ def create_stress_pack(pack: Path, scenario: str) -> None:
     if scenario == "tnt":
         create_tnt_pack(datapack)
         return
-    if scenario == "pistons":
-        pistons.create_piston_pack(datapack, ARENA_FLOOR + 1)
+    if scenario in pistons.SCENARIOS:
+        pistons.create_piston_pack(
+            datapack, ARENA_FLOOR + 1, pistons.SCENARIOS[scenario]
+        )
         return
     function = datapack.function
 

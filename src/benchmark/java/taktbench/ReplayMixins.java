@@ -19,7 +19,10 @@ public final class ReplayMixins implements IMixinConfigPlugin {
     public boolean shouldApplyMixin(String target, String mixin) {
         String scenario = System.getProperty("taktbench.replay", "");
         return switch (scope) {
-            case "taktbench.pistons.mixin" -> scenario.equals("pistons");
+            case "taktbench.pistons.mixin" ->
+                    mixin.endsWith(".PistonTraceMixin")
+                            ? scenario.equals("pistons")
+                            : Boolean.getBoolean("taktbench.pistonFarm");
             case "taktbench.tnt.mixin" -> scenario.equals("tnt");
             case "taktbench.entities.mixin" -> scenario.equals("tracking");
             case "taktbench.players.mixin" ->

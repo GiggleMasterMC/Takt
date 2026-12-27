@@ -8,7 +8,7 @@ import sys
 from tools.analysis.report import report
 from tools.benchmark import replay, runner, schedule
 from tools.benchmark.scenarios import vertical
-from tools.benchmark.scenarios.stress import SCENARIOS
+from tools.benchmark.scenarios.stress import SCENARIOS, SPRINT_ONLY
 from tools.environment import ModSelection
 from tools.matrix import LIBS, Matrix, environments, fixture_path, local_path
 from tools.server.config import LOCAL, java_executable
@@ -69,7 +69,7 @@ def plan(args: argparse.Namespace, java: Path) -> list[runner.Benchmark]:
     )
     pair = comparison(args)
     probe = None if workload == "worldgen" else args.probe
-    sprint = args.sprint if args.sprint is not None else scenario in ("pistons", "tnt")
+    sprint = args.sprint if args.sprint is not None else scenario in SPRINT_ONLY
     for resolved in pair.resolve():
         settings = " ".join(
             f"{change.id}={change.enabled}" for change in resolved.overrides
