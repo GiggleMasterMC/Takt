@@ -4,8 +4,7 @@
 
 ## Current work
 
-Continue with benchmark metrics and reports. Then trace
-[explosion visibility](#tnt-explosions) with Lithium and Polymer
+Trace the [explosion visibility](#tnt-explosions) allocations with Lithium and Polymer
 
 ## Piston movement
 
@@ -24,8 +23,9 @@ Continue with benchmark metrics and reports. Then trace
 - [ ] Isolate the [13-charge slowdown](docs/experiments/explosions.md#small-tnt-waves) on detonation ticks.
       Separate entity lookup, visibility fallback and block work from wave setup. Check drop order, counts,
       positions and cost for zero or one stack
-- [ ] Check [entity queries](docs/experiments/explosions.md#damage-and-knockback) for redundant processing.
-      Match target order, damage, knockback and resulting velocities
+- [ ] Isolate slow `mixin.explosiondamage` bursts in the full pack. Time entity queries, damage callbacks and
+      block rays separately. Match [hit order, damage and knockback](docs/experiments/explosions.md#damage-and-knockback)
+      and compare the resulting velocities
 - [ ] Trace the [first ray](docs/experiments/explosions.md#block-rays-and-chunk-reads) into each missing chunk
       with and without Lithium. Match block damage and the next random draw
 - [ ] Verify pressure plate rearming in a block-ticking chunk without a manual reset. Match activation ticks
