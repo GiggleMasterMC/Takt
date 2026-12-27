@@ -28,7 +28,7 @@ abstract class ServerExplosionMixin {
     private float takt$checkVisibility(Vec3 center, Entity target, Operation<Float> original) {
         if (source instanceof PrimedTnt
                 && target.getClass() == PrimedTnt.class
-                && ExplosionVisibility.isFullyVisible(level, center, target.getBoundingBox())) {
+                && ExplosionVisibility.canSkipRaycast(level, center, target)) {
             return 1.0F;
         }
         return original.call(center, target);

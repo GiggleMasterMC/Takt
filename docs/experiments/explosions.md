@@ -6,8 +6,8 @@
 
 `mixin.explosionvisibility` defaults to on. For each TNT target, check the live sections from the center to the
 target box, including both endpoints. In nonempty sections, inspect only the intersecting cells. Missing chunks
-or any non-air cell require the original raycast. A hit callback can place a block before the next target.
-Collision shapes can depend on the target, so sharing a shape by position alone would be unsafe
+and obstacles require the original raycast. [Stacked TNT](#stacked-tnt-on-a-full-block) can touch the top of
+a full block. Read the floor again for each target because a hit callback can change it
 
 ### Allocation profiles
 
@@ -70,6 +70,61 @@ One server sample caught `ServerChunkCache.addEntity` during tracking. A2's wors
 18.81 ms GC pause. Two extra windows per JVM reversed the p99 result in the first extra window of both
 pairs. Server CPU and p99 rose in both main comparisons. The default favors the allocation savings
 in large bursts. Set `mixin.explosionvisibility=false` to skip the scan
+
+### CPU cost of 13 TNT
+
+We repeated the visibility toggle with the [wave probe](../benchmarks/README.md#small-tnt-waves).
+The full pack included Lithium 0.26.6 and Polymer Core 0.18.8. Each fresh JVM ran 7,200 warm-up ticks
+and 2,400 measured sprint ticks with JFR. A disabled the scan, B enabled it. Damage skipping stayed off
+
+The probe counted 120 setup ticks, 120 blast ticks and 2,160 other ticks per run. Each row gives millions of
+server thread cycles per group. CPU covers the whole window in ms, including work between ticks
+
+| Run | Setup | Blast | Other |    CPU |   TPS | p95 ms | p99 ms | Max ms | B/tick |
+| --- | ----: | ----: | ----: | -----: | ----: | -----: | -----: | -----: | -----: |
+| A1  | 423.1 | 709.0 | 1,681 | 765.63 | 2,556 |  1.185 |  1.742 |  29.26 | 135400 |
+| B1  | 380.8 | 683.5 | 1,529 | 687.50 | 2,830 |  1.151 |  1.607 |  24.06 | 137009 |
+| B2  | 427.8 | 714.4 | 1,690 | 765.63 | 2,650 |  1.249 |  1.610 |  33.27 | 137177 |
+| A2  | 409.0 | 691.1 | 1,575 | 703.13 | 2,853 |  1.257 |  1.494 |   7.68 | 137960 |
+
+CPU fell by 78 ms in A/B and rose by 63 ms in B/A. Other ticks accounted for 115 of the 157 million
+extra cycles in B/A. The visibility hook only ran on blast ticks. GC overlapped the first three maxima
+for 25.56, 19.25 and 31.91 ms. A2 peaked between setup and detonation
+
+All 7,920 TNT targets per run reached `getSeenPercent`, even with the scan enabled. The 12 stacked charges
+produce 66 pairs per wave. At Y 208 the scan includes the obsidian at Y 207 because of the ray margin.
+Lithium reuses the clip context but still traverses 27 rays per pair
+
+### Stacked TNT on a full block
+
+For a charge sitting exactly on a block boundary, check whether its box and the blast center fit inside
+the same air cell. Keep a margin on the sides and top. The center must be above the floor. Every ray from
+the bottom face points up, so extending the traversal into a full cube below cannot produce a hit
+
+Check the floor's collider with the target's collision context. Accept air or a static unit cube.
+Fences, dynamic shapes, missing chunks and obstructions fall back to Minecraft. The GameTests check
+vanilla exposure, the downward impulse, a protruding fence, glass, an edge and a center below the floor
+
+We kept visibility enabled in both builds and toggled only the floor check (B) with the same pack and
+tick counts. An initial probe counted targets inside the skipped call. We moved it before the shortcut
+and repeated both orders. All four runs counted 66 TNT targets per wave. Calls to `getSeenPercent`
+fell from 7,920 to zero per run, saving 213,840 rays. All 120 drop checks, 1,440 pushes and 1,560 blasts
+matched. The separate replay matched hits, damage, pushes, blocks, drops and the next RNG draw
+
+Blast time is the median of 120 ticks. Cycles sum those ticks on the server thread in millions.
+Allocation is the mean per blast tick in decimal kB. The other columns cover all 2,400 ticks
+
+| Run | Blast ms | Cycles | Alloc kB | CPU ms |   TPS | p95 ms | p99 ms | Max ms |
+| --- | -------: | -----: | -------: | -----: | ----: | -----: | -----: | -----: |
+| A1  |    1.321 |  670.0 |    514.3 | 656.25 | 2,987 |  1.212 |  1.504 |   5.11 |
+| B1  |    1.185 |  621.3 |    377.7 | 656.25 | 3,074 |  1.083 |  1.357 |   2.20 |
+| B2  |    1.280 |  663.0 |    372.2 | 734.38 | 2,845 |  1.150 |  1.505 |   5.84 |
+| A2  |    1.423 |  728.7 |    533.5 | 750.00 | 2,617 |  1.258 |  1.663 |   4.08 |
+
+Median blast time fell 10.3% and 10.0%. The server thread allocated 16.4 and 19.4 MB less across blast ticks.
+Whole-window CPU tied in A/B and fell by one Windows counter step in B/A. B2's 5.84 ms peak took 6.23 million
+cycles. Twenty other blast ticks used more cycles. JFR showed no overlapping GC pause and did not identify
+the cause of the delay
 
 ### Earlier visibility tests
 
@@ -236,9 +291,9 @@ Each combination ran 120 waves of 13 TNT. All 480 drop checks passed
 | Vanilla visibility    |   1.284 ms |    1.204 ms |
 | Takt visibility scan  |   1.287 ms |    1.235 ms |
 
-All 15,840 visibility scans fell back. The 66 scans per wave took a median of 10.5 to 10.8 µs combined,
-including timers. The cursor skipped two full stacks per wave. Neither toggle explains the earlier
-60 to 180 µs increase. Keep the current paths
+Before the [floor check](#stacked-tnt-on-a-full-block), all 15,840 visibility scans fell back.
+The 66 scans per wave took a median of 10.5 to 10.8 µs combined, including timers. The cursor skipped
+two full stacks per wave. Neither toggle explained the earlier 60 to 180 µs increase
 
 ## Accumulation in a lazy chunk
 

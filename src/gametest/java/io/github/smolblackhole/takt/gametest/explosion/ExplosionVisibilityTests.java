@@ -1,6 +1,7 @@
 package io.github.smolblackhole.takt.gametest.explosion;
 
 import io.github.smolblackhole.takt.features.explosionvisibility.ExplosionVisibility;
+import io.github.smolblackhole.takt.gametest.GameTestPaths;
 import io.github.smolblackhole.takt.gametest.fixtures.ExplosionFixture;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
@@ -14,6 +15,55 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 public final class ExplosionVisibilityTests {
+    @GameTest
+    public void skipRaysAboveAFullFloor(GameTestHelper helper) {
+        try (var fixture = ExplosionFixture.inAir(helper)) {
+            var floor = fixture.origin().below();
+            fixture.set(floor, Blocks.OBSIDIAN);
+            var source = fixture.charge(0, -0.4375, 0);
+            var target = fixture.spawn(fixture.charge(0, -0.5, 0));
+            var center = source.position();
+            helper.assertValueEqual(
+                    ServerExplosion.getSeenPercent(center, target), 1.0F, "Vanilla floor exposure");
+            int before = GameTestPaths.sightChecks;
+            fixture.explode(source, Explosion.BlockInteraction.KEEP);
+            helper.assertValueEqual(
+                    GameTestPaths.sightChecks - before,
+                    GameTestPaths.enabled("mixin.explosionvisibility") ? 0 : 1,
+                    "Stacked TNT sight checks");
+            helper.assertValueEqual(
+                    target.getDeltaMovement(), new Vec3(0, -0.9921875, 0), "Downward impulse");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void keepRaycastsForObstaclesAndFloorEdges(GameTestHelper helper) {
+        var level = helper.getLevel();
+        try (var fixture = ExplosionFixture.inAir(helper)) {
+            var floor = fixture.origin().below();
+            var target = fixture.charge(0, -0.5, 0);
+            var center = target.position().add(0, 0.0625, 0);
+            fixture.set(floor, Blocks.OBSIDIAN);
+            helper.assertFalse(
+                    ExplosionVisibility.canSkipRaycast(level, center.add(0, -0.1, 0), target),
+                    "Center below floor");
+            helper.assertFalse(
+                    ExplosionVisibility.canSkipRaycast(level, center.add(0.5, 0, 0), target),
+                    "Center on cell edge");
+            fixture.set(floor, Blocks.OAK_FENCE);
+            helper.assertFalse(
+                    ExplosionVisibility.canSkipRaycast(level, center, target), "Protruding fence");
+            helper.assertTrue(
+                    ServerExplosion.getSeenPercent(center, target) < 1, "Fence blocks rays");
+            fixture.set(floor, Blocks.OBSIDIAN);
+            fixture.set(fixture.origin(), Blocks.GLASS);
+            helper.assertFalse(
+                    ExplosionVisibility.canSkipRaycast(level, center, target), "Occupied cell");
+        }
+        helper.succeed();
+    }
+
     @GameTest
     public void leaveMissingChunksUnloaded(GameTestHelper helper) {
         var level = helper.getLevel();

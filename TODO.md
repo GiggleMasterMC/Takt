@@ -4,12 +4,10 @@
 
 ## Current work
 
-Split [13-TNT CPU time](#tnt-explosions) by setup, blast and other ticks
+Check the cost of [zero or one dropped stack](#tnt-explosions) per explosion
 
 ## TNT explosions
 
-- [ ] Split [13-TNT CPU time](docs/experiments/explosions.md#final-visibility-toggle) by setup, blast and other ticks.
-      Count air shortcuts and fallbacks on blast ticks with `mixin.explosionvisibility` enabled
 - [ ] Check [small explosion drops](docs/experiments/explosions.md#small-tnt-waves) for zero or one stack.
       Compare order, counts, positions and cost
 - [ ] Trace the [first ray](docs/experiments/explosions.md#block-rays-and-chunk-reads) into each missing chunk.
