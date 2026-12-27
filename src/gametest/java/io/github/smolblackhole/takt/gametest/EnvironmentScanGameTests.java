@@ -7,6 +7,7 @@ import java.util.Optional;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.SectionPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.GenerationChunkHolder;
 import net.minecraft.server.level.WorldGenRegion;
@@ -54,11 +55,16 @@ public final class EnvironmentScanGameTests {
                     EnvironmentScanPlacement.scanningFor(direction, triple, 2),
                     List.of(pos.relative(direction)));
             helper.setBlock(start.relative(direction, 2).east(), Blocks.GOLD_BLOCK);
+            // Read the next chunk even when the test happens to start in the middle of a chunk
+            var offset = Direction.EAST.getUnitVec3i().multiply(SectionPos.SECTION_SIZE);
+            var neighbor = pos.relative(direction, 2).offset(offset);
+            var block = helper.getLevel().getBlockState(neighbor).getBlock();
             var side =
                     BlockPredicate.allOf(
                             BlockPredicate.matchesBlocks(Blocks.STONE),
                             BlockPredicate.matchesBlocks(direction, Blocks.DIRT),
-                            BlockPredicate.matchesBlocks(Direction.EAST, Blocks.GOLD_BLOCK));
+                            BlockPredicate.matchesBlocks(Direction.EAST, Blocks.GOLD_BLOCK),
+                            BlockPredicate.matchesBlocks(offset, List.of(block)));
             check(
                     helper,
                     pos,
@@ -91,7 +97,7 @@ public final class EnvironmentScanGameTests {
                     StaticCache2D.<GenerationChunkHolder>create(
                             pos.x(),
                             pos.z(),
-                            0,
+                            1,
                             (x, z) -> map.getUpdatingChunkIfPresent(ChunkPos.pack(x, z)));
             var step = ChunkPyramid.GENERATION_PYRAMID.getStepTo(ChunkStatus.FEATURES);
             var region = new WorldGenRegion(level, holders, step, chunk);
