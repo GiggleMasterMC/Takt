@@ -18,6 +18,7 @@ from tools.benchmark.scenarios.stress import validate_flow_clock
 from tools.environment import Environment, ModSelection
 from tools.takt import FeatureStatus, RuntimeState
 from tools.variant import Variant, ResolvedVariant
+from tools.scenarios import tnt
 from tools.server.config import LOCAL
 
 
@@ -101,7 +102,7 @@ class BenchmarkTests(unittest.TestCase):
         self.enterContext(
             patch.object(runner.Server, "stop", autospec=True, side_effect=self.stop)
         )
-        self.enterContext(patch.object(runner.tnt, "arm_burst"))
+        self.enterContext(patch.object(tnt, "arm_burst"))
         self.enterContext(patch.object(runner.replay, "start"))
         self.enterContext(patch.object(runner.replay, "capture", self.capture))
         self.enterContext(redirect_stdout(StringIO()))
@@ -378,9 +379,15 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(len(self.started), 1)
         self.assertFalse(any(d.exists() for d in self.workspaces))
 
+    def test_bad_burst_cannot_complete_a_run(self) -> None:
+        self.blasts[-1] -= 1
+        with self.assertRaisesRegex(ValueError, "repeat burst ended after 9999"):
+            runner.run(self.args)
+        self.assertIn("A: no complete runs", self.report(1))
+
     def test_incomplete_waves_stop_before_bursts(self) -> None:
         self.blasts[1] -= 1
-        with patch.object(runner, "measure_bursts") as bursts:
+        with patch.object(tnt.Tnt, "measure_bursts") as bursts:
             with self.assertRaisesRegex(ValueError, "120 waves"):
                 runner.run(self.args)
             bursts.assert_not_called()

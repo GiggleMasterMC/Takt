@@ -17,7 +17,7 @@ import subprocess
 import sys
 from typing import cast
 
-from tools.analysis.parity import compare_replay, interrupted_bursts
+from tools.analysis.parity import EXPECTED, compare_replay, interrupted_bursts
 from tools.analysis.jfr import jfr_summary
 from tools.benchmark.schedule import MEASUREMENT_TICKS, WARMUP_TICKS, orders
 from tools.benchmark.metrics import Metric, Role, Source, parse_metrics
@@ -472,14 +472,18 @@ def report(results: Path, tool: Path | None) -> int:
             print(f"Unsupported stress scenario: {name!r}", file=sys.stderr)
             return 1
         scenario = name
-    if bursts:
+    parity = manifest.get("parity")
+    if parity is not None:
+        if not isinstance(parity, str) or parity not in EXPECTED:
+            print(f"Invalid parity probe: {parity!r}", file=sys.stderr)
+            return 1
         try:
             a, b = (results / "parity" / run.variant for run in runs[:2])
-            compare_replay("tnt", a, b)
+            compare_replay(parity, a, b)
         except (ValueError, OSError) as error:
-            print(f"TNT parity failed: {error}", file=sys.stderr)
+            print(f"{parity.upper()} parity failed: {error}", file=sys.stderr)
             return 1
-        print("TNT parity passed for two controlled explosions")
+        print(f"{parity.upper()} parity passed")
     title = f"stress/{scenario}" if scenario else workload
     if manifest.get("sprint") is True:
         title += " sprint"

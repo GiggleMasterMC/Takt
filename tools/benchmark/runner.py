@@ -9,7 +9,6 @@ from tempfile import TemporaryDirectory
 from time import monotonic, monotonic_ns, sleep
 
 from tools.analysis import report as results
-from tools.analysis.parity import interrupted_bursts
 from tools.benchmark.metrics import Metric, Role, Source, describe
 from tools.benchmark import replay
 from tools.benchmark.inputs import (
@@ -22,8 +21,7 @@ from tools.benchmark.inputs import (
 from tools.benchmark.platform import configure_mods, pinned_process
 from tools.benchmark.schedule import Comparison, WARMUP_TICKS, MEASUREMENT_TICKS, orders
 from tools.benchmark.probes import check_probes
-from tools.benchmark.scenario import Snapshot
-from tools.benchmark.scenarios import tnt
+from tools.benchmark.scenario import Scenario, Snapshot
 from tools.benchmark.scenarios.stress import (
     BRIDGE_PLAYER,
     catalog,
@@ -66,12 +64,12 @@ class Launch:
     movement_queue: bool = False
 
     @property
+    def definition(self) -> type[Scenario] | None:
+        return catalog().get(self.scenario) if self.scenario else None
+
+    @property
     def probes(self) -> tuple[str, ...]:
-        selected: tuple[str, ...] = ()
-        if self.scenario == "tnt":
-            selected = ("explosion-seed",)
-        elif self.scenario and (definition := catalog().get(self.scenario)):
-            selected = definition.probes
+        selected = self.definition.probes if self.definition else ()
         return selected + (("movement-queue",) if self.movement_queue else ())
 
 
@@ -123,7 +121,11 @@ class Benchmark(Launch):
             raise ValueError("The results and fixture must be separate directories")
         if self.probe:
             check_probes(
-                self.probe, self.probes, ("tnt",) if self.scenario == "tnt" else ()
+                self.probe,
+                self.probes,
+                (self.definition.parity,)
+                if self.definition and self.definition.parity
+                else (),
             )
         local_path(self.output)
 
@@ -326,24 +328,6 @@ def probe_ticks(console: Console, ticks: int, sprint: bool) -> int:
     return int(outcome[2] or 0)
 
 
-def measure_bursts(console: Console, directory: Path) -> dict[str, int]:
-    totals: dict[str, int] = {}
-    console.send("schedule clear takt_stress:wave")
-    console.send("gamerule block_drops false")
-    tnt.copy_sample(directory, "taktbench", "waves")
-    for label in tnt.BURSTS:
-        console.send(tnt.NETHER + "kill @e[tag=tb_victim]")
-        console.send(tnt.NETHER + "kill @e[type=item,x=648,y=208,z=8,distance=..16]")
-        probe_ticks(console, 25, True)
-        tnt.arm_burst(console)
-        explosions = probe_ticks(console, 1, True)
-        tnt.validate_burst(label, explosions)
-        totals[label] = explosions
-        tnt.copy_sample(directory, "taktbench", label)
-    tnt.copy_sample(directory, "waves", "taktbench")
-    return totals
-
-
 def jfr(java: Path, directory: Path, pid: int, *arguments: str) -> None:
     command = (java.with_name(f"jcmd{java.suffix}"), str(pid), *arguments)
     result = subprocess.run(
@@ -406,14 +390,17 @@ def execute_workload(args: Benchmark, directory: Path, console: Console) -> None
         )
     start_profiles(args, directory, console)
     before = sample(console)
-    definition = catalog().get(args.scenario) if args.scenario else None
-    case = definition() if definition else None
-    if case is not None:
-        case.validate(Snapshot(WARMUP_TICKS, before, warm_blasts))
+    case = args.definition() if args.definition else None
+    warmup = Snapshot(WARMUP_TICKS, before, warm_blasts, WARMUP_TICKS)
+    if case:
+        case.validate(warmup)
     blasts = probe_ticks(console, MEASUREMENT_TICKS, args.sprint)
     after = sample(console)
-    if case is not None:
-        case.validate(Snapshot(WARMUP_TICKS + MEASUREMENT_TICKS, after, blasts))
+    measurement = Snapshot(
+        WARMUP_TICKS + MEASUREMENT_TICKS, after, blasts, MEASUREMENT_TICKS
+    )
+    if case:
+        case.validate(measurement)
     if before.keys() != after.keys():
         raise AssertionError(
             f"Work counters changed from {before} to {after}. See {console.log}"
@@ -433,16 +420,14 @@ def execute_workload(args: Benchmark, directory: Path, console: Console) -> None
             WARMUP_TICKS,
             args.sprint,
         )
-    if args.scenario == "tnt":
-        # Reject a failed wave before arming either large burst
-        interrupted_bursts(console.log, MEASUREMENT_TICKS, tnt.BURSTS)
-        tnt.validate_waves(before, WARMUP_TICKS, warm_blasts)
-        tnt.validate_waves(counts, MEASUREMENT_TICKS, blasts)
-        observations["explosions"] = {
-            "warmup": warm_blasts,
-            "measurement": blasts,
-            **measure_bursts(console, directory),
-        }
+    if case and case.bursts:
+        observations["explosions"] = case.measure_bursts(
+            console,
+            directory,
+            warmup,
+            measurement,
+            lambda ticks: probe_ticks(console, ticks, True),
+        )
     write_json(directory / "taktbench-workload.json", observations)
     if initial is not None:
         print(f"{directory.name}: stress counts {before} -> {after}", flush=True)
@@ -484,7 +469,9 @@ def measure_worldgen(args: Benchmark, directory: Path, console: Console) -> None
     )
 
 
-def collect_results(directory: Path, target: Path) -> None:
+def collect_results(
+    directory: Path, target: Path, bursts: tuple[str, ...] = ()
+) -> None:
     for pattern in (
         "taktbench-*.json",
         "taktbench-*.csv",
@@ -493,7 +480,7 @@ def collect_results(directory: Path, target: Path) -> None:
     ):
         for path in directory.glob(pattern):
             shutil.copy2(path, target)
-    for label in tnt.BURSTS:
+    for label in bursts:
         for suffix in ("metrics.json", "ticks.csv"):
             path = directory / f"{label}-{suffix}"
             if path.exists():
@@ -589,8 +576,9 @@ def run_environment(
     }
     if args.workload != "worldgen":
         manifest.update(warmupTicks=WARMUP_TICKS, measureTicks=MEASUREMENT_TICKS)
-    if args.scenario == "tnt":
-        manifest["bursts"] = list(tnt.BURSTS)
+    bursts = args.definition.bursts if args.definition else ()
+    parity = args.definition.parity if args.definition else None
+    manifest.update(bursts=list(bursts), parity=parity)
     if args.scenario:
         manifest.update(
             scenario=args.scenario, stressPackSha256=world_digest(stress_pack)
@@ -611,10 +599,10 @@ def run_environment(
     manifest["serverSettings"] = settings
     results.planned_runs(output, manifest)
     write_json(output / "benchmark.json", manifest)
-    if args.scenario == "tnt":
+    if parity:
         # Capture ordered traces in separate JVMs so the timed loops have no replay hooks
         replay.pair(
-            "tnt",
+            parity,
             output / "parity",
             matrix.fixture,
             args.java,
@@ -654,7 +642,7 @@ def run_environment(
                 else:
                     execute_workload(args, directory, console)
                 instance.stop()
-                collect_results(directory, target)
+                collect_results(directory, target, bursts)
             results.read_measurement(
                 results.RunPath(target, variant.name), manifest, metrics
             )

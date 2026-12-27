@@ -36,11 +36,9 @@ from .storage import (
     validate_extra_counts,
     wanted_extra_counts,
 )
-from .tnt import create_tnt_pack
 
 
 BUILT_INS = (
-    "tnt",
     "fire",
     "flock",
     "drops",
@@ -64,11 +62,11 @@ def scenario_names() -> tuple[str, ...]:
 def requires_sprint(name: str | None) -> bool:
     if name and (definition := catalog().get(name)):
         return definition.mode is TickMode.SPRINT
-    return name == "tnt"
+    return False
 
 
 def validate_mode(name: str, sprint: bool) -> None:
-    if name in catalog() or name == "tnt":
+    if name in catalog():
         required = requires_sprint(name)
         if required != sprint:
             mode = "sprint" if required else "normal ticks"
@@ -134,8 +132,6 @@ COUNTERS = frozenset(
         "hopper_transferred",
         "merge_spawned",
         "merge_collapsed",
-        "waves",
-        "pushed",
     }
 )
 
@@ -144,8 +140,6 @@ def stress_metrics(scenario: str) -> tuple[Metric, ...]:
     if definition := catalog().get(scenario):
         return definition.metrics
     names = list(wanted_counts(scenario))
-    if scenario == "tnt":
-        names.extend(("waves", "pushed"))
     if has_bridge(scenario):
         names.extend(("bridge_crossed_cows", "bridge_crossings"))
     if scenario == "moving-drops":
@@ -317,9 +311,6 @@ def count_arrival(side: str, previous_side: str, x: int, dx: int) -> str:
 
 def create_stress_pack(pack: Path, scenario: str) -> None:
     datapack = Datapack(pack, "takt_stress", "Takt benchmark stress ground")
-    if scenario == "tnt":
-        create_tnt_pack(datapack)
-        return
     if definition := catalog().get(scenario):
         definition().build(datapack)
         return

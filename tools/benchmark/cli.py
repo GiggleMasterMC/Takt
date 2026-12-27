@@ -122,8 +122,10 @@ def plan(args: argparse.Namespace, java: Path) -> list[runner.Benchmark]:
         if workload == "worldgen"
         else f"{schedule.WARMUP_TICKS} + {schedule.MEASUREMENT_TICKS} ticks ({'sprint' if sprint else 'paced'})"
     )
-    if scenario == "tnt":
-        print(f"Controlled TNT replay before timing: {2 * len(jobs)} separate JVMs")
+    if definition and definition.parity:
+        print(
+            f"Controlled {definition.parity.upper()} replay before timing: {2 * len(jobs)} separate JVMs"
+        )
     print(f"{order}  {timing}  {len(jobs) * len(pair.schedule())} measured JVMs")
     return jobs
 

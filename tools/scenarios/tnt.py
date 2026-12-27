@@ -5,10 +5,13 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
-from collections.abc import Iterator
+from collections.abc import Iterator, Callable
 from pathlib import Path
 import shutil
 
+from tools.analysis.parity import interrupted_bursts
+from tools.benchmark.scenario import Scenario, Snapshot
+from tools.benchmark.metrics import Metric, Source, Role
 from tools.fixtures.datapack import Datapack
 
 if TYPE_CHECKING:
@@ -18,7 +21,6 @@ if TYPE_CHECKING:
 WAVE_TICKS = 20
 WAVE_SIZE = 12
 BURST_SIZE = 10_000
-BURSTS = ("first", "repeat")
 NETHER = "execute in minecraft:the_nether run "
 
 
@@ -113,22 +115,6 @@ def create_tnt_pack(pack: Datapack) -> None:
     pack.function("burst", burst())
 
 
-def validate_interval(warmup: int, ticks: int, sprint: bool) -> None:
-    if not sprint or warmup % WAVE_TICKS or ticks % WAVE_TICKS:
-        raise ValueError(
-            f"TNT needs --sprint and whole {WAVE_TICKS}-tick waves in both intervals"
-        )
-
-
-def validate_waves(counts: dict[str, int], ticks: int, explosions: int) -> None:
-    waves = ticks // WAVE_TICKS
-    expected = waves * WAVE_SIZE
-    if counts != {"waves": waves, "pushed": expected} or explosions != expected + waves:
-        raise ValueError(
-            f"Expected {waves} waves of {WAVE_SIZE + 1} TNT, got {counts} and {explosions} blasts"
-        )
-
-
 def validate_burst(label: str, explosions: int) -> None:
     if explosions != BURST_SIZE:
         raise ValueError(f"{label} burst ended after {explosions} explosions")
@@ -144,3 +130,56 @@ def arm_burst(console: Console) -> None:
 def copy_sample(directory: Path, source: str, target: str) -> None:
     for name in ("ticks.csv", "metrics.json"):
         shutil.copy2(directory / f"{source}-{name}", directory / f"{target}-{name}")
+
+
+class Tnt(Scenario):
+    description = "Piston waves, block drops and two isolated 10,000-charge bursts"
+    parity = "tnt"
+    bursts = ("first", "repeat")
+    probes = ("explosion-seed",)
+    metrics = (
+        Metric("waves", "waves", Role.WORK, Source.DELTA),
+        Metric("pushed", "charges", Role.WORK, Source.DELTA),
+    )
+
+    def build(self, pack: Datapack) -> None:
+        create_tnt_pack(pack)
+
+    def validate(self, sample: Snapshot) -> None:
+        if sample.ticks % WAVE_TICKS or sample.interval_ticks % WAVE_TICKS:
+            raise ValueError(f"TNT needs whole {WAVE_TICKS}-tick waves")
+        waves = sample.ticks // WAVE_TICKS
+        if sample.counts != {"waves": waves, "pushed": waves * WAVE_SIZE}:
+            raise ValueError(
+                f"Expected {waves} waves with {WAVE_SIZE} pushes each, got {sample.counts}"
+            )
+        measured = sample.interval_ticks // WAVE_TICKS
+        if sample.explosions != measured * (WAVE_SIZE + 1):
+            raise ValueError(
+                f"Expected {measured} waves of {WAVE_SIZE + 1} TNT, got {sample.explosions} blasts"
+            )
+
+    def measure_bursts(
+        self,
+        console: Console,
+        directory: Path,
+        warmup: Snapshot,
+        measurement: Snapshot,
+        sprint: Callable[[int], int],
+    ) -> dict[str, int]:
+        interrupted_bursts(console.log, measurement.ticks - warmup.ticks, self.bursts)
+        totals = {"warmup": warmup.explosions, "measurement": measurement.explosions}
+        console.send("schedule clear takt_stress:wave")
+        console.send("gamerule block_drops false")
+        copy_sample(directory, "taktbench", "waves")
+        for label in self.bursts:
+            console.send(NETHER + "kill @e[tag=tb_victim]")
+            console.send(NETHER + "kill @e[type=item,x=648,y=208,z=8,distance=..16]")
+            sprint(25)
+            arm_burst(console)
+            explosions = sprint(1)
+            validate_burst(label, explosions)
+            totals[label] = explosions
+            copy_sample(directory, "taktbench", label)
+        copy_sample(directory, "waves", "taktbench")
+        return totals

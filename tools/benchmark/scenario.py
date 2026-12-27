@@ -1,10 +1,11 @@
 """Contract for tick benchmarks backed by a generated datapack"""
 
 from abc import ABC, abstractmethod
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import Enum
 from typing import ClassVar
+from pathlib import Path
 
 from tools.benchmark.metrics import Metric
 from tools.fixtures.datapack import Datapack
@@ -23,6 +24,7 @@ class Snapshot:
     ticks: int
     counts: Mapping[str, int]
     explosions: int = 0
+    interval_ticks: int = 0
 
 
 class Scenario(ABC):
@@ -31,6 +33,8 @@ class Scenario(ABC):
     feature: ClassVar[str | None] = None
     requires: ClassVar[tuple[str, ...]] = ()
     probes: ClassVar[tuple[str, ...]] = ()
+    parity: ClassVar[str | None] = None
+    bursts: ClassVar[tuple[str, ...]] = ()
     metrics: ClassVar[tuple[Metric, ...]] = ()
 
     @abstractmethod
@@ -43,3 +47,13 @@ class Scenario(ABC):
     @abstractmethod
     def validate(self, sample: Snapshot) -> None:
         """Reject invalid work at setup, after warm-up and after measurement"""
+
+    def measure_bursts(
+        self,
+        console: Console,
+        directory: Path,
+        warmup: Snapshot,
+        measurement: Snapshot,
+        sprint: Callable[[int], int],
+    ) -> dict[str, int]:
+        raise NotImplementedError("Burst labels require a measurement hook")
