@@ -4,8 +4,7 @@
 
 ## Current work
 
-Next, trace [cold chunk requests](#chunk-access-across-workloads) by caller and status.
-Compare structure loading with TNT activation before [TNT explosions](#tnt-explosions)
+Next, isolate the [13-charge regression](#tnt-explosions) on the slow wave ticks
 
 ## Review production code
 
@@ -48,16 +47,14 @@ Extend the piston GameTests as each case comes up
       Lithium and `getChunkNow` use separate caches. Keep ticket and status checks intact
 - [x] Reuse the [branch center](docs/experiments/pistons.md#branch-center-reads) in both piston loops.
       The slime grid dropped from 105 to 93 block reads. Intersecting rows saved six, one during reordering
-- [ ] Trace `getChunk` by caller, dimension, position and tick. Compare the requested status with the available
-      status, ticket level and block/entity ticking state. Compare the
-      [224,474 calls](docs/experiments/explosions.md#chunk-activation) with a non-TNT workload such as
-      [structure loading](docs/experiments/worldgen.md)
-- [ ] Count hits, ready misses, new requests and joins at the existing branches. Avoid a `getChunkNow` preflight.
-      Follow C2ME's underlying status work across wrapper futures. Record ticket changes, disk reads and generation
-- [ ] Split elapsed time into lookup, work on the server thread while waiting, parking and synchronization.
-      Trace C2ME handoffs. Avoid double-counting nested tasks. Replay the activation and classify new waits
-- [ ] Check for redundant requests at the caller before changing the lookup. Preserve required status,
-      loading behavior and ticket lifetime. Compare ready and cold chunks separately
+- [x] Compare [ray and structure requests](docs/experiments/worldgen.md#cold-chunk-requests) by tick, dimension,
+      chunk and status. All 51 ray waits promoted different holders from level 34 to 33. Keep the loading call
+- [x] Trace Lithium hits, C2ME status futures and server polling.
+      [Repeat ticket requests](docs/experiments/worldgen.md#work-behind-the-waits) followed the waits
+- [x] [Vertical scans](docs/experiments/worldgen.md#vertical-scans) skipped 20,193,542 block reads.
+      Enabled by default after scan time fell 33.2% in A/B and 29.1% in B/A with matching placements and RNG
+- [ ] If cold loads still dominate, separate storage reads, template conversions and C2ME handoff latency.
+      Trace dependencies by chunk and status. Parallel worker times overlap
 
 ### TNT explosions
 

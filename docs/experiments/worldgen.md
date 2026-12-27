@@ -30,20 +30,68 @@ C2ME 0.4.2-alpha.0.126, VMP 0.2.0+beta.7.239 and ScalableLux 0.3.0-alpha.0.7 wit
    with the section already in hand. Preserve the empty fast path and recheck after each damage callback
 3. Lithium's `traverseBlock` already reuses the last chunk. A position cache miss followed by a chunk change
    requests `FULL` with loading enabled. In a [separate burst](explosions.md#block-rays-and-chunk-reads),
-   all 99 slow reads were first requests. Trace those transitions before considering more caching
+   all 99 slow reads were first requests. The [activation trace](#cold-chunk-requests) shows what took time
 
-### What the old probe missed
+### Cold chunk requests
 
-`getChunkNow` checks vanilla's four slots for `FULL` and can populate them on a holder hit. Lithium's
-`getChunk` uses separate slots. C2ME checks both current and target status on a holder read. A null result
-doesn't establish whether a request started work, joined a pending load or needed disk I/O. The
-[51 nulls](explosions.md#chunk-activation) can't be classified from the recorded totals
+Keep the loading call in Lithium's ray loop. We replayed the [1,200 explosions](explosions.md#chunk-activation)
+in the full pack and traced the existing branches without a `getChunkNow` preflight. All 224,474 Nether reads
+requested `FULL` with loading enabled in one tick. We grouped by chunk and checked C2ME's status future
+before it was wrapped
 
-For the next trace, observe the existing branches without calling `getChunkNow` first. Group by caller,
-dimension, position, tick, requested status and load flag. Record ticket changes and the underlying status
-transition. Compare block reads with `StructureManager`, which requests `STRUCTURE_REFERENCES` for the
-queried chunk and `STRUCTURE_STARTS` for referenced starts. Keep the
-[existing fallback](#natural-spawning-in-the-full-modpack)
+| Caller and request             | Calls   | Lithium hits | Ready misses | Waits |
+| ------------------------------ | ------: | -----------: | -----------: | ----: |
+| Rays, 71 chunks                | 224,474 |      222,797 |        1,626 |    51 |
+| Structure references, X 27..32 |       6 |            0 |            1 |     5 |
+| Same references, same order    |       6 |            0 |            6 |     0 |
+| Full chunks after references   |       6 |            0 |            0 |     6 |
+
+Each ray wait belonged to a different chunk. All 51 holders had reached `INITIALIZE_LIGHT` at ticket level 34.
+The request raised the target to level 33, which allows full access without block or entity ticks.
+No second ray joined a pending future. Of 8,543 ms inside the calls, 8,398 ms went to `waitForTasks` and
+126 ms to polling, including 1,357 successful polls. Only 18 ms fell outside `managedBlock`
+
+After activation, `StructureManager.getAllStructuresAt` requested `STRUCTURE_REFERENCES` at Z 0 in the Nether.
+The first pass spent 29 ms in `managedBlock`. Six positions exceeded Lithium's four slots on the repeat,
+but every future was ready. Requesting `FULL` still required six promotions.
+Keep the [structure lookup fallback](#natural-spawning-in-the-full-modpack)
+
+### Work behind the waits
+
+The longest wait, 3,388 ms at (36, 0), recurred at 3,148 ms with worker tracing. In that replay,
+352 structure-start loading steps overlapped the wait along with terrain and feature generation.
+While (33, 0) waited 1,342 ms, generating structure starts at (22, 0) took 1,133 ms. Worker spans overlap.
+All 44 repeat ticket requests followed the wait for their chunk
+
+The worker trace had a different blast spread (73 chunks, 54 waits, 373,630 pushes vs 379,493).
+Use it to locate work only. Of 553 C2ME worker samples in JFR, 234 included feature generation and
+175 included `EnvironmentScanPlacement`. The stacks also showed template conversion during structure loading
+
+### Vertical scans
+
+`mixin.environmentscan` carries one block state into the next step. In an Incendium tree scan, for example,
+the second test reads the block above the cursor. If the test fails, the cursor moves up to that same block.
+C2ME's `MixinOffsetPredicate` already reuses the mutable position. It still reads the block twice
+
+The shortcut requires a `WorldGenRegion`, an unrestricted vertical search and an `all_of` of vanilla block
+matches starting at offsets zero and one step ahead. Remaining tests run in order at their own offsets.
+Other scans stay with Minecraft. Check for mixins changing predicate behavior when testing another pack
+
+We ran both paths before each placement on the same live Nether region with Lithium and C2ME.
+All 1,565,976 scans agreed on the result, including 9,758 hits. Neither path drew from the placement RNG.
+The shortcut handled 1,565,336 scans. Block reads fell from 71,394,249 to 51,200,707 (28.3%)
+
+Separate parallel runs differed in 28 of 44 chunk hashes. For both timing pairs we requested `FEATURES`
+in fixed order (X 41 down to 18, Z -2 through 1) before loading the inner 44 chunks. Each run used a fresh
+JVM and a copy of the same world. All 44 block-state hashes matched across the four runs. Across 72 decorated
+chunks the per-chunk sequences matched for 9,667 placements and 6,673,506 `WorldgenRandom.next` draws
+
+Keep the shortcut on by default. Times cover 1,565,912 scans summed across workers, excluding placement callbacks
+
+| Order | Off (ms) |  On (ms) | Time saved |
+| ----- | -------: | -------: | ---------: |
+| A/B   | 1,709.34 | 1,141.56 |      33.2% |
+| B/A   | 1,679.99 | 1,191.85 |      29.1% |
 
 ## Saved Nether fortress chunks
 

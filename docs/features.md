@@ -39,6 +39,9 @@ Set the feature ID in `config/takt.properties` and restart. Use `/takt status` t
 - `mixin.entitytracking` (On by default)
   Reuse the tracked section while an entity stays inside it
 
+- `mixin.environmentscan` (On by default)
+  Reuse the next block in vertical world generation scans with adjacent block tests
+
 - `mixin.explosiondamage` (Off by default)
   Skip damage calls between primed TNT with the standard calculator. Keep knockback
 

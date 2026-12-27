@@ -180,7 +180,7 @@ Visibility calls fell from 379,493 to 1,767. The total tick went in opposite dir
 compilation overlapped part of B2. Separate matching traces recorded 224,474 reads across 71 chunks each.
 On 51 calls the probe's `getChunkNow` returned null before the lookup. It didn't record the required
 status or ticket changes. Time in `getChunk` accounted for 10.91 of 11.19 s without Takt and 7.74 of
-8.03 s with it. These calls include both waiting and work
+8.03 s with it. The [replay](worldgen.md#cold-chunk-requests) traced all 51 waits to separate chunk promotions
 
 All four timed runs matched on block order, one stack of nine drops, 567 non-TNT damage calls and
 46.491703 remaining golem HP. In the matching traces, charge 1,201 launched during activation and ended
