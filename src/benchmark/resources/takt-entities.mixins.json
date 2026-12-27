@@ -1,0 +1,9 @@
+{
+    "required": true,
+    "package": "taktbench.entities.mixin",
+    "plugin": "taktbench.ReplayMixins",
+    "mixins": ["TrackerAccessor", "TrackingMixin"],
+    "injectors": {
+        "defaultRequire": 1
+    }
+}

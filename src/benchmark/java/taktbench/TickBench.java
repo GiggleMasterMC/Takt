@@ -40,6 +40,7 @@ public final class TickBench implements DedicatedServerModInitializer {
                     command.requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS));
                     command.then(sampleCommand("start", false));
                     command.then(sampleCommand("sprint", true));
+                    command.then(Commands.literal("replay").executes(context -> Replay.start()));
                     dispatcher.register(command);
                 });
     }
@@ -70,6 +71,7 @@ public final class TickBench implements DedicatedServerModInitializer {
 
     public static void recordTick(MinecraftServer server, long tickStart) {
         if (run == null) {
+            Replay.tick(server);
             return;
         }
         // Arm at a tick boundary so command parsing and setup stay outside the measured interval
