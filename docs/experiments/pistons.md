@@ -126,6 +126,30 @@ can be new. Visit it at step 1. Use the general sweep for uncertain edges and cl
 This works with and without Lithium. It skipped 1,000 of 1,500 general sweeps per free push and matched
 120,704 eligible moves. The stop control also sped up, so the short run can't establish a total time gain
 
+### Horizontal contact layers
+
+Minecraft 26.3 filters duplicate contacts in `BlockGetter` before calling the visitor. The final pass still
+checks the set for every destination cell. Lithium 0.26.6 changes collision resolution and effect collection.
+The exported `forEachBlockIntersectedBetween` still uses Takt's traversal
+
+We recorded both half steps of an eastward piston head with 64 drops, primed TNT or zombies per half step.
+Of 384 moves, 146 used the general sweep (10 drops, 8 TNT, 128 zombies). All 628 destination lookups found
+an existing key. The start covered 424 cells and the sweep added the other 204
+
+For short horizontal pushes, walk the adjacent column directly when clipping preserves the contact layers.
+This also covers narrow mobs up to two blocks tall. Keep the sweep near uncertain edges. Clamping the lower
+corner can push the opposite face into another row above both columns
+
+| Contact replay | Before ns | After ns | Before B | After B |
+| -------------- | --------: | -------: | -------: | ------: |
+| Takt           |     123.4 |     93.0 |    237.6 |    94.5 |
+| With Lithium   |      96.6 |     61.1 |    237.6 |    94.5 |
+
+Medians per move from nine alternating pairs after nine warm-up pairs, 83 replays per batch in one JVM per
+setup. All 384 moves took the direct path and kept the same 1,520 ordered contacts. Another 220,000 generated
+cases per setup matched the reference traversal, including early exits and world edges. Timings cover contact
+traversal only
+
 ## Ground reads
 
 Airborne TNT doesn't use the ground state during a clear horizontal push. Keep the lookup on collision

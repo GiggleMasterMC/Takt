@@ -4,8 +4,8 @@
 
 ## Current work
 
-The cleanup checks passed locally. Next, trace
-[piston movement](#piston-movement) after contact. Finish the piston review before
+The cleanup checks passed locally. Next, check the
+[ground reads](docs/experiments/pistons.md#ground-reads) left after a piston push. Finish the piston review before
 [chunk access](#chunk-access-across-workloads) and [TNT explosions](#tnt-explosions)
 
 ## Review production code
@@ -24,8 +24,8 @@ Work down this list in order
    Check for redundant movement calculations. Keep block effects when the target stays put
    - [ ] Check [ground reads](docs/experiments/pistons.md#ground-reads) left after the TNT guard.
          Preserve landings, collisions and the speed factor
-   - [ ] Count repeated [block contacts](docs/experiments/collisions.md) across the sweep and destination.
-         Test two-cell endpoint reuse at voxel boundaries with early cancellation, items and larger mobs
+   - [x] Reuse [contact layers](docs/experiments/pistons.md#horizontal-contact-layers) on short horizontal pushes.
+         All 628 destination checks repeated earlier work in the sample. Keep the sweep when clipping adds cells
 4. [ ] Check sticky piston retraction and pushes back out of the base
 5. [ ] Check slime acceleration and subsequent collisions
 6. [ ] Count extra honey lookups and verify which entities ride the moving surface

@@ -93,6 +93,48 @@ public final class BlockContactTests {
     }
 
     @GameTest
+    public void horizontalPushVisitsEachLayerOfTheNextColumnOnce(GameTestHelper helper) {
+        var start = new BlockPos(-16, 15, 0);
+        for (var direction :
+                List.of(Direction.EAST, Direction.WEST, Direction.NORTH, Direction.SOUTH)) {
+            var movement = direction.getUnitVec3().scale(0.51);
+            var next = start.relative(direction);
+            var expected = List.of(start, start.above(), next, next.above());
+            var from = Vec3.atCenterOf(start).add(0, 0.5, 0);
+            var to = from.add(movement);
+            var item = AABB.ofSize(to, ITEM_WIDTH, ITEM_WIDTH, ITEM_WIDTH);
+            var mob = AABB.ofSize(to, 0.6, 1.95, 0.6);
+            for (var box : List.of(item, mob)) {
+                helper.assertTrue(
+                        VoxelCrossing.canSkipIntermediateCells(box, movement),
+                        "Stable contact layers for " + direction);
+                assertVisits(helper, from, to, box, expected, List.of(0, 0, 1, 1));
+            }
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void inwardClipCanAddContactsAboveBothColumns(GameTestHelper helper) {
+        var from = new Vec3(0.5, 1, 0.5);
+        var to = from.add(0.51, 0, 0);
+        var box = AABB.ofSize(to, 0.6, 2.0 - 0.5 * Mth.EPSILON, 0.6);
+        helper.assertFalse(
+                VoxelCrossing.canSkipIntermediateCells(box, to.subtract(from)),
+                "Clipping the lower corner can move the upper face past Y=2");
+        var start = BlockPos.ZERO;
+        var next = start.east();
+        assertVisits(
+                helper,
+                from,
+                to,
+                box,
+                List.of(start, start.above(), next, next.above(), start.above(2), next.above(2)),
+                List.of(0, 0, 1, 1, 1, 1));
+        helper.succeed();
+    }
+
+    @GameTest
     public void twoCellFallbackKeepsVanillaStepsAndCancellation(GameTestHelper helper) {
         // Cover the zero packed position and signed chunk boundaries in both directions
         for (int boundary : new int[] {-SectionPos.SECTION_SIZE, 0, SectionPos.SECTION_SIZE}) {
@@ -114,22 +156,25 @@ public final class BlockContactTests {
         helper.assertTrue(
                 !VoxelCrossing.canSkipIntermediateCells(box, to.subtract(from)),
                 "The moving corner must cross a face to exercise the two-cell fallback");
-        var expected = List.of(first, second);
-        for (int visitLimit = 1; visitLimit <= 3; visitLimit++) {
+        assertVisits(helper, from, to, box, List.of(first, second), List.of(0, 1));
+    }
+
+    private static void assertVisits(
+            GameTestHelper helper,
+            Vec3 from,
+            Vec3 to,
+            AABB box,
+            List<BlockPos> expected,
+            List<Integer> steps) {
+        for (int visitLimit = 1; visitLimit <= expected.size() + 1; visitLimit++) {
             var trace = sweep(from, to, box, visitLimit);
             int expectedVisits = Math.min(visitLimit, expected.size());
             helper.assertValueEqual(
-                    trace.blocks(),
-                    expected.subList(0, expectedVisits),
-                    "Unexpected contact order");
+                    trace.blocks(), expected.subList(0, expectedVisits), "Contact order");
             helper.assertValueEqual(
-                    trace.steps(),
-                    List.of(0, 1).subList(0, expectedVisits),
-                    "Unexpected contact steps");
+                    trace.steps(), steps.subList(0, expectedVisits), "Contact steps");
             helper.assertValueEqual(
-                    trace.completed(),
-                    visitLimit > expected.size(),
-                    "Unexpected cancellation result");
+                    trace.completed(), visitLimit > expected.size(), "Cancellation result");
         }
     }
 

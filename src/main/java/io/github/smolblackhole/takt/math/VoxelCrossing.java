@@ -8,6 +8,8 @@ public final class VoxelCrossing {
     // Keep a margin around the one-block crossing for Vanilla's reciprocal and multiplication
     // rounding
     private static final double FACE_DISTANCE_MARGIN = 1e-12;
+    private static final double CORNER_MARGIN = 1e-7;
+    private static final double MAX_HORIZONTAL_SWEEP_HEIGHT = 2.0;
 
     private VoxelCrossing() {}
 
@@ -24,7 +26,7 @@ public final class VoxelCrossing {
 
     public static boolean canSkipIntermediateCells(AABB destination, Vec3 movement) {
         double height = destination.getYsize();
-        if (height >= 1 || Math.abs(movement.y) >= 1) {
+        if (height > MAX_HORIZONTAL_SWEEP_HEIGHT || Math.abs(movement.y) >= 1) {
             return false;
         }
         double width = destination.getXsize();
@@ -36,15 +38,25 @@ public final class VoxelCrossing {
         // For a single moving axis Vanilla breaks the two zero-axis ties at +X, -Y or +Z
         if (movement.y == 0 && movement.z == 0) {
             return clearAxis(destination.minX, destination.maxX, width, movement.x)
-                    || (Math.abs(movement.x) < 1 && startsInsideOneCell(destination, movement));
+                    || (startsInOneCell(destination.minX, destination.maxX, movement.x)
+                            && stableSpan(destination.minY, destination.maxY)
+                            && stableSpan(destination.minZ, destination.maxZ));
         }
         if (movement.x == 0 && movement.z == 0) {
+            if (height >= 1) {
+                return false;
+            }
             return clearAxis(destination.minY, destination.maxY, -height, movement.y)
-                    || startsInsideOneCell(destination, movement);
+                    || (insideCell(destination.minX, destination.maxX)
+                            && insideCell(
+                                    destination.minY - movement.y, destination.maxY - movement.y)
+                            && insideCell(destination.minZ, destination.maxZ));
         }
         if (movement.x == 0 && movement.y == 0) {
             return clearAxis(destination.minZ, destination.maxZ, depth, movement.z)
-                    || (Math.abs(movement.z) < 1 && startsInsideOneCell(destination, movement));
+                    || (startsInOneCell(destination.minZ, destination.maxZ, movement.z)
+                            && stableSpan(destination.minY, destination.maxY)
+                            && stableSpan(destination.minX, destination.maxX));
         }
         if (height >= 0.5) {
             return false;
@@ -52,17 +64,30 @@ public final class VoxelCrossing {
         return clearDiagonal(destination, movement, width, height, depth);
     }
 
-    // A sub-block push along one axis can add only the adjacent cell, always at step 1
-    private static boolean startsInsideOneCell(AABB box, Vec3 movement) {
-        return insideCell(box.minX - movement.x, box.maxX - movement.x)
-                && insideCell(box.minY - movement.y, box.maxY - movement.y)
-                && insideCell(box.minZ - movement.z, box.maxZ - movement.z);
+    // A sub-block push from one cell can only add the adjacent column at step 1
+    private static boolean startsInOneCell(double min, double max, double delta) {
+        return Math.abs(delta) < 1 && insideCell(min - delta, max - delta);
+    }
+
+    // Vanilla clamps the swept corner inward, then reconstructs the opposite face.
+    // Keep both faces clear of rounding and reject spans that nearly fill or barely
+    // touch the outer cells, where clamping can change the set of contacts
+    private static boolean stableSpan(double min, double max) {
+        double low = Mth.frac(min);
+        double high = Mth.frac(max);
+        return low > CORNER_MARGIN
+                && low < 1 - CORNER_MARGIN
+                && high > CORNER_MARGIN
+                && high < 1 - CORNER_MARGIN
+                && Math.abs(high - low) < 1 - 2 * Mth.EPSILON;
     }
 
     private static boolean insideCell(double min, double max) {
         // Allow for corner rounding at the world border and Vanilla's inward clip adjustment
         int cell = Mth.floor(min);
-        return min > cell + 1e-7 && max < cell + 1.0 - 1e-7 && max - min < 1.0 - 2 * Mth.EPSILON;
+        return min > cell + CORNER_MARGIN
+                && max < cell + 1.0 - CORNER_MARGIN
+                && max - min < 1.0 - 2 * Mth.EPSILON;
     }
 
     private static boolean clearAxis(double min, double max, double signedSize, double movement) {
