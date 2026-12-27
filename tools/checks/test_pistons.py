@@ -10,7 +10,6 @@ from tools.analysis.report import read_actions
 from tools.benchmark.scenario import Snapshot
 from tools.benchmark.scenarios import stress
 from tools.fixtures import pistons
-from tools.benchmark.schedule import MEASUREMENT_TICKS, WARMUP_TICKS
 from tools.server.config import LOCAL
 
 
@@ -95,7 +94,7 @@ class PistonTests(unittest.TestCase):
             "delta": {**sample(1920), "piston_home": 0},
         }
         path.write_text(json.dumps(counts), encoding="utf-8")
-        work = read_actions(path, "pistons", MEASUREMENT_TICKS, WARMUP_TICKS, True)
+        work = read_actions(path, stress.stress_metrics("pistons"), stress=True)
         self.assertEqual(
             work,
             {

@@ -9,6 +9,8 @@ from tempfile import TemporaryDirectory
 from time import monotonic, monotonic_ns, sleep
 
 from tools.analysis import report as results
+from tools.analysis.parity import interrupted_bursts
+from tools.benchmark.metrics import Metric, Role, Source, describe
 from tools.benchmark import replay
 from tools.benchmark.inputs import (
     FrozenInputs,
@@ -30,6 +32,8 @@ from tools.benchmark.scenarios.stress import (
     create_stress_pack,
     has_bridge,
     wanted_counts,
+    stress_metrics,
+    validate_stress_counts,
 )
 from tools.benchmark.scenarios.workload import PLAYERS, STATS, create_pack
 from tools.environment import Environment
@@ -409,9 +413,19 @@ def execute_workload(args: Benchmark, directory: Path, console: Console) -> None
     if initial is not None:
         observations["initial"] = initial
     stop_profiles(args, directory, console)
+    if args.scenario and initial is not None and case is None:
+        validate_stress_counts(
+            args.scenario,
+            initial,
+            before,
+            after,
+            MEASUREMENT_TICKS,
+            WARMUP_TICKS,
+            args.sprint,
+        )
     if args.scenario == "tnt":
         # Reject a failed wave before arming either large burst
-        tnt.interrupted_bursts(console.log, MEASUREMENT_TICKS)
+        interrupted_bursts(console.log, MEASUREMENT_TICKS, tnt.BURSTS)
         tnt.validate_waves(before, WARMUP_TICKS, warm_blasts)
         tnt.validate_waves(counts, MEASUREMENT_TICKS, blasts)
         observations["explosions"] = {
@@ -529,8 +543,24 @@ def run_environment(
     output = args.output.resolve()
     output.mkdir(parents=True)
     baseline, candidate = inputs.variants
+    metrics: tuple[Metric, ...]
+    if args.scenario:
+        metrics = stress_metrics(args.scenario)
+    elif args.workload == "mixed":
+        metrics = tuple(
+            Metric(f"{name}_{label}", "actions", Role.WORK, Source.DELTA)
+            for (name, _), label in STATS.items()
+        )
+    else:
+        metrics = results.WORLDGEN_METRICS
     manifest: dict[str, object] = {
         "fixture": metadata,
+        "metrics": describe(metrics),
+        "performanceColumns": list(
+            results.WORLDGEN_COLUMNS
+            if args.workload == "worldgen"
+            else results.MIXED_COLUMNS
+        ),
         "environment": args.environment.name,
         "workload": args.workload,
         "cpus": args.cpus,
@@ -548,6 +578,8 @@ def run_environment(
     }
     if args.workload != "worldgen":
         manifest.update(warmupTicks=WARMUP_TICKS, measureTicks=MEASUREMENT_TICKS)
+    if args.scenario == "tnt":
+        manifest["bursts"] = list(tnt.BURSTS)
     if args.scenario:
         manifest.update(
             scenario=args.scenario, stressPackSha256=world_digest(stress_pack)
@@ -613,6 +645,8 @@ def run_environment(
                 instance.stop()
                 collect_results(directory, target)
             results.read_measurement(
-                results.RunPath(target, variant.name), manifest, args.scenario
+                results.RunPath(target, variant.name), manifest, metrics
             )
-            (target / results.COMPLETE).touch(exist_ok=False)
+            (target / results.COMPLETE).write_text(
+                results.completion(target, manifest), encoding="utf-8"
+            )

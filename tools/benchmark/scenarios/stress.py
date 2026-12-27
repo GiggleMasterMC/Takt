@@ -6,6 +6,7 @@ from functools import cache
 from pathlib import Path
 
 from tools.benchmark.discovery import discover
+from tools.benchmark.metrics import Metric, Role, Source
 from tools.benchmark.scenario import Scenario, Snapshot, TickMode
 from tools.fixtures.datapack import Datapack, StressSetup, count_entities, store_count
 from tools.fixtures.entities import (
@@ -137,6 +138,33 @@ COUNTERS = frozenset(
         "pushed",
     }
 )
+
+
+def stress_metrics(scenario: str) -> tuple[Metric, ...]:
+    if definition := catalog().get(scenario):
+        return definition.metrics
+    names = list(wanted_counts(scenario))
+    if scenario == "tnt":
+        names.extend(("waves", "pushed"))
+    if has_bridge(scenario):
+        names.extend(("bridge_crossed_cows", "bridge_crossings"))
+    if scenario == "moving-drops":
+        names.extend(("moving_items", "flow_recycled", "flow_elapsed"))
+    if scenario.startswith("hopper-"):
+        names.extend(("hopper_transferred", "hopper_receivers"))
+    if scenario == "item-merging":
+        names.extend(
+            ("merge_spawned", "merge_units", "merge_entities", "merge_collapsed")
+        )
+    return tuple(
+        Metric(
+            name,
+            "ticks" if name == "flow_elapsed" else "count",
+            Role.DIAGNOSTIC if name == "moving_items" else Role.WORK,
+            Source.DELTA if name in COUNTERS else Source.SNAPSHOT,
+        )
+        for name in names
+    )
 
 
 def validate_flow_clock(elapsed: tuple[int, int, int], warmup: int, ticks: int) -> None:

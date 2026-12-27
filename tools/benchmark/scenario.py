@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import ClassVar
 
+from tools.benchmark.metrics import Metric
 from tools.fixtures.datapack import Datapack
 from tools.server import Console
 
@@ -33,7 +34,7 @@ class Scenario(ABC):
     feature: ClassVar[str | None] = None
     requires: ClassVar[tuple[str, ...]] = ()
     probes: ClassVar[tuple[str, ...]] = ()
-    counters: ClassVar[frozenset[str]] = frozenset()
+    metrics: ClassVar[tuple[Metric, ...]] = ()
 
     @abstractmethod
     def build(self, pack: Datapack) -> None:

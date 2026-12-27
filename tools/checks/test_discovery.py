@@ -20,9 +20,11 @@ from tools.server.config import LOCAL
 
 
 IMPLEMENTATION = """
+from tools.benchmark.metrics import Metric, Role, Source
 from tools.benchmark.scenario import Scenario
 
 class Example(Scenario):
+    metrics = (Metric("work", "items", Role.WORK, Source.DELTA),)
     def build(self, pack):
         pass
 
@@ -75,6 +77,8 @@ class Partial(Scenario):
         (IMPLEMENTATION + "    def __init__(self, arg): pass", "no arguments"),
         (IMPLEMENTATION + "    probes = ('typo',)", "unknown benchmark probe"),
         (IMPLEMENTATION + "    mode = 'sprint'", "invalid tick mode"),
+        (IMPLEMENTATION + "    metrics = ()", "at least one work metric"),
+        (IMPLEMENTATION + "    metrics = metrics * 2", "Duplicate metric"),
         ("raise RuntimeError('broken import')", "broken import"),
     ],
 )

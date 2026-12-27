@@ -55,6 +55,10 @@ def main(argv: list[str]) -> int:
     command = parser.parse_args(argv[:1]).command
     if command == "test":
         return run_tests(argv[1:])
+    if command == "report":
+        from tools.analysis.cli import run_report
+
+        return run_report(argv[1:])
     from tools.benchmark.cli import execute
 
     return execute(command, argv[1:])

@@ -144,24 +144,3 @@ def arm_burst(console: Console) -> None:
 def copy_sample(directory: Path, source: str, target: str) -> None:
     for name in ("ticks.csv", "metrics.json"):
         shutil.copy2(directory / f"{source}-{name}", directory / f"{target}-{name}")
-
-
-def interrupted_bursts(path: Path, measured_ticks: int) -> set[str]:
-    """The wave report stays usable when a later burst exhausts the command chain"""
-    interrupted: set[str] = set()
-    waves_complete = False
-    burst = iter(BURSTS)
-    current = "burst setup"
-    with path.open(encoding="utf-8", errors="replace") as log:
-        for line in log:
-            if f"TAKT_BENCH_DONE ticks={measured_ticks} " in line:
-                waves_complete = True
-            elif "TAKT_BURST_READY" in line:
-                current = next(burst, "extra burst")
-            elif "Command execution stopped due to limit" in line:
-                if not waves_complete:
-                    raise ValueError(
-                        f"Command limit reached before waves finished: {path}"
-                    )
-                interrupted.add(current)
-    return interrupted

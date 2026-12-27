@@ -10,6 +10,9 @@ import unittest
 from tools.analysis.jfr import summarize_events
 from tools.analysis.report import (
     COMPLETE,
+    WORLDGEN_COLUMNS,
+    WORLDGEN_METRICS,
+    completion,
     Measurement,
     RunPath,
     TickSample,
@@ -17,6 +20,7 @@ from tools.analysis.report import (
     report,
     work_issues,
 )
+from tools.benchmark.metrics import describe
 from tools.benchmark.schedule import Comparison, MEASUREMENT_TICKS, WARMUP_TICKS
 from tools.server.config import LOCAL
 from tools.variant import Variant
@@ -68,7 +72,12 @@ class ScheduleTests(unittest.TestCase):
 
     def test_worldgen_requires_equivalent_work_before_medians(self) -> None:
         plan = manifest()
-        plan.update(workload="worldgen", probe=None)
+        plan.update(
+            workload="worldgen",
+            probe=None,
+            metrics=describe(WORLDGEN_METRICS),
+            performanceColumns=list(WORLDGEN_COLUMNS),
+        )
         (self.results / "benchmark.json").write_text(json.dumps(plan), encoding="utf-8")
         runs, _ = planned_runs(self.results, plan)
         metrics = {
@@ -81,7 +90,9 @@ class ScheduleTests(unittest.TestCase):
         filename = "taktbench-worldgen.json"
         for run in runs:
             run.path.mkdir()
-            (run.path / COMPLETE).touch()
+            (run.path / COMPLETE).write_text(
+                completion(run.path, plan), encoding="utf-8"
+            )
             (run.path / filename).write_text(json.dumps(metrics), encoding="utf-8")
         self.assertIn("Per-variant medians", self.summary(0))
         for key, value in (("center", [0, 1]), ("processedChunks", 101)):
@@ -104,14 +115,20 @@ class ScheduleTests(unittest.TestCase):
 
     def test_flow_snapshots_may_vary_but_recycled_totals_must_match(self) -> None:
         def flow(name: str, moving: int, recycled: int) -> Measurement:
-            counts = {"end_moving_items": moving, "flow_recycled": recycled}
-            return Measurement(RunPath(self.results / name, name), (), counts, "")
+            counts = {"flow_recycled": recycled}
+            return Measurement(
+                RunPath(self.results / name, name),
+                (),
+                counts,
+                "",
+                diagnostics={"end_moving_items": moving},
+            )
 
         baseline = flow("stock", 2304, 200)
         same = flow("patch", 2303, 200)
         less = flow("patch", 2303, 199)
-        self.assertEqual(work_issues([baseline, same], "moving-drops"), [])
-        self.assertIn("flow_recycled", work_issues([baseline, less], "moving-drops")[0])
+        self.assertEqual(work_issues([baseline, same]), [])
+        self.assertIn("flow_recycled", work_issues([baseline, less])[0])
 
     def test_jfr_attributes_only_server_samples_inside_the_worst_tick(self) -> None:
         def sample(thread: str, time: str, method: str) -> str:

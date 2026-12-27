@@ -141,14 +141,19 @@ constructor. Discovery ignores imported classes and files starting with `_`. Kee
 
 For a different workload, implement [Scenario](../tools/benchmark/scenario.py). Use `build(pack)` to write the
 datapack and `validate(sample)` to check cumulative work at setup, after warm-up and after measurement.
-Keep run state in the world and snapshots. The report creates a fresh scenario to check saved counts
+Keep run state in the world and snapshots. The runner validates each snapshot
 
 For a stress pack, put block changes in `StressSetup.terrain`, entities in `spawn` and observations in
 `counters`. Call `setup.write()` once after all fixtures have contributed their commands.
 [HopperBank](../tools/fixtures/hoppers.py) uses the same layout for locked and active lanes.
 Keep the order of summons and scheduled functions stable when combining fixtures
 
-Declare cumulative counter names in `counters`. Other counts appear as start and end values. Set `feature`
+Declare each [metric](../tools/benchmark/metrics.py) with its unit, role and source. Compare work before timings.
+Use deltas for cumulative counters, snapshots for start and end counts and probe files for JVM measurements.
+Diagnostics can differ between variants. Offline reports read the schema from `benchmark.json` and check the
+completion marker against the recorded workload. Runs without a saved schema need a new measurement
+
+Set `feature`
 for a default A/B switch, `requires` for required mod IDs and `probes` for extra instrumentation.
 Use `start(console)` only for commands needed between spawning and the first snapshot
 

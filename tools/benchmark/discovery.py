@@ -8,6 +8,7 @@ import re
 from types import ModuleType
 
 from tools import scenarios
+from tools.benchmark.metrics import validate_metrics
 from tools.benchmark.scenario import PROBE_FLAGS, Scenario, TickMode
 
 
@@ -36,6 +37,10 @@ def scenario_type(module: ModuleType) -> type[Scenario]:
     for probe in cls.probes:
         if probe not in PROBE_FLAGS:
             raise ValueError(f"{module.__name__}: unknown benchmark probe {probe!r}")
+    try:
+        validate_metrics(cls.metrics)
+    except ValueError as error:
+        raise ValueError(f"{module.__name__}: {error}") from error
     return cls
 
 

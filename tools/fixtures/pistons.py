@@ -30,7 +30,6 @@ LANES = len(COLORS)
 CYCLE_TICKS = 20
 SETTLE_TICKS = 6
 OBJECTIVE = "tbs_pistons"
-COUNTERS = frozenset({"piston_pushes", "piston_returns"})
 
 
 @dataclass(frozen=True, slots=True)

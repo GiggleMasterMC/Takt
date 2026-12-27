@@ -5,13 +5,14 @@ from dataclasses import replace
 from pathlib import Path
 import sys
 
+from tools.analysis.cli import result_path
 from tools.analysis.report import report
 from tools.benchmark import replay, runner, schedule
 from tools.benchmark.scenarios import vertical
 from tools.benchmark.scenarios.stress import catalog, requires_sprint, scenario_names
 from tools.environment import ModSelection
 from tools.matrix import LIBS, Matrix, environments, fixture_path, local_path
-from tools.server.config import LOCAL, java_executable
+from tools.server.config import java_executable
 from tools.variant import Variant
 
 
@@ -127,31 +128,8 @@ def plan(args: argparse.Namespace, java: Path) -> list[runner.Benchmark]:
     return jobs
 
 
-def result_path(value: str) -> Path:
-    return local_path(
-        LOCAL / "results" / value if Path(value).name == value else Path(value)
-    )
-
-
 def execute(command: str, argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog=f"python -m tools {command}")
-    if command == "report":
-        parser.add_argument("result")
-        parser.add_argument("--jfr-tool", type=Path)
-        args = parser.parse_args(argv)
-        path = result_path(args.result)
-        if (path / "replays.json").exists():
-            replay.report(path)
-            return 0
-        if (path / "manifest.json").exists():
-            vertical.report(path)
-            return 0
-        if (path / "benchmark.json").exists():
-            return report(path, args.jfr_tool)
-        children = sorted(path.glob("*/benchmark.json"))
-        if not children:
-            raise ValueError(f"No benchmark manifest under {path}")
-        return max(report(child.parent, args.jfr_tool) for child in children)
     parser.add_argument("--java", type=Path)
     if command != "replay":
         parser.add_argument("--cpus", type=cpu_list, default=(0, 2, 4))
