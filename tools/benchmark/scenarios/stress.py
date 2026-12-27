@@ -2,12 +2,24 @@
 
 # pyright: strict
 
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from functools import cache
 from pathlib import Path
 
 from tools.benchmark.discovery import discover
 from tools.benchmark.scenario import Scenario, Snapshot, TickMode
+
+from tools.fixtures.datapack import Datapack, StressSetup, count_entities, store_count
+from tools.fixtures.structures import (
+    ARENA_FLOOR,
+    BRIDGE_FLOOR,
+    BRIDGE_Z,
+    PEN_FLOOR,
+    Region,
+    bridge,
+    fill,
+    pen,
+)
 
 from .storage import (
     EXTRA_SCENARIOS,
@@ -15,7 +27,6 @@ from .storage import (
     validate_extra_counts,
     wanted_extra_counts,
 )
-from .pack import Datapack
 from .tnt import create_tnt_pack
 
 
@@ -57,12 +68,6 @@ def validate_mode(name: str, sprint: bool) -> None:
 
 BRIDGE_PLAYER = "TaktTempt"
 ARENA_MIN, ARENA_MAX = -48, 48
-# The mixed benchmark pads are at Y=210. These arenas reuse the prepared chunks above them
-ARENA_FLOOR = 272
-PEN_FLOOR = ARENA_FLOOR + 4
-PEN_ROOF = PEN_FLOOR + 5
-BRIDGE_Z = 16
-BRIDGE_FLOOR = PEN_FLOOR
 BRIDGE_SWITCH_TICKS = 140
 BRIDGE_POLL_TICKS = 10
 BRIDGE_SITE_ITEMS = range(-4, 5)
@@ -199,29 +204,6 @@ def validate_stress_counts(
     validate_extra_counts(scenario, initial, before, after, ticks)
 
 
-def fill(
-    x1: int,
-    y1: int,
-    z1: int,
-    x2: int,
-    y2: int,
-    z2: int,
-    block: str,
-    mode: str = "",
-) -> str:
-    return f"fill {x1} {y1} {z1} {x2} {y2} {z2} minecraft:{block}{mode}"
-
-
-def pen(x1: int, x2: int, z1: int, z2: int) -> list[str]:
-    # A roof keeps rain from extinguishing the fire group during an A/B run
-    return [
-        fill(x1, PEN_FLOOR, z1, x2, PEN_FLOOR, z2, "stone"),
-        fill(x1, PEN_FLOOR + 1, z1, x2, PEN_ROOF - 1, z2, "air"),
-        fill(x1, PEN_FLOOR + 1, z1, x2, PEN_FLOOR + 1, z2, "oak_fence", " outline"),
-        fill(x1, PEN_ROOF, z1, x2, PEN_ROOF, z2, "stone"),
-    ]
-
-
 def fire_animals() -> Iterable[str]:
     for row in range(FIRE_ROWS):
         for column in range(FIRE_COLUMNS):
@@ -251,15 +233,10 @@ def item(x: int, y: int, z: int, tag: str, block: str = "netherrack") -> str:
     )
 
 
-def add_flow_channels(
-    terrain: list[str],
-    entities: list[str],
-    counters: list[str],
-    function: Callable[[str, Iterable[str]], None],
-) -> None:
+def add_flow_channels(setup: StressSetup) -> None:
     y = ARENA_FLOOR + 1
     west_wall = ARENA_MIN - 1
-    terrain.extend(
+    setup.terrain.extend(
         [
             fill(west_wall, y, ARENA_MIN - 1, ARENA_MAX, y + 1, ARENA_MAX, "glass"),
             fill(
@@ -279,13 +256,13 @@ def add_flow_channels(
         end = runout + FLOW_ICE_RUNOUT - 1
         for x in range(ARENA_MIN, ARENA_MAX, ITEM_SPACING):
             # Eight water cells and three dry ice cells inside a one-block-wide channel
-            terrain.extend(
+            setup.terrain.extend(
                 [
                     fill(x, y, z, x, y + 1, end, "air"),
                     f"setblock {x} {y} {z} minecraft:water",
                 ]
             )
-            entities.extend(
+            setup.spawn.extend(
                 item(x, y, z + index, "tbs_item", block)
                 for index, block in enumerate(FLOW_BLOCKS)
             )
@@ -302,7 +279,7 @@ def add_flow_channels(
                 "scoreboard players operation #recycled tbs_flow += #batch tbs_flow",
             ]
         )
-    function(
+    setup.pack.function(
         "flow/start",
         [
             "scoreboard objectives add tbs_flow dummy",
@@ -311,41 +288,32 @@ def add_flow_channels(
             f"schedule function takt_stress:flow/tick {FLOW_POLL_TICKS}t",
         ],
     )
-    function(
+    setup.pack.function(
         "flow/tick",
         [*recycle, f"schedule function takt_stress:flow/tick {FLOW_POLL_TICKS}t"],
     )
-    function(
+    setup.pack.function(
         "flow/count_unit",
         [
             "execute store result score #stack tbs_flow run data get entity @s Item.count",
             "scoreboard players operation #units tbs_flow += #stack tbs_flow",
         ],
     )
-    counters.extend(
+    setup.counters.extend(
         [
-            count(
+            count_entities(
                 "moving_items",
                 "@e[type=minecraft:item,tag=tbs_item,predicate=takt_stress:moving]",
             ),
             "scoreboard players set #units tbs_flow 0",
             "execute as @e[type=minecraft:item,tag=tbs_item] run function takt_stress:flow/count_unit",
-            "execute store result storage takt_stress:work counts.item_units int 1 run scoreboard players get #units tbs_flow",
-            "execute store result storage takt_stress:work counts.flow_recycled int 1 run scoreboard players get #recycled tbs_flow",
+            store_count("item_units", "units", "tbs_flow"),
+            store_count("flow_recycled", "recycled", "tbs_flow"),
             "execute store result score #elapsed tbs_flow run time query gametime",
             "scoreboard players operation #elapsed tbs_flow -= #start tbs_flow",
-            "execute store result storage takt_stress:work counts.flow_elapsed int 1 run scoreboard players get #elapsed tbs_flow",
+            store_count("flow_elapsed", "elapsed", "tbs_flow"),
         ]
     )
-
-
-def bridge() -> list[str]:
-    return [
-        fill(-10, BRIDGE_FLOOR + 1, 12, 10, BRIDGE_FLOOR + 3, 20, "air"),
-        fill(-10, BRIDGE_FLOOR, 12, -3, BRIDGE_FLOOR, 20, "stone"),
-        fill(3, BRIDGE_FLOOR, 12, 10, BRIDGE_FLOOR, 20, "stone"),
-        fill(-2, BRIDGE_FLOOR, BRIDGE_Z, 2, BRIDGE_FLOOR, BRIDGE_Z, "stone"),
-    ]
 
 
 def bridge_cows() -> Iterable[str]:
@@ -357,10 +325,6 @@ def bridge_cows() -> Iterable[str]:
             f"summon minecraft:cow {x:.1f} {BRIDGE_FLOOR + 1} {z + 0.5} "
             '{Tags:["tbs_cow","tbs_west"],PersistenceRequired:1b}'
         )
-
-
-def count(key: str, selector: str) -> str:
-    return f"execute store result storage takt_stress:work counts.{key} int 1 if entity {selector}"
 
 
 def count_arrival(side: str, previous_side: str, x: int, dx: int) -> str:
@@ -382,23 +346,21 @@ def create_stress_pack(pack: Path, scenario: str) -> None:
 
     moving = scenario == "moving-drops"
     low, high = (ARENA_MIN - 1, ARENA_MAX) if moving else (ARENA_MIN, ARENA_MAX)
-    function("load", [f"forceload add {low} {low} {high} {high}"])
-    corners = " ".join(
-        f"if loaded {x} {ARENA_FLOOR} {z}" for x in (low, high) for z in (low, high)
+    region = Region(low, low, high, high)
+    function("load", [region.force_load()])
+    function(
+        "loaded", [f"execute {region.loaded(ARENA_FLOOR)} run say TAKT_STRESS_LOADED"]
     )
-    function("loaded", [f"execute {corners} run say TAKT_STRESS_LOADED"])
 
     expected = wanted_counts(scenario)
-    terrain: list[str] = []
-    entities: list[str] = []
-    counters = ["data modify storage takt_stress:work counts set value {}"]
+    setup = StressSetup(datapack)
     if "fire_animals" in expected:
-        terrain.extend(pen(-48, -22, -48, -28))
-        entities.extend(fire_animals())
-        counters.extend(
+        setup.terrain.extend(pen(-48, -22, -48, -28))
+        setup.spawn.extend(fire_animals())
+        setup.counters.extend(
             [
-                count("fire_animals", "@e[tag=tbs_fire]"),
-                count(
+                count_entities("fire_animals", "@e[tag=tbs_fire]"),
+                count_entities(
                     "burning_animals", "@e[tag=tbs_fire,predicate=takt_stress:burning]"
                 ),
             ]
@@ -410,13 +372,15 @@ def create_stress_pack(pack: Path, scenario: str) -> None:
         }
         datapack.predicate("burning", predicate)
     if "flock_chickens" in expected:
-        terrain.extend(pen(20, 47, -48, -24))
-        entities.extend(flock())
-        counters.append(count("flock_chickens", "@e[tag=tbs_flock]"))
+        setup.terrain.extend(pen(20, 47, -48, -24))
+        setup.spawn.extend(flock())
+        setup.counters.append(count_entities("flock_chickens", "@e[tag=tbs_flock]"))
     if "dropped_items" in expected:
-        counters.append(count("dropped_items", "@e[type=minecraft:item,tag=tbs_item]"))
+        setup.counters.append(
+            count_entities("dropped_items", "@e[type=minecraft:item,tag=tbs_item]")
+        )
         if moving:
-            add_flow_channels(terrain, entities, counters, function)
+            add_flow_channels(setup)
             movement = {
                 "type": "minecraft:entity_properties",
                 "entity": "this",
@@ -424,7 +388,7 @@ def create_stress_pack(pack: Path, scenario: str) -> None:
             }
             datapack.predicate("moving", movement)
         else:
-            terrain.append(
+            setup.terrain.append(
                 fill(
                     ARENA_MIN,
                     ARENA_FLOOR,
@@ -436,28 +400,31 @@ def create_stress_pack(pack: Path, scenario: str) -> None:
                 )
             )
             positions = range(ARENA_MIN, ARENA_MAX, ITEM_SPACING)
-            entities.extend(
+            setup.spawn.extend(
                 item(x, ARENA_FLOOR + 1, z, "tbs_item")
                 for x in positions
                 for z in positions
             )
     if has_bridge(scenario):
-        terrain.extend(bridge())
-        entities.extend(bridge_cows())
+        setup.terrain.extend(bridge())
+        setup.spawn.extend(bridge_cows())
         if scenario in ("bridge-drops", "combined"):
-            entities.extend(
+            setup.spawn.extend(
                 item(x, BRIDGE_FLOOR + 1, BRIDGE_Z, "tbs_bridge_item")
                 for x in BRIDGE_SITE_ITEMS
             )
-            counters.append(
-                count("bridge_items", "@e[type=minecraft:item,tag=tbs_bridge_item]")
+            setup.counters.append(
+                count_entities(
+                    "bridge_items", "@e[type=minecraft:item,tag=tbs_bridge_item]"
+                )
             )
-        counters.extend(
+        setup.counters.extend(
             [
-                count("bridge_cows", "@e[tag=tbs_cow]"),
-                count("bridge_crossed_cows", "@e[tag=tbs_cow,tag=tbs_crossed]"),
-                "execute store result storage takt_stress:work counts.bridge_crossings int 1 "
-                "run scoreboard players get #arrivals tbs_bridge",
+                count_entities("bridge_cows", "@e[tag=tbs_cow]"),
+                count_entities(
+                    "bridge_crossed_cows", "@e[tag=tbs_cow,tag=tbs_crossed]"
+                ),
+                store_count("bridge_crossings", "arrivals", "tbs_bridge"),
             ]
         )
         # A cow already on the bait's next side must not count as a crossing when the bait moves
@@ -512,7 +479,5 @@ def create_stress_pack(pack: Path, scenario: str) -> None:
                 "say TAKT_STRESS_BRIDGE_STARTED",
             ],
         )
-    append_extra_scenario(scenario, ARENA_FLOOR, terrain, entities, counters, function)
-    function("build", [*terrain, "say TAKT_STRESS_BUILT"])
-    function("spawn", [*entities, "say TAKT_STRESS_SPAWNED"])
-    function("counts", counters)
+    append_extra_scenario(scenario, ARENA_FLOOR, setup)
+    setup.write()

@@ -1,5 +1,5 @@
 from tools.benchmark.scenario import Scenario, Snapshot
-from tools.benchmark.scenarios.pack import Datapack
+from tools.fixtures.datapack import Datapack
 from tools.fixtures.pistons import COUNTERS, PistonLayout
 
 

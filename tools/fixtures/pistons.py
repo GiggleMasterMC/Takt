@@ -4,8 +4,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 
 from tools.benchmark.scenario import Snapshot
-from tools.benchmark.scenarios.pack import Datapack
-from tools.benchmark.scenarios.storage import store_count
+from tools.fixtures.datapack import Datapack, store_count
+from tools.fixtures.structures import ARENA_FLOOR
 
 
 COLORS = (
@@ -64,7 +64,7 @@ class PistonLayout:
             )
 
     def build(self, pack: Datapack) -> None:
-        y = 273
+        y = ARENA_FLOOR + 1
         end = 4 + len(self.cargo(0))
         function = pack.function
         function("load", ["forceload add 0 0"])

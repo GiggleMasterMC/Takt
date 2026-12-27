@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import ClassVar
 
-from tools.benchmark.scenarios.pack import Datapack
+from tools.fixtures.datapack import Datapack
 from tools.server import Console
 
 

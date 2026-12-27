@@ -2,7 +2,8 @@
 
 # pyright: strict
 
-from collections.abc import Callable, Iterable
+from tools.fixtures.datapack import StressSetup, store_count
+from tools.fixtures.structures import Region
 
 
 EXTRA_SCENARIOS = ("hopper-transfer", "hopper-idle", "item-merging")
@@ -18,7 +19,6 @@ MERGE_ROWS = (0.45, 0.5, 0.55)
 MERGE_WAVE_TICKS = 80
 MERGE_OBJECTIVE = "tbs_merge"
 MERGE_SELECTOR = "@e[type=minecraft:item,tag=tbs_merge]"
-FunctionWriter = Callable[[str, Iterable[str]], None]
 
 
 def wanted_extra_counts(scenario: str) -> dict[str, int]:
@@ -27,13 +27,6 @@ def wanted_extra_counts(scenario: str) -> dict[str, int]:
     if scenario == "item-merging":
         return {"merge_cells": len(MERGE_CELLS)}
     return {}
-
-
-def store_count(key: str, score: str, objective: str) -> str:
-    return (
-        f"execute store result storage takt_stress:work counts.{key} int 1 "
-        f"run scoreboard players get #{score} {objective}"
-    )
 
 
 def count_container(position: str, receiver: bool) -> list[str]:
@@ -53,9 +46,7 @@ def count_container(position: str, receiver: bool) -> list[str]:
     return result
 
 
-def hopper_banks(
-    idle: bool, floor: int, terrain: list[str], spawn: list[str], counters: list[str]
-) -> None:
+def hopper_banks(idle: bool, floor: int, setup: StressSetup) -> None:
     y = floor + 1
     power = "redstone_block" if idle else "stone"
     enabled = "false" if idle else "true"
@@ -65,34 +56,31 @@ def hopper_banks(
         f'{{Slot:{slot}b,id:"{HOPPER_ITEM}",count:{STACK_SIZE}}}'
         for slot in range(HOPPER_STACKS)
     )
-    terrain.extend(
-        [
-            f"fill -20 {floor} -20 20 {floor} 20 minecraft:stone",
-            f"fill -20 {y} -20 20 {y + 3} 20 minecraft:air",
-        ]
-    )
-    spawn.append(f"scoreboard objectives add {HOPPER_OBJECTIVE} dummy")
-    counters.extend(
+    setup.terrain.extend(Region(-20, -20, 20, 20).platform(floor))
+    setup.spawn.append(f"scoreboard objectives add {HOPPER_OBJECTIVE} dummy")
+    setup.counters.extend(
         f"scoreboard players set #{score} {HOPPER_OBJECTIVE} 0"
         for score in ("cells", "stock", "moved", "receivers")
     )
     for x, z in HOPPER_CELLS:
-        terrain.extend(
+        setup.terrain.extend(
             [
                 f"setblock {x - 1} {y} {z} minecraft:{power}",
                 f"setblock {x + 1} {y} {z} minecraft:barrel",
                 f"setblock {x} {y} {z} {hopper}",
             ]
         )
-        spawn.append(f"setblock {x} {y + 1} {z} minecraft:barrel{{Items:[{contents}]}}")
-        counters.append(
+        setup.spawn.append(
+            f"setblock {x} {y + 1} {z} minecraft:barrel{{Items:[{contents}]}}"
+        )
+        setup.counters.append(
             f"execute if block {x} {y} {z} {hopper} "
             f"run scoreboard players add #cells {HOPPER_OBJECTIVE} 1"
         )
-        counters.extend(count_container(f"{x} {y + 1} {z}", receiver=False))
-        counters.extend(count_container(f"{x} {y} {z}", receiver=False))
-        counters.extend(count_container(f"{x + 1} {y} {z}", receiver=True))
-    counters.extend(
+        setup.counters.extend(count_container(f"{x} {y + 1} {z}", receiver=False))
+        setup.counters.extend(count_container(f"{x} {y} {z}", receiver=False))
+        setup.counters.extend(count_container(f"{x + 1} {y} {z}", receiver=True))
+    setup.counters.extend(
         [
             store_count("hopper_cells", "cells", HOPPER_OBJECTIVE),
             store_count("hopper_stock", "stock", HOPPER_OBJECTIVE),
@@ -102,21 +90,10 @@ def hopper_banks(
     )
 
 
-def merge_waves(
-    floor: int,
-    terrain: list[str],
-    spawn: list[str],
-    counters: list[str],
-    function: FunctionWriter,
-) -> None:
+def merge_waves(floor: int, setup: StressSetup) -> None:
     y = floor + 1
-    terrain.extend(
-        [
-            f"fill -12 {floor} -12 8 {floor} 8 minecraft:stone",
-            f"fill -12 {y} -12 8 {y + 3} 8 minecraft:air",
-        ]
-    )
-    spawn.extend(
+    setup.terrain.extend(Region(-12, -12, 8, 8).platform(floor))
+    setup.spawn.extend(
         [
             f"scoreboard objectives add {MERGE_OBJECTIVE} dummy",
             f"scoreboard players set #spawned {MERGE_OBJECTIVE} 0",
@@ -134,7 +111,7 @@ def merge_waves(
         for dx in MERGE_OFFSETS
         for dz in MERGE_ROWS
     ]
-    function(
+    setup.pack.function(
         "merging/wave",
         [
             *wave,
@@ -142,14 +119,14 @@ def merge_waves(
             f"schedule function takt_stress:merging/wave {MERGE_WAVE_TICKS}t",
         ],
     )
-    function(
+    setup.pack.function(
         "merging/sum_item",
         [
             f"execute store result score #stack {MERGE_OBJECTIVE} run data get entity @s Item.count",
             f"scoreboard players operation #units {MERGE_OBJECTIVE} += #stack {MERGE_OBJECTIVE}",
         ],
     )
-    counters.extend(
+    setup.counters.extend(
         [
             f"scoreboard players set #cells {MERGE_OBJECTIVE} 0",
             f"scoreboard players set #entities {MERGE_OBJECTIVE} 0",
@@ -173,18 +150,11 @@ def merge_waves(
     )
 
 
-def append_extra_scenario(
-    scenario: str,
-    arena_floor: int,
-    terrain: list[str],
-    spawn: list[str],
-    counters: list[str],
-    function: FunctionWriter,
-) -> None:
+def append_extra_scenario(scenario: str, arena_floor: int, setup: StressSetup) -> None:
     if scenario in ("hopper-transfer", "hopper-idle"):
-        hopper_banks(scenario == "hopper-idle", arena_floor, terrain, spawn, counters)
+        hopper_banks(scenario == "hopper-idle", arena_floor, setup)
     elif scenario == "item-merging":
-        merge_waves(arena_floor, terrain, spawn, counters, function)
+        merge_waves(arena_floor, setup)
 
 
 def validate_extra_counts(

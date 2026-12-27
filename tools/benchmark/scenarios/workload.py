@@ -4,7 +4,8 @@
 
 from pathlib import Path
 
-from .pack import Datapack
+from tools.fixtures.datapack import Datapack
+from tools.fixtures.structures import Region
 
 
 FLOOR = 210
@@ -35,28 +36,22 @@ def create_pack(world: Path) -> None:
     )
     function = pack.function
 
-    function(
-        "load_sites",
-        [
-            f"forceload add {x - PREPARE_RADIUS} {Z - PREPARE_RADIUS} {x + PREPARE_RADIUS} {Z + PREPARE_RADIUS}"
-            for x in SITES
-        ],
-    )
-    # Check every corner before filling platforms and saving the common world
-    corners = " ".join(
-        f"if loaded {x + dx} {Y} {Z + dz}"
+    sites = [
+        Region(
+            x - PREPARE_RADIUS,
+            Z - PREPARE_RADIUS,
+            x + PREPARE_RADIUS,
+            Z + PREPARE_RADIUS,
+        )
         for x in SITES
-        for dx in (-PREPARE_RADIUS, PREPARE_RADIUS)
-        for dz in (-PREPARE_RADIUS, PREPARE_RADIUS)
-    )
+    ]
+    function("load_sites", (site.force_load() for site in sites))
+    corners = " ".join(site.loaded(Y) for site in sites)
     function("loaded", [f"execute {corners} run say TAKT_SITES_LOADED"])
 
     platforms: list[str] = []
     for x in SITES:
-        platforms.append(
-            f"fill {x - 16} {FLOOR} -4 {x + 16} {FLOOR} 31 minecraft:stone"
-        )
-        platforms.append(f"fill {x - 16} {Y} -4 {x + 16} {Y + 3} 31 minecraft:air")
+        platforms.extend(Region(x - 16, -4, x + 16, 31).platform(FLOOR))
     # Pens retain a modest group of real ticking mobs even when natural spawning is sparse
     for x in WALKERS.values():
         platforms.extend(
