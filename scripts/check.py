@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 
@@ -10,6 +11,7 @@ from repository_checks import run_repository_checks
 
 def main() -> int:
     root = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(root))
     run_repository_checks(root)
     tests = unittest.defaultTestLoader.discover(str(root / "scripts"))
     if not unittest.TextTestRunner().run(tests).wasSuccessful():

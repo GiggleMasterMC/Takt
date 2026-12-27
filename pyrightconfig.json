@@ -1,6 +1,6 @@
 {
-    "include": ["scripts", "src/test"],
-    "extraPaths": ["scripts", "src/test"],
+    "include": ["scripts", "tools"],
+    "extraPaths": ["scripts"],
     "pythonVersion": "3.11",
     "typeCheckingMode": "strict"
 }

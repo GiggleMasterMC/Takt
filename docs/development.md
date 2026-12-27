@@ -71,20 +71,21 @@ the flock count and whether any drops remain
 
 ## Run a local server smoke test
 
-Use an installed Fabric 26.3 server with `libraries/`, `versions/26.3/server-26.3.jar` and `eula.txt`. Put Carpet,
-Fabric API, `takt-<version>.jar` and `takt-test-probe.jar` in its `mods/` directory
+Set `JAVA_HOME` to JDK 25 or put it on `PATH`. Use an installed Fabric 26.3 server in `.local/fixtures/vanilla`
+with `libraries/`, `versions/26.3/server-26.3.jar` and `eula.txt`. Put Carpet, Fabric API, `takt-<version>.jar` and
+`takt-test-probe.jar` in its `mods/` directory
 
 ```sh
-python src/test/server_smoke.py /path/to/test-server --all
-python src/test/server_smoke.py /path/to/test-server --carpet
-python src/test/server_smoke.py /path/to/test-server --config
-python src/test/server_smoke.py /path/to/test-server --staggered
+python -B -m tools.tests .local/fixtures/vanilla --all
+python -B -m tools.tests .local/fixtures/vanilla --carpet
+python -B -m tools.tests .local/fixtures/vanilla --config
+python -B -m tools.tests .local/fixtures/vanilla --staggered
 ```
 
-The runner checks the source once and copies each scenario into its own directory under `build/smoke/`.
-Use `--output /path/to/runs` to keep these copies on another drive, outside the source server.
-Each start binds to `127.0.0.1` and checks for `BLOCK_TRAVERSAL_PARITY_OK` in the console log.
-Only a restart within the same scenario reuses the world
+The runner checks the fixture once and starts each scenario in a disposable directory under `.local/runs/`.
+Only restarts in the same scenario reuse the world. Each start binds to `127.0.0.1` and checks the console for
+`BLOCK_TRAVERSAL_PARITY_OK`. Logs stay in `.local/results/tests/<scenario>/` or the directory set with `--output`.
+Use `--keep-server` to inspect the working files after a failure
 
 `--carpet` checks four setups. With Carpet and Fabric API present, a fake player and a local network client join
 together. The login probe uses Minecraft 26.3 protocol 777. The other runs omit Carpet, omit Fabric API or disable the
@@ -102,12 +103,12 @@ disabled
 leftover temporary files and reloads the next successful save after restart. `--staggered` fails one early write and
 checks that the deadline retry saves the new level, rotates the previous save into the backup and leaves no temp file
 
-Smoke tests and benchmarks use [the same server runner](../scripts/local_server.py). It logs console output, sends
+Smoke tests and benchmarks use [the same server runner](../tools/server/server.py). It logs console output, sends
 `stop` after a successful run and terminates the child process if startup, a test or shutdown times out.
 Run `python -B -m unittest discover -s scripts -p test_local_server.py` to exercise these paths without Minecraft
 
-Run `pyright` from the repo root to check all Python scripts in strict mode. Use `ruff check scripts src/test` and
-`ruff format --check scripts src/test` before opening a PR
+Run `pyright` from the repo root to check all Python scripts in strict mode. Use `ruff check scripts tools` and
+`ruff format --check scripts tools` before opening a PR
 
 ## Feature ownership
 

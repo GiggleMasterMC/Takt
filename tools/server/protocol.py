@@ -10,9 +10,9 @@ from pathlib import Path
 from typing import BinaryIO, Generator
 from zipfile import ZipFile
 
-from smoke_server import LOOPBACK, SERVER_JAR
+from .config import LOOPBACK, SERVER_JAR
 
-PROTOCOL = 777
+PROTOCOL = 777  # Minecraft 26.3 protocol version
 
 
 def varint(value: int) -> bytes:

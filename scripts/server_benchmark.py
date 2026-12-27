@@ -22,6 +22,8 @@ import sys
 from time import monotonic, monotonic_ns, sleep
 from typing import cast
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 import benchmark_report as results
 import benchmark_tnt as tnt
 from benchmark_stress import (
@@ -33,20 +35,20 @@ from benchmark_stress import (
     wanted_counts,
 )
 from benchmark_workload import BUILDER, FARMER, FIGHTER, STATS, WALKERS, create_pack
-from fabric_mods import installed_mods, mod_id
-from local_server import (
+from tools.server import Console, Fixture, Server, ServerConfig
+from tools.server.config import (
+    LOCAL,
     LOOPBACK,
-    Console,
-    configure_server,
+    java_executable,
     local_port,
-    local_server,
     write_properties,
 )
+from tools.server.mods import installed_mods, mod_id
 
 
 WORLD = "benchmark-world"
 CPU_COUNT = 3
-JVM = ("-Xms2G", "-Xmx8G", "-XX:ActiveProcessorCount=3", "-Dfile.encoding=UTF-8")
+JVM = ("-Xms2G", "-XX:ActiveProcessorCount=3", "-Dfile.encoding=UTF-8")
 PACK_DIRS = ("libraries", "versions", ".fabric", "mods", "config", "defaultconfigs")
 PACK_FILES = (
     "server.properties",
@@ -54,13 +56,10 @@ PACK_FILES = (
     "server.jar",
     "fabric-server-launcher.jar",
 )
-OLD_RECORDINGS = shutil.ignore_patterns("*.sparkprofile", "*.jfr")
-COPY_IGNORES = shutil.ignore_patterns(
-    "*.sparkprofile", "*.jfr", "session.lock", "bench-console.log", results.COMPLETE
-)
 
 
 class Arguments(argparse.Namespace):
+    keep_server: bool = False
     action: Callable[[Arguments], None]
     java: Path
     cpus: tuple[int, ...]
@@ -104,12 +103,7 @@ def world_digest(directory: Path) -> str:
     return world.hexdigest()
 
 
-def apply_local_settings(directory: Path) -> None:
-    configure_server(
-        directory,
-        {"level-name": WORLD, "motd": "Takt Benchmark"},
-        distance=4,
-    )
+def configure_mods(directory: Path) -> None:
     # Simple Voice Chat opens a separate UDP listener even when Minecraft uses port zero
     port = local_port(socket.SOCK_DGRAM)
     write_properties(
@@ -211,9 +205,7 @@ def pinned_process(cpus: tuple[int, ...]) -> Generator[None]:
             raise ctypes.WinError(ctypes.get_last_error())
 
 
-@contextmanager
-def server(args: Arguments, directory: Path) -> Generator[Console]:
-    apply_local_settings(directory)
+def benchmark_config(args: Arguments) -> ServerConfig:
     options: list[str] = list(JVM)
     if args.scenario == "tnt":
         options.append("-Dtaktbench.tnt=true")
@@ -221,14 +213,20 @@ def server(args: Arguments, directory: Path) -> Generator[Console]:
         options.extend(
             ("--add-opens=java.base/java.util=ALL-UNNAMED", "-Dtaktbench.movement=true")
         )
-    with local_server(
-        directory,
-        (args.java, *options, "-jar", "fabric-server-launcher.jar", "nogui"),
-        "bench-console.log",
+    return ServerConfig(
+        java=args.java,
+        memory=8192,
+        view_distance=4,
+        simulation_distance=4,
+        jvm=tuple(options),
         startup_timeout=180,
-        launch_context=pinned_process(args.cpus),
-    ) as console:
-        yield console
+    )
+
+
+def start_benchmark(args: Arguments, instance: Server) -> Console:
+    instance.properties.update({"level-name": WORLD, "motd": "Takt Benchmark"})
+    configure_mods(instance.directory)
+    return instance.start("bench-console.log", launch_context=pinned_process(args.cpus))
 
 
 def prepare(args: Arguments) -> None:
@@ -238,14 +236,26 @@ def prepare(args: Arguments) -> None:
         raise ValueError(
             "The source pack and prepared fixture must be separate directories"
         )
-    installed = installed_mods(source / "mods")
-    fixture.mkdir(parents=True)
-    for name in PACK_DIRS:
-        original = source / name
-        if original.is_dir():
-            shutil.copytree(original, fixture / name, ignore=OLD_RECORDINGS)
-    for name in PACK_FILES:
-        shutil.copy2(source / name, fixture / name)
+    if fixture.exists():
+        raise FileExistsError(fixture)
+    files = (*PACK_FILES, *(name for name in PACK_DIRS if (source / name).is_dir()))
+    original = Fixture(source, files)
+    with Server(
+        original, benchmark_config(args), results=LOCAL / "results/prepare"
+    ) as instance:
+        prepare_world(args, instance)
+        fixture.mkdir(parents=True)
+        try:
+            shutil.copytree(instance.directory, fixture, dirs_exist_ok=True)
+        except BaseException:
+            shutil.rmtree(fixture)
+            raise
+    print(f"Prepared {fixture}", flush=True)
+
+
+def prepare_world(args: Arguments, instance: Server) -> None:
+    fixture = instance.directory
+    installed = installed_mods(fixture / "mods")
     for mod, jar in installed.items():
         if mod in {
             "takt",
@@ -257,20 +267,19 @@ def prepare(args: Arguments) -> None:
         shutil.copytree(args.datapacks, fixture / WORLD / "datapacks")
     create_pack(fixture / WORLD)
 
-    with server(args, fixture) as console:
-        console.send(
-            "execute in minecraft:overworld run function takt_bench:load_sites"
-        )
-        # A forced region ticket starts generation. Wait for the outer chunk corners before building
-        wait_for_sites(console, "takt_bench", "TAKT_SITES_LOADED")
-        console.command(
-            "execute in minecraft:overworld run function takt_bench:build",
-            r"TAKT_SITES_BUILT",
-        )
-        console.send("function takt_bench:objectives")
-        console.send("execute in minecraft:overworld run forceload remove all")
-        console.command("save-all flush", r"Saved the game", 90)
+    console = start_benchmark(args, instance)
+    console.send("execute in minecraft:overworld run function takt_bench:load_sites")
+    # A forced region ticket starts generation. Wait for the outer chunk corners before building
+    wait_for_sites(console, "takt_bench", "TAKT_SITES_LOADED")
+    console.query(
+        "execute in minecraft:overworld run function takt_bench:build",
+        r"TAKT_SITES_BUILT",
+    )
+    console.send("function takt_bench:objectives")
+    console.send("execute in minecraft:overworld run forceload remove all")
+    console.query("save-all flush", r"Saved the game", 90)
 
+    instance.stop()
     # Record the pack and a digest over the sealed world so every run can prove where it started
     write_json(
         fixture / "takt-bench-fixture.json",
@@ -282,14 +291,13 @@ def prepare(args: Arguments) -> None:
             },
         },
     )
-    print(f"Prepared {fixture}", flush=True)
 
 
 def wait_for_sites(console: Console, namespace: str, message: str) -> None:
     deadline = monotonic() + 180
     while monotonic() < deadline:
         try:
-            console.command(
+            console.query(
                 f"execute in minecraft:overworld run function {namespace}:loaded",
                 message,
                 5,
@@ -313,7 +321,7 @@ def spawn_workload(console: Console) -> None:
 
 def read_counts(console: Console, namespace: str, storage: str) -> dict[str, int]:
     console.send(f"execute in minecraft:overworld run function {namespace}:counts")
-    response = console.command(
+    response = console.query(
         f"data get storage {namespace}:{storage} counts",
         r"following contents: (\{.*\})",
     )
@@ -339,14 +347,14 @@ def spawn_stress(
 ) -> dict[str, int]:
     console.send("execute in minecraft:overworld run function takt_stress:load")
     wait_for_sites(console, "takt_stress", "TAKT_STRESS_LOADED")
-    console.command(
+    console.query(
         "execute in minecraft:overworld run function takt_stress:build",
         r"TAKT_STRESS_BUILT",
     )
     if freeze_flow:
         # A sprint restores the frozen state. Console and profiler delays cannot advance the flow.
         console.send("tick freeze")
-    console.command(
+    console.query(
         "execute in minecraft:overworld run function takt_stress:spawn",
         r"TAKT_STRESS_SPAWNED",
         60,
@@ -356,12 +364,12 @@ def spawn_stress(
             "execute in minecraft:overworld run function takt_stress:flow/start"
         )
     if has_bridge(scenario):
-        console.command(
+        console.query(
             "execute in minecraft:overworld run function takt_stress:bridge/player",
             rf"{BRIDGE_PLAYER} joined the game",
             60,
         )
-        console.command(
+        console.query(
             "execute in minecraft:overworld run function takt_stress:bridge/start",
             r"TAKT_STRESS_BRIDGE_STARTED",
         )
@@ -376,7 +384,7 @@ def spawn_stress(
 
 def probe_ticks(console: Console, ticks: int, sprint: bool) -> int:
     mode = "sprint" if sprint else "start"
-    console.command(f"taktbench {mode} {ticks}", r"TAKT_BENCH_STARTED", 15)
+    console.query(f"taktbench {mode} {ticks}", r"TAKT_BENCH_STARTED", 15)
     outcome = console.expect(
         r"TAKT_BENCH_(DONE|FAILED)(?: ticks=\d+ explosions=(\d+))?",
         max(60, ticks / 8 + 30),
@@ -416,7 +424,7 @@ def jfr(java: Path, directory: Path, pid: int, *arguments: str) -> None:
 
 def start_profiles(args: Arguments, directory: Path, console: Console) -> None:
     if args.spark:
-        console.command(
+        console.query(
             "spark profiler start --thread * --interval 10 --save-to-file",
             r"Profiler is now running",
             30,
@@ -443,98 +451,96 @@ def stop_profiles(args: Arguments, directory: Path, console: Console) -> None:
             "filename=taktbench.jfr",
         )
     if args.spark:
-        console.command(
+        console.query(
             "spark profiler stop --save-to-file",
             r"Data has been written to: .+\.sparkprofile",
             45,
         )
 
 
-def execute_workload(args: Arguments, directory: Path) -> None:
-    with server(args, directory) as console:
-        initial: dict[str, int] | None = None
-        freeze_flow = args.scenario in ("moving-drops", "tnt") and args.sprint
-        if args.scenario:
-            initial = spawn_stress(console, args.scenario, freeze_flow=freeze_flow)
-            sample = stress_counts
-        else:
-            spawn_workload(console)
-            sample = work_counts
-        warm_blasts = blasts = 0
-        if args.probe:
-            warm_blasts = probe_ticks(console, args.warmup, args.sprint)
-            if args.movement_queue:
-                (directory / "taktbench-ticks.csv").rename(
-                    directory / "taktbench-warmup-ticks.csv"
-                )
-        else:
-            # Smoke mode checks in-world actions before the independent tick probe is installed
-            sleep(args.warmup / 20)
-        start_profiles(args, directory, console)
-        before = sample(console)
-        if args.probe:
-            blasts = probe_ticks(console, args.ticks, args.sprint)
-        else:
-            sleep(args.ticks / 20)
-        after = sample(console)
-        if before.keys() != after.keys():
-            raise AssertionError(
-                f"Work counters changed from {before} to {after}. See {console.log}"
+def execute_workload(args: Arguments, directory: Path, console: Console) -> None:
+    initial: dict[str, int] | None = None
+    freeze_flow = args.scenario in ("moving-drops", "tnt") and args.sprint
+    if args.scenario:
+        initial = spawn_stress(console, args.scenario, freeze_flow=freeze_flow)
+        sample = stress_counts
+    else:
+        spawn_workload(console)
+        sample = work_counts
+    warm_blasts = blasts = 0
+    if args.probe:
+        warm_blasts = probe_ticks(console, args.warmup, args.sprint)
+        if args.movement_queue:
+            (directory / "taktbench-ticks.csv").rename(
+                directory / "taktbench-warmup-ticks.csv"
             )
-        counts = {key: after[key] - before[key] for key in before}
-        observations = {"before": before, "after": after, "delta": counts}
-        if initial is not None:
-            observations["initial"] = initial
-        stop_profiles(args, directory, console)
-        if args.scenario == "tnt":
-            # Reject a failed wave before arming either large burst
-            tnt.validate_waves(before, args.warmup, warm_blasts)
-            tnt.validate_waves(counts, args.ticks, blasts)
-            observations["explosions"] = {
-                "warmup": warm_blasts,
-                "measurement": blasts,
-                **measure_bursts(console, directory),
-            }
-        write_json(directory / "taktbench-workload.json", observations)
-        if initial is not None:
-            print(f"{directory.name}: stress counts {before} -> {after}", flush=True)
-        else:
-            print(f"{directory.name}: {counts}", flush=True)
+    else:
+        # Smoke mode checks in-world actions before the independent tick probe is installed
+        sleep(args.warmup / 20)
+    start_profiles(args, directory, console)
+    before = sample(console)
+    if args.probe:
+        blasts = probe_ticks(console, args.ticks, args.sprint)
+    else:
+        sleep(args.ticks / 20)
+    after = sample(console)
+    if before.keys() != after.keys():
+        raise AssertionError(
+            f"Work counters changed from {before} to {after}. See {console.log}"
+        )
+    counts = {key: after[key] - before[key] for key in before}
+    observations = {"before": before, "after": after, "delta": counts}
+    if initial is not None:
+        observations["initial"] = initial
+    stop_profiles(args, directory, console)
+    if args.scenario == "tnt":
+        # Reject a failed wave before arming either large burst
+        tnt.validate_waves(before, args.warmup, warm_blasts)
+        tnt.validate_waves(counts, args.ticks, blasts)
+        observations["explosions"] = {
+            "warmup": warm_blasts,
+            "measurement": blasts,
+            **measure_bursts(console, directory),
+        }
+    write_json(directory / "taktbench-workload.json", observations)
+    if initial is not None:
+        print(f"{directory.name}: stress counts {before} -> {after}", flush=True)
+    else:
+        print(f"{directory.name}: {counts}", flush=True)
 
 
-def measure_worldgen(args: Arguments, directory: Path) -> None:
+def measure_worldgen(args: Arguments, directory: Path, console: Console) -> None:
     # Each worker gets the same copied world and a target far from the mixed workload
     x, z = args.center
-    with server(args, directory) as console:
-        console.command(f"chunky world {args.dimension}", r"World changed")
-        console.command("chunky shape circle", r"Shape changed")
-        console.command(f"chunky center {x} {z}", r"Center changed")
-        console.command(f"chunky radius {args.radius}", r"Radius changed")
-        sleep(args.warmup / 20)
-        start_profiles(args, directory, console)
-        start = monotonic_ns()
-        console.command("chunky start", r"Task started", 20)
-        event = console.expect(
-            rf"Task finished for {re.escape(args.dimension)}\. Processed: ([\d,._ ]+) chunks",
-            900,
-        )
-        elapsed = monotonic_ns() - start
-        chunks = int(re.sub(r"\D", "", event[1]))
-        stop_profiles(args, directory, console)
-        write_json(
-            directory / "taktbench-worldgen.json",
-            {
-                "dimension": args.dimension,
-                "center": args.center,
-                "radius": args.radius,
-                "processedChunks": chunks,
-                "wallNanos": elapsed,
-            },
-        )
-        print(
-            f"{directory.name}: Chunky processed {chunks} chunks in {elapsed / 1e9:.2f} s",
-            flush=True,
-        )
+    console.query(f"chunky world {args.dimension}", r"World changed")
+    console.query("chunky shape circle", r"Shape changed")
+    console.query(f"chunky center {x} {z}", r"Center changed")
+    console.query(f"chunky radius {args.radius}", r"Radius changed")
+    sleep(args.warmup / 20)
+    start_profiles(args, directory, console)
+    start = monotonic_ns()
+    console.query("chunky start", r"Task started", 20)
+    event = console.expect(
+        rf"Task finished for {re.escape(args.dimension)}\. Processed: ([\d,._ ]+) chunks",
+        900,
+    )
+    elapsed = monotonic_ns() - start
+    chunks = int(re.sub(r"\D", "", event[1]))
+    stop_profiles(args, directory, console)
+    write_json(
+        directory / "taktbench-worldgen.json",
+        {
+            "dimension": args.dimension,
+            "center": args.center,
+            "radius": args.radius,
+            "processedChunks": chunks,
+            "wallNanos": elapsed,
+        },
+    )
+    print(
+        f"{directory.name}: Chunky processed {chunks} chunks in {elapsed / 1e9:.2f} s",
+        flush=True,
+    )
 
 
 @dataclass(frozen=True)
@@ -618,6 +624,7 @@ def run(args: Arguments) -> None:
             raise ValueError(f"Variant {name} is not a Takt JAR")
     if args.probe and mod_id(args.probe) != "takt_benchmark_probe":
         raise ValueError(f"Expected a Takt benchmark probe JAR: {args.probe}")
+    config = benchmark_config(args)
     output.mkdir(parents=True)
     # Snapshot all variants before starting the first JVM so rebuilds cannot change a later run
     inputs = output / "inputs"
@@ -644,7 +651,7 @@ def run(args: Arguments) -> None:
         "fixture": metadata,
         "workload": args.workload,
         "cpus": args.cpus,
-        "jvm": JVM,
+        "jvm": [f"-Xmx{config.memory}M", *config.jvm],
         "warmupTicks": args.warmup,
         "measureTicks": args.ticks,
         "variants": {
@@ -670,35 +677,62 @@ def run(args: Arguments) -> None:
     for repeat, order in enumerate(orders):
         for index, name in enumerate(order):
             target = output / f"{repeat + 1:02d}-{index + 1:02d}-{name}"
-            shutil.copytree(fixture, target, ignore=COPY_IGNORES)
-            if name in builds:
-                builds[name].install(target / "mods/takt.jar")
-            if name in settings:
-                (target / "config").mkdir(exist_ok=True)
-                settings[name].install(target / "config/takt.properties")
-            if probe:
-                probe.install(target / "mods/takt-benchmark-probe.jar")
-            if stress_pack:
-                shutil.copytree(stress_pack, target / WORLD / "datapacks/takt_stress")
-            print(f"Starting {target}", flush=True)
-            if args.workload == "worldgen":
-                measure_worldgen(args, target)
-            else:
-                execute_workload(args, target)
-                if probe is None:
-                    results.read_actions(
-                        target / "taktbench-workload.json",
-                        args.scenario,
-                        args.ticks,
-                        args.warmup,
-                        args.sprint,
+            with Server(
+                Fixture(fixture), config, results=target, keep=args.keep_server
+            ) as instance:
+                directory = instance.directory
+                if name in builds:
+                    builds[name].install(directory / "mods/takt.jar")
+                if name in settings:
+                    (directory / "config").mkdir(exist_ok=True)
+                    settings[name].install(directory / "config/takt.properties")
+                if probe:
+                    probe.install(directory / "mods/takt-benchmark-probe.jar")
+                if stress_pack:
+                    shutil.copytree(
+                        stress_pack, directory / WORLD / "datapacks/takt_stress"
                     )
-                    continue
+                print(f"Starting {target.name}", flush=True)
+                console = start_benchmark(args, instance)
+                if args.workload == "worldgen":
+                    measure_worldgen(args, directory, console)
+                else:
+                    execute_workload(args, directory, console)
+                instance.stop()
+                collect_results(directory, target)
+
+            if args.workload != "worldgen" and probe is None:
+                results.read_actions(
+                    target / "taktbench-workload.json",
+                    args.scenario,
+                    args.ticks,
+                    args.warmup,
+                    args.sprint,
+                )
+                continue
             # The server has stopped. Validate the same files the report will read
             results.read_measurement(
                 results.RunPath(target, name), manifest, args.scenario
             )
             (target / results.COMPLETE).touch(exist_ok=False)
+
+
+def collect_results(directory: Path, target: Path) -> None:
+    for pattern in (
+        "taktbench-*.json",
+        "taktbench-*.csv",
+        "taktbench.jfr",
+        "*.sparkprofile",
+    ):
+        for path in directory.glob(pattern):
+            shutil.copy2(path, target)
+    for label in tnt.BURSTS:
+        for suffix in ("metrics.json", "ticks.csv"):
+            path = directory / f"{label}-{suffix}"
+            if path.exists():
+                shutil.copy2(path, target)
+    for path in (directory / "config/spark").rglob("*.sparkprofile"):
+        shutil.copy2(path, target)
 
 
 def cpu_list(value: str) -> tuple[int, ...]:
@@ -729,9 +763,7 @@ def positive_int(value: str) -> int:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--java", type=Path, required=True, help="Java 25 executable from a JDK"
-    )
+    parser.add_argument("--java", type=Path, help="Java 25 executable from a JDK")
     parser.add_argument(
         "--cpus",
         type=cpu_list,
@@ -749,7 +781,7 @@ def main() -> None:
     setup.add_argument(
         "--fixture",
         type=Path,
-        required=True,
+        default=LOCAL / "fixtures/modpack",
         help="New directory for the sealed benchmark fixture",
     )
     setup.set_defaults(action=prepare, movement_queue=False)
@@ -757,8 +789,9 @@ def main() -> None:
         "run",
         help="Measure versions sequentially, resetting the same world before each run",
     )
-    bench.add_argument("--fixture", type=Path, required=True)
-    bench.add_argument("--output", type=Path, required=True)
+    bench.add_argument("--keep-server", action="store_true")
+    bench.add_argument("--fixture", type=Path, default=LOCAL / "fixtures/modpack")
+    bench.add_argument("--output", type=Path, default=LOCAL / "results/benchmark")
     bench.add_argument(
         "--workload", choices=("mixed", "stress", "worldgen"), default="mixed"
     )
@@ -831,7 +864,7 @@ def main() -> None:
     args = parser.parse_args(namespace=Arguments())
     if sys.platform not in {"win32", "linux"}:
         parser.error("This launcher sets CPU affinity on Windows and Linux")
-    args.java = args.java.resolve()
+    args.java = args.java.resolve() if args.java else java_executable()
     args.action(args)
 
 

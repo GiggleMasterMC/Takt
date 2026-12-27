@@ -11,30 +11,34 @@
 Check the [existing traces](../../CONTRIBUTING.md#investigate-slower-ticks) first. Use a short profile to answer a
 specific question. To [compare builds](../../CONTRIBUTING.md#before-opening-a-pr), start with a local
 [Fabric server](../server.md#install) and Carpet. Choose three CPU indexes on separate physical cores. Keep the
-source, fixture and output in separate directories
+source, fixture and output in separate directories. Set `JAVA_HOME` to JDK 25 or provide `--java` explicitly
 
 ```sh
 ./gradlew benchmarkProbeJar
-python scripts/server_benchmark.py --java /jdk/bin/java --cpus 0,2,4 prepare \
-  --source /bench/source --fixture /bench/fixture
-python scripts/server_benchmark.py --java /jdk/bin/java --cpus 0,2,4 run \
-  --fixture /bench/fixture --output /bench/mixed-run \
+python scripts/server_benchmark.py --cpus 0,2,4 prepare \
+  --source .local/source
+python scripts/server_benchmark.py --cpus 0,2,4 run \
+  --output .local/results/mixed-run \
   --probe build/libs/takt-benchmark-probe.jar \
-  --variant A=/bench/control.jar --variant B=/bench/candidate.jar \
+  --variant A=.local/control.jar --variant B=.local/candidate.jar \
   --warmup 7200 --ticks 2400 --repeats 2 --jfr
 ```
 
-`prepare` creates a fresh world. Keep `takt-bench-fixture.json` with the results. Variant names must be unique
-ignoring case. The runner reserves `probe` and checks the world, JAR and config hashes before starting a fresh JVM
-with an 8 GiB heap limit. With two variants, `--repeats 2` runs A/B then B/A. Keep all four runs and traces
+`prepare` creates a fresh world in `.local/fixtures/modpack`. Use `--fixture` on both commands to select another
+directory. Each JVM gets a temporary copy under `.local/runs/`. The runner keeps inputs, logs, measurements and
+requested profiles in the new output directory. Add `--keep-server` to `run` only when debugging
+
+Variant names must be unique ignoring case. The runner reserves `probe` and checks the world, JAR and config hashes
+before starting a fresh JVM with an 8 GiB heap limit.
+With two variants, `--repeats 2` runs A/B then B/A. Keep all four runs and traces
 
 The runner writes `taktbench-complete` after the server stops and the results pass validation. The report checks
 the files again. If a run fails validation or lacks the marker, the report excludes it from medians and exits
 with status 1. This also applies to older runs without a marker
 
 - To test Takt against a control with only the probe added, replace both `--variant` arguments with
-  `--without-takt --variant takt=/bench/takt.jar`
-- Use `--variant-config takt=/bench/takt.properties` to change one variant. For the baseline, keep default patches
+  `--without-takt --variant takt=.local/takt.jar`
+- Use `--variant-config takt=.local/takt.properties` to change one variant. For the baseline, keep default patches
   enabled and set `rule.netherfarm=false`
 - Mixed and stress runs target 20 TPS. Compare p99 and the longest tick against 50 ms. Add `--sprint` for uncapped
   TPS in a new output directory. Background workers get less time between ticks
@@ -52,7 +56,7 @@ With `--jfr`, compare heap after GC, pause durations and how many ticks at or ab
 Add `--spark` for a local profile if the server has Spark
 
 ```sh
-python scripts/benchmark_report.py /bench/mixed-run --jfr-tool /jdk/bin/jfr
+python scripts/benchmark_report.py .local/results/mixed-run --jfr-tool /jdk/bin/jfr
 ```
 
 ## Run a stress scenario
@@ -74,12 +78,12 @@ need a Carpet player. All scenarios except TNT run in the Overworld
 - [`tnt`](#tnt-explosions) checks repeated detonations, block drops and two bursts of 10,000 TNT
 
 ```sh
-python scripts/server_benchmark.py --java /jdk/bin/java --cpus 0,2,4 run \
-  --fixture /bench/fixture --output /bench/item-stress \
+python scripts/server_benchmark.py --cpus 0,2,4 run \
+  --output .local/results/item-stress \
   --probe build/libs/takt-benchmark-probe.jar \
   --workload stress --scenario moving-drops \
-  --variant A=/bench/takt.jar --variant B=/bench/takt.jar \
-  --variant-config A=/bench/queue-off.properties --variant-config B=/bench/queue-on.properties \
+  --variant A=.local/takt.jar --variant B=.local/takt.jar \
+  --variant-config A=.local/queue-off.properties --variant-config B=.local/queue-on.properties \
   --warmup 7200 --ticks 2400 --repeats 2 --sprint --jfr --movement-queue
 ```
 
@@ -103,10 +107,10 @@ Each 20-tick wave pushes 12 TNT with a piston. A separate charge breaks netherra
 before cleanup. The runner checks pushes, drops and explosions in both intervals. Use multiples of 20 for both
 
 ```sh
-python scripts/server_benchmark.py --java /jdk/bin/java --cpus 0,2,4 run \
-  --fixture /bench/fixture --output /bench/tnt --probe build/libs/takt-benchmark-probe.jar \
-  --workload stress --scenario tnt --variant A=/bench/reference.jar --variant B=/bench/candidate.jar \
-  --variant-config A=/bench/reference.properties --variant-config B=/bench/candidate.properties \
+python scripts/server_benchmark.py --cpus 0,2,4 run \
+  --output .local/results/tnt --probe build/libs/takt-benchmark-probe.jar \
+  --workload stress --scenario tnt --variant A=.local/reference.jar --variant B=.local/candidate.jar \
+  --variant-config A=.local/reference.properties --variant-config B=.local/candidate.properties \
   --warmup 7200 --ticks 2400 --repeats 2 --sprint
 ```
 

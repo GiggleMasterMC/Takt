@@ -2,12 +2,17 @@
 
 # pyright: strict
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
 from collections.abc import Iterator
 from pathlib import Path
 import shutil
 
 from benchmark_pack import Datapack
-from local_server import Console
+
+if TYPE_CHECKING:
+    from tools.server import Console
 
 
 WAVE_TICKS = 20
@@ -130,10 +135,8 @@ def validate_burst(label: str, explosions: int) -> None:
 
 
 def arm_burst(console: Console) -> None:
-    console.command(NETHER + "function takt_stress:burst", "TAKT_BURST_READY", 120)
-    count = console.command(
-        NETHER + "execute if entity @e[tag=tb_tnt]", r"Count: (\d+)"
-    )
+    console.query(NETHER + "function takt_stress:burst", "TAKT_BURST_READY", 120)
+    count = console.query(NETHER + "execute if entity @e[tag=tb_tnt]", r"Count: (\d+)")
     if int(count[1]) != BURST_SIZE:
         raise ValueError(f"Expected {BURST_SIZE} TNT, got {count[1]}")
 

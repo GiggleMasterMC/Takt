@@ -10,7 +10,7 @@ import struct
 from typing import TYPE_CHECKING, TypedDict, cast
 
 if TYPE_CHECKING:
-    from local_server import Console
+    from .console import Console
 
 
 class Profile(TypedDict):
@@ -19,20 +19,20 @@ class Profile(TypedDict):
 
 
 @dataclass(frozen=True)
-class SmokePlayer:
+class Player:
     name: str
 
-    def spawn(self, server: Console) -> None:
-        server.command(f"player {self.name} spawn", f"{self.name} joined the game")
+    def spawn(self, console: Console) -> None:
+        console.query(f"player {self.name} spawn", f"{self.name} joined the game")
 
-    def set_level(self, server: Console, level: int) -> None:
-        server.command(
+    def set_level(self, console: Console, level: int) -> None:
+        console.query(
             f"experience set {self.name} {level} levels",
             f"Set {level} experience levels",
         )
 
-    def assert_loaded(self, server: Console, level: int) -> None:
-        line = server.command(
+    def assert_loaded(self, console: Console, level: int) -> None:
+        line = console.query(
             f"experience query {self.name} levels", "experience level"
         ).string
         assert f" {level} " in line, line

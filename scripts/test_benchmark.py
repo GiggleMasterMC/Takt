@@ -1,7 +1,6 @@
 """Exercise the local benchmark protocol without starting Minecraft"""
 
-from collections.abc import Generator
-from contextlib import contextmanager, redirect_stderr, redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 import shutil
@@ -12,6 +11,7 @@ from zipfile import ZipFile
 
 import benchmark_report
 import server_benchmark as runner
+from tools.server.config import LOCAL
 
 
 def write_probe(directory: Path, ticks: int) -> None:
@@ -52,7 +52,8 @@ def flow(elapsed: int, passes: int, moving: int) -> dict[str, int]:
 
 class BenchmarkTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.root = Path(self.enterContext(TemporaryDirectory()))
+        LOCAL.mkdir(exist_ok=True)
+        self.root = Path(self.enterContext(TemporaryDirectory(dir=LOCAL)))
         fixture = self.root / "fixture"
         (fixture / "mods").mkdir(parents=True)
         (fixture / runner.WORLD).mkdir()
@@ -64,6 +65,7 @@ class BenchmarkTests(unittest.TestCase):
         self.last = self.results / "02-02-A"
         self.args = runner.Arguments(
             fixture=fixture,
+            java=Path("java"),
             output=self.results,
             variant=[],
             variant_config=[],
@@ -87,7 +89,11 @@ class BenchmarkTests(unittest.TestCase):
         self.blasts = [4680, 1560, 0, 10000, 0, 10000]
         self.started: list[str] = []
         self.interrupt = False
-        self.enterContext(patch.object(runner, "server", self.server))
+        self.workspaces: list[Path] = []
+        self.enterContext(patch.object(runner, "start_benchmark", self.start))
+        self.enterContext(
+            patch.object(runner.Server, "stop", autospec=True, side_effect=self.stop)
+        )
         self.enterContext(patch.object(runner.tnt, "arm_burst"))
         self.enterContext(redirect_stdout(StringIO()))
 
@@ -108,25 +114,38 @@ class BenchmarkTests(unittest.TestCase):
             self.args.variant.append((label, jar))
             self.args.variant_config.append((label, config))
 
-    @contextmanager
-    def server(self, args: runner.Arguments, directory: Path) -> Generator[Mock]:
-        self.started.append(directory.name)
+    def start(self, args: runner.Arguments, instance: runner.Server) -> Mock:
+        directory = instance.directory
+        target = instance.results
+        assert target is not None
+        self.workspaces.append(directory)
+        self.started.append(target.name)
+        label = target.name.split("-")[-1]
+        for file, inputs in [
+            ("mods/takt.jar", args.variant),
+            ("config/takt.properties", args.variant_config),
+        ]:
+            self.assertEqual(
+                (directory / file).read_bytes(), dict(inputs)[label].read_bytes()
+            )
         blasts = iter(self.blasts)
 
         def probe(console: Mock, ticks: int, sprint: bool) -> int:
             write_probe(directory, ticks)
             return next(blasts)
 
-        with (
-            patch.object(runner, "spawn_stress", return_value=self.initial),
-            patch.object(
-                runner, "stress_counts", side_effect=[self.before, self.after]
-            ),
-            patch.object(runner, "probe_ticks", probe),
-        ):
-            yield Mock()
-            if self.interrupt and directory == self.last:
-                raise RuntimeError("interrupted during shutdown")
+        self.enterContext(
+            patch.object(runner, "spawn_stress", return_value=self.initial)
+        )
+        self.enterContext(
+            patch.object(runner, "stress_counts", side_effect=[self.before, self.after])
+        )
+        self.enterContext(patch.object(runner, "probe_ticks", probe))
+        return Mock()
+
+    def stop(self, instance: runner.Server) -> None:
+        if self.interrupt and instance.results == self.last:
+            raise RuntimeError("interrupted during shutdown")
 
     def report(self, expected: int) -> str:
         output = StringIO()
@@ -153,21 +172,34 @@ class BenchmarkTests(unittest.TestCase):
         runner.run(self.args)
         self.assertEqual(self.started, ["01-01-A", "01-02-B", "02-01-B", "02-02-A"])
         self.assertEqual(self.report(0).count("2 run(s)"), 2)
-        for directory in self.started:
-            run = self.results / directory
-            label = directory.split("-")[-1]
-            for file, inputs in [
-                ("mods/takt.jar", self.args.variant),
-                ("config/takt.properties", self.args.variant_config),
-            ]:
-                self.assertEqual(
-                    (run / file).read_bytes(), dict(inputs)[label].read_bytes()
-                )
+        self.assertFalse(any(d.exists() for d in self.workspaces))
+        for name in self.started:
+            run = self.results / name
+            for folder in ("mods", "config", runner.WORLD):
+                self.assertFalse((run / folder).exists())
+
+    def test_keep_only_measurements_and_profiles(self) -> None:
+        source = self.root / "run"
+        (source / "config/spark").mkdir(parents=True)
+        self.results.mkdir()
+        for path in (
+            "taktbench.jfr",
+            "config/spark/run.sparkprofile",
+            "server.jar",
+            "server.properties",
+        ):
+            (source / path).write_bytes(b"sample")
+        runner.collect_results(source, self.results)
+        self.assertEqual(
+            {p.name for p in self.results.iterdir()},
+            {"taktbench.jfr", "run.sparkprofile"},
+        )
 
     def test_interrupted_shutdown(self) -> None:
         self.interrupt = True
         with self.assertRaisesRegex(RuntimeError, "interrupted"):
             runner.run(self.args)
+        self.assertFalse(any(d.exists() for d in self.workspaces))
         self.check_incomplete()
 
     def test_unfinished_burst(self) -> None:
@@ -287,7 +319,7 @@ class BenchmarkTests(unittest.TestCase):
         self.args.scenario = self.args.probe = None
         self.args.sprint = False
 
-        def worldgen(args: runner.Arguments, directory: Path) -> None:
+        def worldgen(args: runner.Arguments, directory: Path, console: Mock) -> None:
             runner.write_json(
                 directory / "taktbench-worldgen.json",
                 dict(
