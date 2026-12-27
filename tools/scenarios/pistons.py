@@ -13,6 +13,13 @@ class Pistons(Scenario):
         Metric("piston_returns", "strokes", Role.WORK, Source.DELTA),
     )
     layout = PistonLayout()
+    parameter = "sticky-blocks"
+
+    @classmethod
+    def with_load(cls, value: int) -> "Pistons":
+        case = cls()
+        case.layout = PistonLayout(sticky_blocks=value)
+        return case
 
     def build(self, pack: Datapack) -> None:
         self.layout.build(pack)

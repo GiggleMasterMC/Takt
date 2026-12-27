@@ -14,7 +14,8 @@ from tools.analysis.parity import EXPECTED
 from tools.checks.test_parity import hit, push
 from tools.analysis import report as benchmark_report
 from tools.benchmark import runner
-from tools.benchmark.scenarios.stress import validate_flow_clock
+from tools.scenarios.moving_drops import validate_flow_clock
+from tools.scenarios.mixed import Mixed
 from tools.environment import Environment, ModSelection
 from tools.takt import FeatureStatus, RuntimeState
 from tools.variant import Variant, ResolvedVariant
@@ -81,7 +82,6 @@ class BenchmarkTests(unittest.TestCase):
             comparison=self.variants("A", "B"),
             environment=Environment("test", ModSelection.pack()),
             probe=self.jar("benchmark", "takt_benchmark_probe"),
-            workload="stress",
             scenario="tnt",
             cpus=(0, 1, 2),
             jfr=False,
@@ -223,11 +223,17 @@ class BenchmarkTests(unittest.TestCase):
         self.enterContext(
             patch.object(runner, "spawn_stress", return_value=self.initial)
         )
-        self.enterContext(
-            patch.object(runner, "stress_counts", side_effect=[self.before, self.after])
-        )
+        if args.workload == "stress":
+            self.enterContext(
+                patch.object(
+                    runner, "read_counts", side_effect=[self.before, self.after]
+                )
+            )
         self.enterContext(patch.object(runner, "probe_ticks", probe))
-        return Mock(log=target / "bench-console.log")
+        console = Mock(log=target / "bench-console.log")
+        if args.workload == "worldgen":
+            console.expect.return_value = ("", "1,234")
+        return console
 
     def stop(self, instance: runner.Server) -> None:
         if self.interrupt and instance.results == self.last:
@@ -364,7 +370,7 @@ class BenchmarkTests(unittest.TestCase):
         self.assertIn("A: no complete runs", self.report(1))
 
     def test_unavailable_probe_fails_before_launch(self) -> None:
-        with patch.object(runner.Launch, "probes", ("typo",)):
+        with patch.object(runner.Benchmark, "probes", ("typo",)):
             with self.assertRaisesRegex(ValueError, "Unknown benchmark samples.*typo"):
                 runner.run(self.args)
         self.assertEqual(self.started, [])
@@ -464,13 +470,13 @@ class BenchmarkTests(unittest.TestCase):
                 self.check_incomplete()
 
     def test_mixed_actions_and_missing_probe(self) -> None:
-        self.args = replace(self.args, scenario=None, workload="mixed")
+        self.args = replace(self.args, scenario="mixed")
         self.blasts = [0, 0]
-        start = {f"{name}_{label}": 0 for (name, _), label in runner.STATS.items()}
+        start = {metric.name: 0 for metric in Mixed.metrics}
         end = dict.fromkeys(start, 1)
         with (
-            patch.object(runner, "spawn_workload"),
-            patch.object(runner, "work_counts", side_effect=[start, end] * 5),
+            patch.object(Mixed, "start"),
+            patch.object(runner, "read_counts", side_effect=[start, end] * 5),
             patch.object(runner, "sleep"),
         ):
             runner.run(self.args)
@@ -478,31 +484,49 @@ class BenchmarkTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "probe"):
             runner.run(replace(self.args, probe=None))
 
+    def test_generation_waits_for_the_requested_dimension(self) -> None:
+        from tools.scenarios.worldgen import Region, Worldgen
+
+        case = Worldgen()
+        console = Mock()
+        region = Region("minecraft:the_nether", (-12, 64), 80)
+        case.setup(console, region)
+        self.assertEqual(
+            [call.args[0] for call in console.query.call_args_list],
+            [
+                "chunky world minecraft:the_nether",
+                "chunky shape circle",
+                "chunky center -12 64",
+                "chunky radius 80",
+            ],
+        )
+        console.expect.return_value = ("", "1,234")
+        self.assertEqual(case.generate(console, region), 1234)
+        pattern = console.expect.call_args.args[0]
+        self.assertRegex(
+            "Task finished for minecraft:the_nether. Processed: 1,234 chunks", pattern
+        )
+        self.assertNotRegex(
+            "Task finished for minecraft:overworld. Processed: 1,234 chunks", pattern
+        )
+
     def test_worldgen_requires_results(self) -> None:
         self.args = replace(
             self.args,
-            workload="worldgen",
-            scenario=None,
+            scenario="worldgen",
+            radius=8,
+            center=(0, 0),
             probe=None,
             sprint=False,
             dimension="minecraft:overworld",
         )
 
-        def worldgen(args: runner.Benchmark, directory: Path, console: Mock) -> None:
-            runner.write_json(
-                directory / "taktbench-worldgen.json",
-                dict(
-                    processedChunks=1,
-                    wallNanos=1000000,
-                    radius=8,
-                    center=[0, 0],
-                    dimension=args.dimension,
-                ),
-            )
-
-        with patch.object(runner, "measure_worldgen", worldgen):
+        with patch.object(runner, "sleep") as warmup:
             runner.run(self.args)
-        self.report(0)
+            self.assertEqual(
+                [call.args for call in warmup.call_args_list], [(360,)] * 4
+            )
+        self.assertIn("1,234", self.report(0))
         (self.last / "taktbench-worldgen.json").unlink()
         self.check_incomplete()
 

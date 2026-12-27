@@ -6,6 +6,12 @@ import json
 from pathlib import Path
 
 
+from tools.fixtures.structures import ARENA_FLOOR, Region
+
+ARENA_MIN, ARENA_MAX = -48, 48
+ITEM_SPACING = 2
+
+
 class Datapack:
     def __init__(self, path: Path, namespace: str, description: str):
         path.mkdir(parents=True)
@@ -57,3 +63,13 @@ def store_count(key: str, score: str, objective: str) -> str:
 
 def count_entities(key: str, selector: str) -> str:
     return f"execute store result storage takt_stress:work counts.{key} int 1 if entity {selector}"
+
+
+def arena(pack: Datapack, *, margin: int = 0) -> StressSetup:
+    low = ARENA_MIN - margin
+    region = Region(low, low, ARENA_MAX, ARENA_MAX)
+    pack.function("load", [region.force_load()])
+    pack.function(
+        "loaded", [f"execute {region.loaded(ARENA_FLOOR)} run say TAKT_STRESS_LOADED"]
+    )
+    return StressSetup(pack)

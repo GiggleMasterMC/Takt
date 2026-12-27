@@ -25,7 +25,7 @@ def run_report(argv: list[str]) -> int:
         replay.report(path)
         return 0
     if (path / "manifest.json").exists():
-        from tools.benchmark.scenarios import vertical
+        from tools.analysis import vertical
 
         vertical.report(path)
         return 0

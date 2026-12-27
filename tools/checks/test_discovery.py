@@ -13,8 +13,7 @@ import pytest
 
 from tools import scenarios
 from tools.benchmark import cli, runner
-from tools.benchmark.discovery import discover
-from tools.benchmark.scenarios import stress
+from tools.benchmark.discovery import catalog, discover, tick_scenario
 from tools.checks.test_variant import build
 from tools.server.config import LOCAL
 
@@ -139,7 +138,7 @@ class NewLane(Pistons):
         "--java",
         sys.executable,
     ]
-    stress.catalog.cache_clear()
+    catalog.cache_clear()
     try:
         with (
             patch.object(scenarios, "__path__", [str(root), *scenarios.__path__]),
@@ -157,14 +156,36 @@ class NewLane(Pistons):
                 cli.execute("bench", [*args, "--without", "lithium"])
             with pytest.raises(ValueError, match="requires sprint"):
                 cli.execute("bench", [*args, "--no-sprint"])
+            cli.execute(
+                "bench",
+                [*args, "--load", "sticky-blocks=1", "--load", "sticky-blocks=5"],
+            )
+            plan = capsys.readouterr().out
+            assert "sticky-blocks-1" in plan and "sticky-blocks-5" in plan
+            assert "8 measured JVMs" in plan
+            chosen = tick_scenario("new-lane").with_load(5)
+            chosen.write_pack(root / "five")
+            generated = (
+                root / "five/data/takt_stress/function/build.mcfunction"
+            ).read_text(encoding="utf-8")
+            assert generated.count("minecraft:slime_block") == 40
+            assert generated.count("minecraft:honey_block") == 40
+            for bad in ("sticky-blocks=11", "unknown=2", "sticky-blocks=-1"):
+                with pytest.raises(ValueError):
+                    cli.execute("bench", [*args, "--load", bad])
+            with pytest.raises(ValueError, match="Duplicate load"):
+                cli.execute(
+                    "bench",
+                    [*args, "--load", "sticky-blocks=1", "--load", "sticky-blocks=1"],
+                )
             run.assert_not_called()
             pack = root / "pack"
-            stress.create_stress_pack(pack, "new-lane")
+            tick_scenario("new-lane").write_pack(pack)
             commands = (pack / "data/takt_stress/function/build.mcfunction").read_text(
                 encoding="utf-8"
             )
             assert commands.count("minecraft:slime_block") == 16
             assert commands.count("minecraft:honey_block") == 16
     finally:
-        stress.catalog.cache_clear()
+        catalog.cache_clear()
         sys.modules.pop("tools.scenarios.new_lane", None)

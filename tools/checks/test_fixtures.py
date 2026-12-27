@@ -7,7 +7,10 @@ from unittest.mock import Mock
 
 import pytest
 
-from tools.benchmark.scenarios import stress, workload
+from tools.benchmark.discovery import tick_scenario
+from tools.scenarios import mixed as workload
+from tools.scenarios.hopper_transfer import HopperTransfer
+from tools.benchmark.scenario import Snapshot
 from tools.fixtures.players import check_players
 from tools.server.config import LOCAL
 
@@ -24,12 +27,12 @@ def commands(functions: Path, name: str) -> list[str]:
 
 
 def arena(root: Path, name: str) -> Path:
-    stress.create_stress_pack(root / name, name)
+    tick_scenario(name).write_pack(root / name)
     return root / name / "data/takt_stress/function"
 
 
 def mixed(root: Path) -> Path:
-    workload.create_pack(root)
+    workload.Mixed().write_pack(root / "datapacks/takt_bench")
     return root / "datapacks/takt_bench/data/takt_bench/function"
 
 
@@ -168,7 +171,10 @@ def test_hopper_lanes_are_built_before_stocking(
         barrel = spawn[1 + index]
         assert barrel.startswith(f"setblock {x} 274 {z} minecraft:barrel")
         assert barrel.count('id:"minecraft:cobblestone",count:64') == 24
-    assert stress.wanted_counts(scenario) == {"hopper_cells": 64, "hopper_stock": 98304}
+    assert HopperTransfer.bank.expected_counts() == {
+        "hopper_cells": 64,
+        "hopper_stock": 98304,
+    }
 
 
 def test_hopper_checks_detect_losses_disabled_lanes_and_stalls() -> None:
@@ -179,7 +185,13 @@ def test_hopper_checks_detect_losses_disabled_lanes_and_stalls() -> None:
     moved = dict(active, hopper_transferred=1280)
 
     def validate(name: str, before: dict[str, int], after: dict[str, int]) -> None:
-        stress.validate_stress_counts(name, empty, before, after, 2400, 7200, True)
+        case = tick_scenario(name)
+        start = Snapshot(0, empty)
+        warm = Snapshot(7200, before)
+        end = Snapshot(9600, after)
+        for sample in (start, warm, end):
+            case.validate(sample)
+        case.validate_run(start, warm, end, True)
 
     validate("hopper-idle", empty, empty)
     validate("hopper-transfer", active, moved)
@@ -189,9 +201,7 @@ def test_hopper_checks_detect_losses_disabled_lanes_and_stalls() -> None:
         validate("hopper-idle", empty, dict(empty, hopper_receivers=1))
     with pytest.raises(ValueError, match="Missing hopper"):
         incomplete = dict(hopper_stock=98304, hopper_cells=64)
-        stress.validate_stress_counts(
-            "hopper-transfer", incomplete, incomplete, incomplete, 2400, 7200, True
-        )
+        HopperTransfer().validate(Snapshot(0, incomplete))
     for invalid in (
         active,
         dict(moved, hopper_receivers=63),
@@ -200,3 +210,39 @@ def test_hopper_checks_detect_losses_disabled_lanes_and_stalls() -> None:
     ):
         with pytest.raises(ValueError):
             validate("hopper-transfer", active, invalid)
+
+
+def test_merging_requires_conserved_units_and_progress() -> None:
+    case = tick_scenario("item-merging")
+
+    def wave(ticks: int, spawned: int, entities: int) -> Snapshot:
+        return Snapshot(
+            ticks,
+            dict(
+                merge_cells=36,
+                merge_spawned=spawned,
+                merge_entities=entities,
+                merge_units=spawned,
+                merge_collapsed=spawned - entities,
+            ),
+        )
+
+    initial = wave(0, 432, 432)
+    warmup = wave(7200, 39312, 720)
+    measured = wave(9600, 52272, 1152)
+    for sample in (initial, warmup, measured):
+        case.validate(sample)
+    case.validate_run(initial, warmup, measured, True)
+    with pytest.raises(ValueError, match="units were lost"):
+        case.validate(Snapshot(9600, dict(measured.counts, merge_units=52271)))
+    with pytest.raises(ValueError, match="did not progress"):
+        case.validate_run(initial, warmup, wave(9600, 39312, 720), True)
+
+
+def test_combined_waits_for_the_bridge_player() -> None:
+    console = Mock()
+    tick_scenario("combined").start(console)
+    join, start = console.query.call_args_list
+    assert join.args[0].endswith("bridge/player")
+    assert "TaktTempt joined" in join.args[1]
+    assert start.args[0].endswith("bridge/start")

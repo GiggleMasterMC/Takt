@@ -20,7 +20,7 @@ from typing import cast
 from tools.analysis.parity import EXPECTED, compare_replay, interrupted_bursts
 from tools.analysis.jfr import jfr_summary
 from tools.benchmark.schedule import MEASUREMENT_TICKS, WARMUP_TICKS, orders
-from tools.benchmark.metrics import Metric, Role, Source, parse_metrics
+from tools.benchmark.metrics import Metric, Role, Source, parse_metrics, validate_counts
 from tools.variant import validate_name
 
 
@@ -164,12 +164,9 @@ def read_actions(
     before = action_counts(counts.get("before"), "before")
     after = action_counts(counts.get("after"), "after")
     initial = action_counts(counts.get("initial"), "initial") if stress else before
-    expected = {metric.name for metric in metrics if metric.source != Source.PROBE}
-    for sample in (initial, before, after):
-        if sample.keys() != expected:
-            raise ValueError(
-                f"Work counters missing or unexpected: {sorted(sample.keys() ^ expected)}"
-            )
+    validate_counts(metrics, initial)
+    validate_counts(metrics, before, initial)
+    validate_counts(metrics, after, before)
     recorded = as_object(counts.get("delta"), "delta")
     delta = {key: after[key] - before[key] for key in before}
     if delta != recorded or any(type(value) is not int for value in recorded.values()):
@@ -179,8 +176,6 @@ def read_actions(
     for metric in metrics:
         key = metric.name
         if metric.source == Source.DELTA:
-            if initial[key] > before[key] or delta[key] < 0:
-                raise ValueError(f"Counter {key} went backwards")
             if not stress and not delta[key]:
                 raise ValueError(f"Workload action stalled: {key}")
             values[key] = delta[key]
@@ -385,7 +380,7 @@ def tick_measurement(
     )
 
 
-def worldgen_measurement(run: RunPath) -> Measurement:
+def worldgen_measurement(run: RunPath, region: object) -> Measurement:
     metrics = read_json(run.path / "taktbench-worldgen.json")
     chunks = integer(metrics.get("processedChunks"), "processedChunks", minimum=1)
     wall = integer(metrics.get("wallNanos"), "wallNanos", minimum=1) / 1e9
@@ -399,6 +394,10 @@ def worldgen_measurement(run: RunPath) -> Measurement:
         for coordinate in center
     ):
         raise ValueError("Worldgen center needs two integer coordinates")
+    if region != {"dimension": dimension, "radius": radius, "center": center}:
+        raise ValueError(
+            f"{run.path.name}: generated region differs from planned region"
+        )
     context = f"{dimension} center={center[0]},{center[1]} radius={radius}"
     return Measurement(
         run, (float(chunks), wall, chunks / wall), {"processedChunks": chunks}, context
@@ -438,7 +437,7 @@ def read_measurement(
     if manifest.get("jfr") and not (run.path / "taktbench.jfr").stat().st_size:
         raise ValueError("Empty JFR recording")
     if manifest["workload"] == "worldgen":
-        return worldgen_measurement(run)
+        return worldgen_measurement(run, manifest.get("region"))
     return tick_measurement(run, manifest, schema)
 
 
@@ -553,10 +552,6 @@ def report(results: Path, tool: Path | None) -> int:
                 )
             except (OSError, ValueError, subprocess.SubprocessError) as error:
                 issues.append(f"{run.path.name}: JFR unavailable: {error}")
-    if workload == "worldgen" and len({entry.context for entry in measurements}) > 1:
-        issues.append(
-            "Measured worldgen runs used different dimensions, centers or radii"
-        )
     issues.extend(work_issues(measurements))
     if issues:
         sys.stdout.flush()

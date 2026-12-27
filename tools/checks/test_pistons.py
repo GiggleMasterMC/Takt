@@ -8,7 +8,8 @@ import unittest
 
 from tools.analysis.report import read_actions
 from tools.benchmark.scenario import Snapshot
-from tools.benchmark.scenarios import stress
+from tools.benchmark.discovery import catalog, tick_scenario
+from tools.fixtures.structures import ARENA_FLOOR
 from tools.fixtures import pistons
 from tools.server.config import LOCAL
 
@@ -28,9 +29,9 @@ class PistonTests(unittest.TestCase):
                 pistons.PistonLayout(sticky_blocks=size)
 
     def test_pushes_and_returns_check_the_original_lane_order(self) -> None:
-        self.assertIn("pistons", stress.scenario_names())
+        self.assertIn("pistons", catalog())
         pack = self.root / "takt_stress"
-        stress.create_stress_pack(pack, "pistons")
+        tick_scenario("pistons").write_pack(pack)
         functions = {
             path.stem: path.read_text(encoding="utf-8")
             for path in (pack / "data/takt_stress/function").glob("*.mcfunction")
@@ -43,7 +44,7 @@ class PistonTests(unittest.TestCase):
         self.assertIn("schedule function takt_stress:returned 6t", functions["pull"])
         self.assertIn("function takt_stress:home", functions["returned"])
         self.assertIn("function takt_stress:home", functions["counts"])
-        y = stress.ARENA_FLOOR + 1
+        y = ARENA_FLOOR + 1
         cargo = r"(\d+) minecraft:(\w+_concrete)"
         initial = re.findall(f"setblock 4 {y} " + cargo, functions["build"])
         self.assertEqual([int(z) for z, _ in initial], list(range(16)))
@@ -62,12 +63,12 @@ class PistonTests(unittest.TestCase):
 
     def test_farm_checks_each_sticky_block_and_the_colored_tip(self) -> None:
         pack = self.root / "takt_stress"
-        stress.create_stress_pack(pack, "piston-farm")
+        tick_scenario("piston-farm").write_pack(pack)
         functions = pack / "data/takt_stress/function"
         build = (functions / "build.mcfunction").read_text(encoding="utf-8")
         pull = (functions / "pull.mcfunction").read_text(encoding="utf-8")
         home = (functions / "home.mcfunction").read_text(encoding="utf-8")
-        y = stress.ARENA_FLOOR + 1
+        y = ARENA_FLOOR + 1
         for z, color in enumerate(pistons.COLORS):
             sticky = "honey_block" if z % 2 else "slime_block"
             for x in range(4, 15):
@@ -80,7 +81,7 @@ class PistonTests(unittest.TestCase):
 
     def test_only_the_farm_requests_timing_and_both_reject_explosions(self) -> None:
         for name, probes in (("pistons", ()), ("piston-farm", ("piston-movement",))):
-            scenario = stress.catalog()[name]()
+            scenario = tick_scenario(name)
             self.assertEqual(scenario.probes, probes)
             with self.assertRaisesRegex(ValueError, "explosions"):
                 scenario.validate(Snapshot(2400, sample(1920), explosions=1))
@@ -94,7 +95,7 @@ class PistonTests(unittest.TestCase):
             "delta": {**sample(1920), "piston_home": 0},
         }
         path.write_text(json.dumps(counts), encoding="utf-8")
-        work = read_actions(path, stress.stress_metrics("pistons"), stress=True)
+        work = read_actions(path, tick_scenario("pistons").metrics, stress=True)
         self.assertEqual(
             work,
             {
@@ -114,20 +115,15 @@ class PistonTests(unittest.TestCase):
                     self.subTest(boundary=boundary, key=key),
                     self.assertRaises(ValueError),
                 ):
-                    stress.validate_stress_counts(
-                        "pistons", counts[0], counts[1], counts[2], 2400, 7200, True
+                    tick_scenario("pistons").validate(
+                        Snapshot((0, 7200, 9600)[boundary], counts[boundary])
                     )
 
     def test_requires_complete_cycles_and_sprint(self) -> None:
         for args in ((7200, 2400, False), (7199, 2400, True), (7200, 2401, True)):
             with self.assertRaises(ValueError):
                 warmup, ticks, sprint = args
-                stress.validate_stress_counts(
-                    "pistons",
-                    sample(0),
-                    sample(5760),
-                    sample(7680),
-                    ticks,
-                    warmup,
-                    sprint,
-                )
+                case = tick_scenario("pistons")
+                case.validate_mode(sprint)
+                case.validate(Snapshot(warmup, sample(5760)))
+                case.validate(Snapshot(warmup + ticks, sample(7680)))

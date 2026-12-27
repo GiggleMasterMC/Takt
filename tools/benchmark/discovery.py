@@ -1,6 +1,7 @@
 """Resolve public benchmark modules to CLI names before starting a server"""
 
 from collections.abc import Collection
+from functools import cache
 from importlib import import_module
 from inspect import isabstract, signature
 from pathlib import Path
@@ -10,16 +11,22 @@ from types import ModuleType
 from tools import scenarios
 from tools.benchmark.metrics import validate_metrics
 from tools.benchmark.probes import validate_ids
-from tools.benchmark.scenario import Scenario, TickMode
+from tools.benchmark.scenario import (
+    Definition,
+    Scenario,
+    Generation,
+    PacedScan,
+    TickMode,
+)
 
 
-def scenario_type(module: ModuleType) -> type[Scenario]:
+def scenario_type(module: ModuleType) -> type[Definition]:
     classes = {
         value
         for value in vars(module).values()
         if isinstance(value, type)
         and value.__module__ == module.__name__
-        and issubclass(value, Scenario)
+        and issubclass(value, (Scenario, Generation, PacedScan))
         and not isabstract(value)
     }
     if len(classes) != 1:
@@ -45,8 +52,8 @@ def scenario_type(module: ModuleType) -> type[Scenario]:
 
 def discover(
     package: ModuleType = scenarios, *, reserved: Collection[str] = ()
-) -> dict[str, type[Scenario]]:
-    found: dict[str, type[Scenario]] = {}
+) -> dict[str, type[Definition]]:
+    found: dict[str, type[Definition]] = {}
     root = Path(package.__path__[0])
     for path in sorted(root.glob("*.py")):
         if path.name.startswith("_"):
@@ -64,3 +71,15 @@ def discover(
             raise ValueError(f"Cannot import scenario {path.name}: {error}") from error
         found[name] = scenario_type(module)
     return found
+
+
+@cache
+def catalog() -> dict[str, type[Definition]]:
+    return discover()
+
+
+def tick_scenario(name: str) -> Scenario:
+    cls = catalog()[name]
+    if not issubclass(cls, Scenario):
+        raise ValueError(f"{name} needs a dedicated runner")
+    return cls()

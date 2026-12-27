@@ -82,33 +82,25 @@ class HopperBank:
             ]
         )
 
-    def validate(
+    def validate(self, sample: Mapping[str, int]) -> None:
+        expected = self.expected_counts()
+        if any(sample.get(key) != value for key, value in expected.items()):
+            raise ValueError(f"Hopper lane count or total stock changed: {sample}")
+        if "hopper_transferred" not in sample or "hopper_receivers" not in sample:
+            raise ValueError(f"Missing hopper transfer counts: {sample}")
+        if self.locked and (sample["hopper_transferred"] or sample["hopper_receivers"]):
+            raise ValueError(f"Locked hopper lanes transferred items: {sample}")
+
+    def validate_transfer(
         self,
-        initial: Mapping[str, int],
         before: Mapping[str, int],
         after: Mapping[str, int],
         measured_ticks: int,
     ) -> None:
-        observations = (initial, before, after)
-        expected = self.expected_counts()
-        for sample in observations:
-            if any(sample.get(key) != value for key, value in expected.items()):
-                raise ValueError(f"Hopper lane count or total stock changed: {sample}")
-            if "hopper_transferred" not in sample or "hopper_receivers" not in sample:
-                raise ValueError(f"Missing hopper transfer counts: {sample}")
-        if self.locked:
-            if any(
-                sample["hopper_transferred"] or sample["hopper_receivers"]
-                for sample in observations
-            ):
-                raise ValueError(
-                    f"Locked hopper lanes transferred items: {observations}"
-                )
+        if self.locked or measured_ticks < MIN_TRANSFER_TICKS:
             return
-        if measured_ticks >= MIN_TRANSFER_TICKS and (
-            after["hopper_transferred"] <= before["hopper_transferred"]
-            or after["hopper_receivers"] != len(CELLS)
-        ):
+        stalled = after["hopper_transferred"] <= before["hopper_transferred"]
+        if stalled or after["hopper_receivers"] != len(CELLS):
             raise ValueError(
-                f"Some active hopper lanes did not transfer items: {observations}"
+                f"Some active hopper lanes did not transfer items: {before} -> {after}"
             )

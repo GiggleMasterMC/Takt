@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from time import monotonic, monotonic_ns, sleep
 
 from tools.analysis import report as results
-from tools.benchmark.metrics import Metric, Role, Source, describe
+from tools.benchmark.metrics import describe, validate_counts
 from tools.benchmark import replay
 from tools.benchmark.inputs import (
     FrozenInputs,
@@ -21,22 +21,9 @@ from tools.benchmark.inputs import (
 from tools.benchmark.platform import configure_mods, pinned_process
 from tools.benchmark.schedule import Comparison, WARMUP_TICKS, MEASUREMENT_TICKS, orders
 from tools.benchmark.probes import check_probes
-from tools.benchmark.scenario import Scenario, Snapshot
-from tools.benchmark.scenarios.stress import (
-    BRIDGE_PLAYER,
-    catalog,
-    requires_sprint,
-    scenario_names,
-    validate_mode,
-    create_stress_pack,
-    has_bridge,
-    wanted_counts,
-    stress_metrics,
-    validate_stress_counts,
-)
-from tools.benchmark.scenarios.workload import PLAYERS, STATS, create_pack
+from tools.benchmark.scenario import Generation, Scenario, Snapshot, TickMode, Region
+from tools.benchmark.discovery import catalog
 from tools.environment import Environment
-from tools.fixtures.players import check_players
 from tools.matrix import Matrix, local_path
 from tools.server import Console, Fixture, Server, ServerConfig
 from tools.server.config import LOCAL
@@ -60,17 +47,6 @@ class Launch:
     java: Path
     cpus: tuple[int, ...]
     fixture: Path
-    scenario: str | None = None
-    movement_queue: bool = False
-
-    @property
-    def definition(self) -> type[Scenario] | None:
-        return catalog().get(self.scenario) if self.scenario else None
-
-    @property
-    def probes(self) -> tuple[str, ...]:
-        selected = self.definition.probes if self.definition else ()
-        return selected + (("movement-queue",) if self.movement_queue else ())
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -86,7 +62,9 @@ class Benchmark(Launch):
     environment: Environment
     probe: Path | None
     sprint: bool
-    workload: str = "stress"
+    scenario: str
+    movement_queue: bool = False
+    load: int | None = None
     spark: bool = False
     jfr: bool = False
     keep_server: bool = False
@@ -95,9 +73,34 @@ class Benchmark(Launch):
     radius: int = 192
     feature: str | None = None
 
+    @property
+    def definition(self) -> type[Scenario] | type[Generation]:
+        cls = catalog().get(self.scenario)
+        if cls is None or not issubclass(cls, (Scenario, Generation)):
+            raise ValueError(f"Unknown benchmark {self.scenario}")
+        return cls
+
+    @property
+    def workload(self) -> str:
+        cls = self.definition
+        if issubclass(cls, Generation):
+            return "worldgen"
+        return "mixed" if cls.prepared else "stress"
+
+    @property
+    def probes(self) -> tuple[str, ...]:
+        return self.definition.probes + (
+            ("movement-queue",) if self.movement_queue else ()
+        )
+
+    def case(self) -> Scenario:
+        cls = self.definition
+        if not issubclass(cls, Scenario):
+            raise ValueError("Expected a tick workload")
+        return cls() if self.load is None else cls.with_load(self.load)
+
     def validate(self) -> None:
-        if self.workload not in ("stress", "mixed", "worldgen"):
-            raise ValueError("Unknown workload")
+        self.definition.validate_mode(self.sprint)
         if self.workload == "worldgen":
             if self.probe or self.sprint or self.movement_queue:
                 raise ValueError(
@@ -109,12 +112,8 @@ class Benchmark(Launch):
                 raise ValueError("Expected a dimension ID and positive radius")
         elif not self.probe:
             raise ValueError("A tick comparison needs the benchmark probe")
-        if self.workload == "stress" and self.scenario not in scenario_names():
-            raise ValueError(f"Unknown stress scenario {self.scenario}")
-        if self.scenario and self.workload != "stress":
-            raise ValueError("Only stress runs use scenarios")
-        if self.scenario:
-            validate_mode(self.scenario, self.sprint)
+        if self.load is not None:
+            self.case()
         if self.output.resolve().is_relative_to(
             self.fixture.resolve()
         ) or self.fixture.resolve().is_relative_to(self.output.resolve()):
@@ -123,18 +122,16 @@ class Benchmark(Launch):
             check_probes(
                 self.probe,
                 self.probes,
-                (self.definition.parity,)
-                if self.definition and self.definition.parity
-                else (),
+                (self.definition.parity,) if self.definition.parity else (),
             )
         local_path(self.output)
 
 
 def benchmark_config(args: Launch) -> ServerConfig:
     options: list[str] = list(JVM)
-    if args.probes:
+    if isinstance(args, Benchmark) and args.probes:
         options.append(f"-Dtaktbench.probes={','.join(args.probes)}")
-    if "movement-queue" in args.probes:
+    if isinstance(args, Benchmark) and "movement-queue" in args.probes:
         options.append("--add-opens=java.base/java.util=ALL-UNNAMED")
     return ServerConfig(
         java=args.java,
@@ -185,6 +182,8 @@ def prepare(args: Preparation) -> None:
 
 
 def prepare_world(args: Preparation, instance: Server) -> None:
+    from tools.scenarios.mixed import Mixed
+
     fixture = instance.directory
     installed = installed_mods(fixture / "mods")
     for mod, jar in installed.items():
@@ -196,7 +195,7 @@ def prepare_world(args: Preparation, instance: Server) -> None:
             (fixture / "mods" / jar.name).unlink()
     if args.datapacks:
         shutil.copytree(args.datapacks, fixture / WORLD / "datapacks")
-    create_pack(fixture / WORLD)
+    Mixed().write_pack(fixture / WORLD / "datapacks" / Mixed.namespace)
 
     console = start_benchmark(args, instance)
     console.send("execute in minecraft:overworld run function takt_bench:load_sites")
@@ -239,12 +238,6 @@ def wait_for_sites(console: Console, namespace: str, message: str) -> None:
     raise TimeoutError(f"Benchmark regions failed to load. See {console.log}")
 
 
-def spawn_workload(console: Console) -> None:
-    console.send("execute in minecraft:overworld run function takt_bench:spawn")
-    check_players(console, PLAYERS)
-    console.send("execute in minecraft:overworld run function takt_bench:start")
-
-
 def read_counts(console: Console, namespace: str, storage: str) -> dict[str, int]:
     console.send(f"execute in minecraft:overworld run function {namespace}:counts")
     response = console.query(
@@ -256,20 +249,8 @@ def read_counts(console: Console, namespace: str, storage: str) -> dict[str, int
     }
 
 
-def work_counts(console: Console) -> dict[str, int]:
-    counts = read_counts(console, "takt_bench", "workload")
-    return {
-        f"{name}_{label}": counts.get(f"{name}_{label}", 0)
-        for (name, _), label in STATS.items()
-    }
-
-
-def stress_counts(console: Console) -> dict[str, int]:
-    return read_counts(console, "takt_stress", "work")
-
-
 def spawn_stress(
-    console: Console, scenario: str, *, freeze_flow: bool = False
+    console: Console, case: Scenario, *, freeze_flow: bool
 ) -> dict[str, int]:
     console.send("execute in minecraft:overworld run function takt_stress:load")
     wait_for_sites(console, "takt_stress", "TAKT_STRESS_LOADED")
@@ -285,33 +266,8 @@ def spawn_stress(
         r"TAKT_STRESS_SPAWNED",
         60,
     )
-    if scenario == "moving-drops":
-        console.send(
-            "execute in minecraft:overworld run function takt_stress:flow/start"
-        )
-    if has_bridge(scenario):
-        console.query(
-            "execute in minecraft:overworld run function takt_stress:bridge/player",
-            rf"\b{BRIDGE_PLAYER.name} joined the game",
-            60,
-        )
-        console.query(
-            "execute in minecraft:overworld run function takt_stress:bridge/start",
-            r"TAKT_STRESS_BRIDGE_STARTED",
-        )
-    if definition := catalog().get(scenario):
-        case = definition()
-        case.start(console)
-        initial = stress_counts(console)
-        case.validate(Snapshot(0, initial))
-        return initial
-    initial = stress_counts(console)
-    expected = wanted_counts(scenario)
-    if any(initial.get(key) != count for key, count in expected.items()):
-        raise AssertionError(
-            f"Stress setup expected {expected}, got {initial}. See {console.log}"
-        )
-    return initial
+    case.start(console)
+    return read_counts(console, case.namespace, case.storage)
 
 
 def probe_ticks(console: Console, ticks: int, sprint: bool) -> int:
@@ -373,54 +329,39 @@ def stop_profiles(args: Benchmark, directory: Path, console: Console) -> None:
 
 
 def execute_workload(args: Benchmark, directory: Path, console: Console) -> None:
-    initial: dict[str, int] | None = None
-    freeze_flow = (
-        args.scenario == "moving-drops" or requires_sprint(args.scenario)
-    ) and args.sprint
-    if args.scenario:
-        initial = spawn_stress(console, args.scenario, freeze_flow=freeze_flow)
-        sample = stress_counts
+    case = args.case()
+    if case.prepared:
+        case.start(console)
+        initial = None
     else:
-        spawn_workload(console)
-        sample = work_counts
+        freeze = args.sprint and (case.freeze_on_sprint or case.mode is TickMode.SPRINT)
+        initial = spawn_stress(console, case, freeze_flow=freeze)
+        validate_counts(case.metrics, initial)
+        case.validate(Snapshot(0, initial))
     warm_blasts = probe_ticks(console, WARMUP_TICKS, args.sprint)
     if "movement-queue" in args.probes:
         (directory / "taktbench-ticks.csv").rename(
             directory / "taktbench-warmup-ticks.csv"
         )
     start_profiles(args, directory, console)
-    before = sample(console)
-    case = args.definition() if args.definition else None
+    before = read_counts(console, case.namespace, case.storage)
     warmup = Snapshot(WARMUP_TICKS, before, warm_blasts, WARMUP_TICKS)
-    if case:
-        case.validate(warmup)
+    validate_counts(case.metrics, before, initial)
+    case.validate(warmup)
     blasts = probe_ticks(console, MEASUREMENT_TICKS, args.sprint)
-    after = sample(console)
+    after = read_counts(console, case.namespace, case.storage)
     measurement = Snapshot(
         WARMUP_TICKS + MEASUREMENT_TICKS, after, blasts, MEASUREMENT_TICKS
     )
-    if case:
-        case.validate(measurement)
-    if before.keys() != after.keys():
-        raise AssertionError(
-            f"Work counters changed from {before} to {after}. See {console.log}"
-        )
+    validate_counts(case.metrics, after, before)
+    case.validate(measurement)
     counts = {key: after[key] - before[key] for key in before}
     observations = {"before": before, "after": after, "delta": counts}
     if initial is not None:
         observations["initial"] = initial
     stop_profiles(args, directory, console)
-    if args.scenario and initial is not None and case is None:
-        validate_stress_counts(
-            args.scenario,
-            initial,
-            before,
-            after,
-            MEASUREMENT_TICKS,
-            WARMUP_TICKS,
-            args.sprint,
-        )
-    if case and case.bursts:
+    case.validate_run(Snapshot(0, initial or {}), warmup, measurement, args.sprint)
+    if case.bursts:
         observations["explosions"] = case.measure_bursts(
             console,
             directory,
@@ -436,22 +377,16 @@ def execute_workload(args: Benchmark, directory: Path, console: Console) -> None
 
 
 def measure_worldgen(args: Benchmark, directory: Path, console: Console) -> None:
-    # Each worker gets the same copied world and a target far from the mixed workload
-    x, z = args.center
-    console.query(f"chunky world {args.dimension}", r"World changed")
-    console.query("chunky shape circle", r"Shape changed")
-    console.query(f"chunky center {x} {z}", r"Center changed")
-    console.query(f"chunky radius {args.radius}", r"Radius changed")
+    definition = args.definition
+    assert issubclass(definition, Generation)
+    case = definition()
+    region = Region(args.dimension, args.center, args.radius)
+    case.setup(console, region)
     sleep(WARMUP_TICKS / 20)
     start_profiles(args, directory, console)
     start = monotonic_ns()
-    console.query("chunky start", r"Task started", 20)
-    event = console.expect(
-        rf"Task finished for {re.escape(args.dimension)}\. Processed: ([\d,._ ]+) chunks",
-        900,
-    )
+    chunks = case.generate(console, region)
     elapsed = monotonic_ns() - start
-    chunks = int(re.sub(r"\D", "", event[1]))
     stop_profiles(args, directory, console)
     write_json(
         directory / "taktbench-worldgen.json",
@@ -504,9 +439,11 @@ def run(args: Benchmark, *additional: Benchmark) -> None:
     jobs = (args, *additional)
     for job in jobs:
         job.validate()
-        if job != replace(args, output=job.output, environment=job.environment):
+        if job != replace(
+            args, output=job.output, environment=job.environment, load=job.load
+        ):
             raise ValueError(
-                "Only the mod environment and output can vary within a matrix"
+                "Only the load, mod environment and output can vary within a matrix"
             )
         if job.output.exists():
             raise FileExistsError(f"Result already exists: {job.output}")
@@ -516,17 +453,25 @@ def run(args: Benchmark, *additional: Benchmark) -> None:
     variants = args.comparison.resolve()
     LOCAL.mkdir(exist_ok=True)
     with TemporaryDirectory(dir=LOCAL, prefix="inputs-") as tmp:
-        frozen: list[FrozenInputs] = []
-        for index, job in enumerate(jobs):
-            selected = matrix.resolve(job.environment, probe=job.probe)
-            target = Path(tmp) / str(index)
-            target.mkdir()
-            frozen.append(FrozenInputs.freeze(target, variants, selected))
-        stress_pack = Path(tmp) / "takt_stress"
-        if args.scenario:
-            create_stress_pack(stress_pack, args.scenario)
-        for job, inputs in zip(jobs, frozen, strict=True):
-            run_environment(job, matrix, metadata, inputs, stress_pack)
+        frozen: dict[Environment, FrozenInputs] = {}
+        packs: dict[int | None, Path] = {}
+        for job in jobs:
+            if job.environment not in frozen:
+                selected = matrix.resolve(job.environment, probe=job.probe)
+                target = Path(tmp) / str(len(frozen))
+                target.mkdir()
+                frozen[job.environment] = FrozenInputs.freeze(
+                    target, variants, selected
+                )
+            if job.load not in packs:
+                pack = Path(tmp) / f"pack-{len(packs)}"
+                if job.workload == "stress":
+                    job.case().write_pack(pack)
+                packs[job.load] = pack
+        for job in jobs:
+            run_environment(
+                job, matrix, metadata, frozen[job.environment], packs[job.load]
+            )
 
 
 def run_environment(
@@ -540,16 +485,7 @@ def run_environment(
     output = args.output.resolve()
     output.mkdir(parents=True)
     baseline, candidate = inputs.variants
-    metrics: tuple[Metric, ...]
-    if args.scenario:
-        metrics = stress_metrics(args.scenario)
-    elif args.workload == "mixed":
-        metrics = tuple(
-            Metric(f"{name}_{label}", "actions", Role.WORK, Source.DELTA)
-            for (name, _), label in STATS.items()
-        )
-    else:
-        metrics = results.WORLDGEN_METRICS
+    metrics = args.definition.metrics
     manifest: dict[str, object] = {
         "fixture": metadata,
         "metrics": describe(metrics),
@@ -576,10 +512,18 @@ def run_environment(
     }
     if args.workload != "worldgen":
         manifest.update(warmupTicks=WARMUP_TICKS, measureTicks=MEASUREMENT_TICKS)
-    bursts = args.definition.bursts if args.definition else ()
-    parity = args.definition.parity if args.definition else None
+    bursts = args.definition.bursts
+    parity = args.definition.parity
     manifest.update(bursts=list(bursts), parity=parity)
-    if args.scenario:
+    if args.load is not None:
+        manifest["load"] = {args.case().parameter: args.load}
+    if args.workload == "worldgen":
+        manifest["region"] = {
+            "dimension": args.dimension,
+            "radius": args.radius,
+            "center": list(args.center),
+        }
+    if args.workload == "stress":
         manifest.update(
             scenario=args.scenario, stressPackSha256=world_digest(stress_pack)
         )
@@ -627,7 +571,7 @@ def run_environment(
                     ) != expected:
                         raise ValueError(f"Fixture settings changed: {name}")
                 inputs.install(directory, variant)
-                if args.scenario:
+                if args.workload == "stress":
                     pack = directory / WORLD / "datapacks/takt_stress"
                     shutil.copytree(stress_pack, pack)
                     if world_digest(pack) != manifest["stressPackSha256"]:

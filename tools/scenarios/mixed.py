@@ -2,11 +2,13 @@
 
 # pyright: strict
 
-from pathlib import Path
+from tools.server import Console
+from tools.benchmark.metrics import Metric, Role, Source
+from tools.benchmark.scenario import Scenario, Snapshot, TickMode
 
 from tools.fixtures.datapack import Datapack
 from tools.fixtures.entities import grazing_animals
-from tools.fixtures.players import CarpetPlayer
+from tools.fixtures.players import CarpetPlayer, check_players
 from tools.fixtures.structures import Region
 
 
@@ -30,10 +32,40 @@ STATS: dict[tuple[str, str], str] = {
 }
 
 
-def create_pack(world: Path) -> None:
-    pack = Datapack(
-        world / "datapacks/takt_bench", "takt_bench", "Takt Carpet benchmark"
+class Mixed(Scenario):
+    description = "Five Carpet players walking, fighting, farming and building"
+    mode = TickMode.FLEXIBLE
+    requires = ("carpet",)
+    prepared = True
+    namespace = "takt_bench"
+    storage = "workload"
+    pack_description = "Takt Carpet benchmark"
+    metrics = tuple(
+        Metric(f"{name}_{label}", "actions", Role.WORK, Source.DELTA)
+        for (name, _), label in STATS.items()
     )
+
+    def build(self, pack: Datapack) -> None:
+        build_sites(pack)
+
+    def start(self, console: Console) -> None:
+        console.send("execute in minecraft:overworld run function takt_bench:spawn")
+        check_players(console, PLAYERS)
+        console.send("execute in minecraft:overworld run function takt_bench:start")
+
+    def validate(self, sample: Snapshot) -> None:
+        if sample.explosions:
+            raise ValueError("Unexpected explosions during mixed workload")
+
+    def validate_run(
+        self, initial: Snapshot, before: Snapshot, after: Snapshot, sprint: bool
+    ) -> None:
+        for name, value in after.counts.items():
+            if value <= before.counts[name]:
+                raise ValueError(f"Workload action stalled: {name}")
+
+
+def build_sites(pack: Datapack) -> None:
     function = pack.function
 
     sites = [

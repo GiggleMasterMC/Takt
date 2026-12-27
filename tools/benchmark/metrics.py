@@ -1,5 +1,6 @@
 """Metric descriptions shared by benchmark definitions and offline reports"""
 
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from enum import StrEnum
 import re
@@ -81,3 +82,27 @@ def parse_metrics(raw: object) -> tuple[Metric, ...]:
     metrics = tuple(result)
     validate_metrics(metrics)
     return metrics
+
+
+def validate_counts(
+    metrics: tuple[Metric, ...],
+    counts: Mapping[str, int],
+    previous: Mapping[str, int] | None = None,
+) -> None:
+    expected = {metric.name for metric in metrics if metric.source is not Source.PROBE}
+    if set(counts) != expected:
+        raise ValueError(
+            f"Work counters missing or unexpected: {sorted(counts.keys() ^ expected)}"
+        )
+    for metric in metrics:
+        if metric.source is Source.PROBE:
+            continue
+        key = metric.name
+        if type(counts[key]) is not int or counts[key] < 0:
+            raise ValueError(f"Invalid work counter {key}: {counts[key]!r}")
+        if (
+            metric.source is Source.DELTA
+            and previous is not None
+            and counts[key] < previous[key]
+        ):
+            raise ValueError(f"Counter {key} went backwards")

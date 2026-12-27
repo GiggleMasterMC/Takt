@@ -1,13 +1,20 @@
 """Verify fixed-order generation and the trigger's position in the tick window"""
 
 from pathlib import Path
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from time import monotonic
 import unittest
 from unittest.mock import Mock
 
-from tools.benchmark.scenarios import vertical
+from tools.analysis.vertical import report, summarize, validate_scans
+from tools.benchmark.discovery import scenario_type
+from tools.benchmark.inputs import digest, write_json
+from tools.benchmark.metrics import describe
+from tools.benchmark.scenario import TickMode
 from tools.benchmark.schedule import MEASUREMENT_TICKS, WARMUP_TICKS
+from tools.scenarios import vertical
 from tools.server import Console
 from tools.server.config import LOCAL
 
@@ -40,8 +47,10 @@ class VerticalTests(unittest.TestCase):
         self.root = Path(self.enterContext(TemporaryDirectory(dir=LOCAL)))
 
     def test_scans_run_once_inside_the_measured_interval(self) -> None:
+        self.assertIs(scenario_type(vertical), vertical.Vertical)
+        self.assertIs(vertical.Vertical.mode, TickMode.PACED_SCAN)
         probe = Probe(self.root)
-        vertical.measure(probe, self.root, rate=vertical.SCAN_TPS)
+        vertical.measure(probe, self.root, rate=vertical.Vertical.rate)
         self.assertEqual(
             probe.commands,
             [
@@ -71,7 +80,7 @@ class VerticalTests(unittest.TestCase):
         self.assertNotIn(vertical.TRIGGER, probe.commands)
 
     def test_incomplete_or_reordered_report_is_rejected(self) -> None:
-        vertical.write_json(
+        write_json(
             self.root / "manifest.json",
             {
                 "schedule": ["current", "setY", "setY", "current"],
@@ -80,35 +89,115 @@ class VerticalTests(unittest.TestCase):
             },
         )
         with self.assertRaisesRegex(ValueError, "Incomplete"):
-            vertical.report(self.root)
-        vertical.write_json(
+            report(self.root)
+        write_json(
             self.root / "vertical.json", [{"run": "2-setY"}, {"run": "1-current"}]
         )
         with self.assertRaisesRegex(ValueError, "reordered"):
-            vertical.report(self.root)
+            report(self.root)
 
-    def test_worker_time_requires_identical_order_rng_and_blocks(self) -> None:
-        reference = self.root / "reference"
-        reference.mkdir()
+    def scans(self, directory: Path) -> dict[str, str]:
         ordered = ["18 -1 1565912 9667 123 6673506 456"]
         ordered.extend(f"{i} 0 0 0 0 0 0" for i in range(71))
         states = [f"{i} 0 789" for i in range(44)]
-        for directory in (reference, self.root):
-            (directory / "ordered.txt").write_text("\n".join(ordered))
-            (directory / "states.txt").write_text("\n".join(states))
-        counts = self.root / "counts.txt"
-        counts.write_text("1565912 0 0 0 9667 567\n")
-        self.assertEqual(vertical.validate_scans(self.root, reference), 567)
+        (directory / "ordered.txt").write_text("\n".join(ordered))
+        (directory / "states.txt").write_text("\n".join(states))
+        (directory / "counts.txt").write_text("1565912 0 0 0 9667 567\n")
+        return {
+            name: digest(directory / name) for name in ("ordered.txt", "states.txt")
+        }
+
+    def test_worker_time_requires_identical_order_rng_and_blocks(self) -> None:
+        reference = self.scans(self.root)
+        ordered = (self.root / "ordered.txt").read_text()
+        states = (self.root / "states.txt").read_text()
+        self.assertEqual(validate_scans(self.root, reference)["workerMs"], 567 / 1e6)
         for name, changed in (
-            ("ordered.txt", "\n".join(reversed(ordered))),
-            ("ordered.txt", "\n".join(ordered).replace("456", "457")),
-            ("states.txt", "\n".join(states).replace("789", "790")),
+            ("ordered.txt", "\n".join(reversed(ordered.splitlines()))),
+            ("ordered.txt", ordered.replace("123", "124")),
+            ("ordered.txt", ordered.replace("456", "457")),
+            ("states.txt", states.replace("789", "790")),
         ):
             file = self.root / name
+            original = file.read_bytes()
             file.write_text(changed)
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, name):
-                vertical.validate_scans(self.root, reference)
-            file.write_bytes((reference / name).read_bytes())
-        counts.write_text("1565911 0 0 0 9667 567\n")
-        with self.assertRaisesRegex(ValueError, "counters"):
-            vertical.validate_scans(self.root, reference)
+                validate_scans(self.root, reference)
+            file.write_bytes(original)
+        for line in ("1565911 0 0 0 9667 567", "1565912 0 0 0 9667 -1", "1565912"):
+            (self.root / "counts.txt").write_text(line)
+            with (
+                self.subTest(line=line),
+                self.assertRaisesRegex(ValueError, "counters"),
+            ):
+                validate_scans(self.root, reference)
+
+    def test_saved_report_rechecks_raw_data_without_importing_scenarios(self) -> None:
+        schedule = ["current", "setY", "setY", "current"]
+        rows: list[dict[str, object]] = []
+        reference = self.scans(self.root)
+        write_json(
+            self.root / "manifest.json",
+            {
+                "schedule": schedule,
+                "warmupTicks": WARMUP_TICKS,
+                "measureTicks": MEASUREMENT_TICKS,
+                "targetTps": 20,
+                "inputs": reference,
+                "metrics": describe(vertical.Vertical.metrics),
+            },
+        )
+        for index, variant in enumerate(schedule, 1):
+            run = self.root / f"{index}-{variant}"
+            run.mkdir()
+            self.scans(run)
+            for prefix, start, ticks in (
+                ("taktbench-warmup", 0, WARMUP_TICKS),
+                ("taktbench", WARMUP_TICKS, MEASUREMENT_TICKS),
+            ):
+                write_json(
+                    run / f"{prefix}-metrics.json",
+                    {
+                        "ticks": ticks,
+                        "startEpochMillis": start,
+                        "endEpochMillis": start + ticks,
+                        "wallNanos": ticks * 1_000_000,
+                        "processCpuNanos": 1,
+                        "serverAllocatedBytes": 1,
+                        "processAllocatedBytes": 1,
+                        "gcCollections": 0,
+                        "gcMillis": 0,
+                        "serverCpuNanos": 1,
+                    },
+                )
+                (run / f"{prefix}-ticks.csv").write_text(
+                    "tick,nanos,startEpochNanos\n"
+                    + "".join(
+                        f"{i},{index},{i * 1_000_000}\n"
+                        for i in range(start, start + ticks)
+                    )
+                )
+            rows.append(summarize(run, reference))
+        write_json(self.root / "vertical.json", rows)
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import sys; from tools.__main__ import main; "
+                "assert main(['report', sys.argv[1]]) == 0; "
+                "assert not any(m.startswith(('tools.scenarios', 'tools.benchmark.scenarios')) for m in sys.modules)",
+                self.root,
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("4-current", result.stdout)
+        self.assertIn("9667 placements", result.stdout)
+        rows[3]["wallMs"] = 0
+        write_json(self.root / "vertical.json", rows)
+        with self.assertRaisesRegex(ValueError, "metrics"):
+            report(self.root)
+        (self.root / "4-current/states.txt").write_text("changed")
+        with self.assertRaisesRegex(ValueError, "states.txt"):
+            report(self.root)

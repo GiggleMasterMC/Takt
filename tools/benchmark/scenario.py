@@ -15,6 +15,9 @@ from tools.server import Console
 class TickMode(Enum):
     SPRINT = "sprint"
     NORMAL = "normal"
+    FLEXIBLE = "flexible"
+    PACED_SCAN = "paced-scan"
+    COMPLETION = "completion"
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,7 +30,7 @@ class Snapshot:
     interval_ticks: int = 0
 
 
-class Scenario(ABC):
+class Definition(ABC):
     description: ClassVar[str] = ""
     mode: ClassVar[TickMode] = TickMode.SPRINT
     feature: ClassVar[str | None] = None
@@ -36,6 +39,67 @@ class Scenario(ABC):
     parity: ClassVar[str | None] = None
     bursts: ClassVar[tuple[str, ...]] = ()
     metrics: ClassVar[tuple[Metric, ...]] = ()
+
+    @classmethod
+    def validate_mode(cls, sprint: bool) -> None:
+        if cls.mode is TickMode.FLEXIBLE:
+            return
+        if sprint != (cls.mode is TickMode.SPRINT):
+            mode = "sprint" if cls.mode is TickMode.SPRINT else "normal ticks"
+            raise ValueError(f"{cls.__name__} requires {mode}")
+
+
+class PacedScan(Definition):
+    mode = TickMode.PACED_SCAN
+    rate: ClassVar[int]
+
+    @classmethod
+    @abstractmethod
+    def run(
+        cls, fixture: Path, output: Path, java: Path, cpus: tuple[int, ...], rate: int
+    ) -> None:
+        """Run the fixed reference and candidate with the same tick pacing"""
+
+
+@dataclass(frozen=True, slots=True)
+class Region:
+    dimension: str
+    center: tuple[int, int]
+    radius: int
+
+
+class Generation(Definition):
+    mode = TickMode.COMPLETION
+
+    @abstractmethod
+    def setup(self, console: Console, region: Region) -> None:
+        """Configure the region before timing"""
+
+    @abstractmethod
+    def generate(self, console: Console, region: Region) -> int:
+        """Return the number of completed chunks"""
+
+
+class Scenario(Definition):
+    parameter: ClassVar[str | None] = None
+
+    @classmethod
+    def with_load(cls, value: int) -> "Scenario":
+        raise ValueError(f"{cls.__name__} has no load parameter")
+
+    prepared: ClassVar[bool] = False
+    freeze_on_sprint: ClassVar[bool] = False
+    namespace: ClassVar[str] = "takt_stress"
+    storage: ClassVar[str] = "work"
+    pack_description: ClassVar[str] = "Takt benchmark stress ground"
+
+    def write_pack(self, path: Path) -> None:
+        self.build(Datapack(path, self.namespace, self.pack_description))
+
+    def validate_run(
+        self, initial: Snapshot, before: Snapshot, after: Snapshot, sprint: bool
+    ) -> None:
+        """Check progress that depends on multiple boundaries"""
 
     @abstractmethod
     def build(self, pack: Datapack) -> None:

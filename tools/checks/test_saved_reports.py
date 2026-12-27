@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 from tools import scenarios
 from tools.analysis.report import as_object, read_json
 from tools.benchmark import runner
-from tools.benchmark.scenarios import stress
+from tools.benchmark.discovery import catalog
 from tools.checks import test_benchmark
 
 
@@ -49,7 +49,7 @@ class SavedReportTests(unittest.TestCase):
 
         module = case.root / "item_lane.py"
         module.write_text(SCENARIO, encoding="utf-8")
-        stress.catalog.cache_clear()
+        catalog.cache_clear()
         try:
             with (
                 patch.object(scenarios, "__path__", [str(case.root)]),
@@ -57,7 +57,7 @@ class SavedReportTests(unittest.TestCase):
             ):
                 runner.run(case.args)
         finally:
-            stress.catalog.cache_clear()
+            catalog.cache_clear()
             sys.modules.pop("tools.scenarios.item_lane", None)
             module.unlink()
         return case

@@ -74,6 +74,7 @@ class ScheduleTests(unittest.TestCase):
         plan = manifest()
         plan.update(
             workload="worldgen",
+            region={"dimension": "minecraft:the_nether", "radius": 8, "center": [0, 0]},
             probe=None,
             metrics=describe(WORLDGEN_METRICS),
             performanceColumns=list(WORLDGEN_COLUMNS),
@@ -95,7 +96,12 @@ class ScheduleTests(unittest.TestCase):
             )
             (run.path / filename).write_text(json.dumps(metrics), encoding="utf-8")
         self.assertIn("Per-variant medians", self.summary(0))
-        for key, value in (("center", [0, 1]), ("processedChunks", 101)):
+        for key, value in (
+            ("center", [0, 1]),
+            ("radius", 9),
+            ("dimension", "minecraft:overworld"),
+            ("processedChunks", 101),
+        ):
             with self.subTest(key=key):
                 (runs[1].path / filename).write_text(
                     json.dumps({**metrics, key: value}), encoding="utf-8"

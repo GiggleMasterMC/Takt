@@ -8,8 +8,14 @@ import sys
 from tools.analysis.cli import result_path
 from tools.analysis.report import report
 from tools.benchmark import replay, runner, schedule
-from tools.benchmark.scenarios import vertical
-from tools.benchmark.scenarios.stress import catalog, requires_sprint, scenario_names
+from tools.benchmark.discovery import catalog
+from tools.benchmark.scenario import (
+    Definition,
+    Generation,
+    Scenario,
+    PacedScan,
+    TickMode,
+)
 from tools.environment import ModSelection
 from tools.matrix import LIBS, Matrix, environments, fixture_path, local_path
 from tools.server.config import java_executable
@@ -50,12 +56,34 @@ def comparison(args: argparse.Namespace, feature: str | None) -> schedule.Compar
     return schedule.Comparison(baseline, current)
 
 
+def loads(definition: type[Definition], options: list[str]) -> tuple[int | None, ...]:
+    if not options:
+        return (None,)
+    if not issubclass(definition, Scenario) or not definition.parameter:
+        raise ValueError(f"{definition.__name__} does not accept a load parameter")
+    values: list[int] = []
+    for option in options:
+        key, _, raw = option.partition("=")
+        if key != definition.parameter or not raw.isdecimal():
+            raise ValueError(f"Expected --load {definition.parameter}=N")
+        value = int(raw)
+        if value in values:
+            raise ValueError(f"Duplicate load {option}")
+        values.append(value)
+    return tuple(values)
+
+
 def plan(args: argparse.Namespace, java: Path) -> list[runner.Benchmark]:
     fixture = fixture_path(args.fixture)
     matrix = Matrix.load(fixture)
-    scenario = "moving-drops" if args.scenario == "items" else args.scenario
-    definition = catalog().get(scenario)
-    workload = "stress" if scenario in scenario_names() else scenario
+    scenario = args.scenario
+    definition = catalog()[scenario]
+    generation = issubclass(definition, Generation)
+    parameters = loads(definition, args.load)
+    if not generation and any(
+        v is not None for v in (args.dimension, args.radius, args.center)
+    ):
+        raise ValueError("Region options require a generation workload")
     output = result_path(args.output or args.scenario)
     base = (
         ModSelection.pack()
@@ -63,21 +91,20 @@ def plan(args: argparse.Namespace, java: Path) -> list[runner.Benchmark]:
         else ModSelection.minimal("fabric-api", "carpet")
     )
     feature = args.feature
-    if definition:
-        if not (feature or args.no_feature or args.baseline or args.config):
-            feature = definition.feature
-        base = base.with_mods(*definition.requires)
-        print(f"{scenario}: {definition.description}")
+    if not (feature or args.no_feature or args.baseline or args.config):
+        feature = definition.feature
+    base = base.with_mods(*definition.requires)
+    print(f"{scenario}: {definition.description}")
     if args.spark:
         base = base.with_mods("spark")
-    if workload == "worldgen":
-        base = base.with_mods("chunky")
     choices = environments(
         base.with_mods(*args.include).without(*args.exclude), args.matrix
     )
     pair = comparison(args, feature)
-    probe = None if workload == "worldgen" else args.probe
-    sprint = args.sprint if args.sprint is not None else requires_sprint(scenario)
+    probe = None if generation else args.probe
+    sprint = (
+        args.sprint if args.sprint is not None else definition.mode is TickMode.SPRINT
+    )
     for resolved in pair.resolve():
         settings = " ".join(
             f"{change.id}={change.enabled}" for change in resolved.overrides
@@ -86,43 +113,46 @@ def plan(args: argparse.Namespace, java: Path) -> list[runner.Benchmark]:
     jobs: list[runner.Benchmark] = []
     for env in choices:
         mods = matrix.resolve(env, probe=probe)
-        if definition and (
-            missing := set(definition.requires).difference(mods.required)
-        ):
+        if missing := set(definition.requires).difference(mods.required):
             raise ValueError(f"{env.name} lacks required mods: {sorted(missing)}")
         job = runner.Benchmark(
             java=java,
             cpus=args.cpus,
             fixture=fixture,
             comparison=pair,
-            output=output / env.name if args.matrix else output,
+            output=output,
             environment=env,
             probe=probe,
-            scenario=scenario if workload == "stress" else None,
+            scenario=scenario,
             sprint=sprint,
-            workload=workload,
             spark=args.spark,
             jfr=args.jfr,
             keep_server=args.keep_server,
-            dimension=args.dimension,
-            center=tuple(args.center),
-            radius=args.radius,
+            dimension=args.dimension or "minecraft:the_nether",
+            center=(args.center[0], args.center[1]) if args.center else (4096, 4096),
+            radius=args.radius if args.radius is not None else 192,
             feature=feature,
             movement_queue=args.movement_queue,
         )
-        job.validate()
-        jobs.append(job)
-        print(
-            f"{fixture.name}/{scenario}  {env.name}  {len(mods.jars)} JARs  "
-            f"Lithium={'lithium' in mods.required}  VMP={'vmp' in mods.required}  {job.output}"
-        )
+        for load in parameters:
+            parts = [env.name] if args.matrix else []
+            if load is not None and issubclass(definition, Scenario):
+                parts.append(f"{definition.parameter}-{load}")
+            path = output / "_".join(parts) if parts else output
+            planned = replace(job, load=load, output=path)
+            planned.validate()
+            jobs.append(planned)
+            print(
+                f"{fixture.name}/{scenario}  {env.name}  {len(mods.jars)} JARs  "
+                f"Lithium={'lithium' in mods.required}  VMP={'vmp' in mods.required}  {planned.output}"
+            )
     order = " ".join(v.name for v in pair.schedule())
     timing = (
-        "Chunky completion"
-        if workload == "worldgen"
+        f"{schedule.WARMUP_TICKS / 20:g} s warm-up + Chunky completion, {jobs[0].dimension} center={jobs[0].center} radius={jobs[0].radius}"
+        if generation
         else f"{schedule.WARMUP_TICKS} + {schedule.MEASUREMENT_TICKS} ticks ({'sprint' if sprint else 'paced'})"
     )
-    if definition and definition.parity:
+    if definition.parity:
         print(
             f"Controlled {definition.parity.upper()} replay before timing: {2 * len(jobs)} separate JVMs"
         )
@@ -152,9 +182,7 @@ def execute(command: str, argv: list[str]) -> int:
         return 0
     parser.add_argument(
         "scenario",
-        choices=("all", *replay.EXPECTED)
-        if command == "replay"
-        else (*scenario_names(), "items", "mixed", "worldgen", "vertical"),
+        choices=("all", *replay.EXPECTED) if command == "replay" else tuple(catalog()),
     )
     parser.add_argument("--output")
     mode = parser.add_mutually_exclusive_group()
@@ -212,14 +240,20 @@ def execute(command: str, argv: list[str]) -> int:
         "movement-queue",
     ):
         parser.add_argument("--" + option, action="store_true")
-    parser.add_argument("--dimension", default="minecraft:the_nether")
-    parser.add_argument("--center", nargs=2, type=int, default=(4096, 4096))
-    parser.add_argument("--radius", type=int, default=192)
+    parser.add_argument("--dimension")
+    parser.add_argument("--center", nargs=2, type=int)
+    parser.add_argument("--radius", type=int)
+    parser.add_argument("--load", action="append", default=[], metavar="NAME=N")
     args = parser.parse_args(argv)
     java = args.java.resolve(strict=True) if args.java else java_executable()
-    if args.scenario == "vertical":
+    definition = catalog()[args.scenario]
+    if issubclass(definition, PacedScan):
         if any(
             (
+                args.load,
+                args.dimension,
+                args.center,
+                args.radius is not None,
                 args.feature,
                 args.no_feature,
                 args.baseline,
@@ -241,14 +275,13 @@ def execute(command: str, argv: list[str]) -> int:
                 "Vertical scans require the fixed reference pack, class pair and paced ticks"
             )
         fixture = fixture_path(args.fixture)
-        output = result_path(args.output or "vertical")
-        rate = 20 if args.sprint is False else vertical.SCAN_TPS
+        output = result_path(args.output or args.scenario)
+        rate = 20 if args.sprint is False else definition.rate
         print(
             f"{fixture}  current setY setY current  {rate} TPS  {schedule.WARMUP_TICKS} + {schedule.MEASUREMENT_TICKS} ticks  4 JVMs"
         )
         if not args.plan:
-            vertical.run(fixture, output, java, args.cpus, rate=rate)
-            vertical.report(output)
+            definition.run(fixture, output, java, args.cpus, rate=rate)
         return 0
     jobs = plan(args, java)
     if args.plan:
