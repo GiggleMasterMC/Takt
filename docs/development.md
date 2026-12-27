@@ -6,13 +6,21 @@ Use JDK 25 and Python 3.11 or newer. For performance changes, follow the [benchm
 
 ## Run the project checks
 
-Run this command from a Git checkout. CI runs the same check on Linux and Windows
+From the root of a Git checkout, create a local Python environment
 
 ```sh
-python scripts/check.py
+python -m venv .local/venv
 ```
 
-The script checks text files and links, runs the Python tests and builds Takt and both probes.
+Activate it with `source .local/venv/bin/activate` on Linux or `.\.local\venv\Scripts\Activate.ps1` in PowerShell.
+Install the test dependencies and run the same checks as CI on Linux and Windows
+
+```sh
+python -m pip install -r requirements-dev.txt
+python -B -m tools.checks
+```
+
+This checks text files and links, runs pytest on `tools/checks` and builds Takt and both probes.
 Gradle also runs GameTests and Spotless. Format Java with
 
 ```sh
@@ -22,7 +30,7 @@ Gradle also runs GameTests and Spotless. Format Java with
 On Windows, use `./gradlew.bat` in PowerShell or Command Prompt. Install `build/libs/takt-<version>.jar` on your server.
 Keep `takt-test-probe.jar` and `takt-benchmark-probe.jar` in `build/libs/` for local tests
 
-After changing Gradle tasks, run `python scripts/check_gradle.py` with the dependencies cached locally.
+After changing Gradle tasks, run `python -B -m tools.checks.gradle` with the dependencies cached locally.
 It adds, changes and removes declarations in a temporary project and compares clean and incremental output
 byte for byte. It also checks the integration flags and the published feature list
 
@@ -69,46 +77,49 @@ See [item transport](experiments/item-transport.md#sorter-checks) for the sorter
 uses a 64 by 64 block arena with 16 regions, 400 chickens and 64 water channels. Check each hopper's stack size,
 the flock count and whether any drops remain
 
-## Run a local server smoke test
+## Run local integration tests
 
-Set `JAVA_HOME` to JDK 25 or put it on `PATH`. Use an installed Fabric 26.3 server in `.local/fixtures/vanilla`
-with `libraries/`, `versions/26.3/server-26.3.jar` and `eula.txt`. Put Carpet, Fabric API, `takt-<version>.jar` and
-`takt-test-probe.jar` in its `mods/` directory
+Set `JAVA_HOME` to JDK 25 or put it on `PATH`. Use an installed Fabric 26.3 server in `.local/fixtures/modpack`
+with `libraries/`, `versions/26.3/server-26.3.jar`, `eula.txt` and a `mods/` directory containing Carpet and Fabric API.
+Use `--fixture vanilla` to select `.local/fixtures/vanilla` with the same layout
+
+The tests use the current Takt JAR and `takt-test-probe.jar` from `build/libs/`. Build them with
+`./gradlew jar testProbeJar` after source changes. Pass `--build path/to/takt.jar` to test another Takt build
 
 ```sh
-python -B -m tools.tests .local/fixtures/vanilla --all
-python -B -m tools.tests .local/fixtures/vanilla --carpet
-python -B -m tools.tests .local/fixtures/vanilla --config
-python -B -m tools.tests .local/fixtures/vanilla --staggered
+python -B -m tools test --plan
+python -B -m tools test
+python -B -m tools test carpet --fixture vanilla
+python -B -m tools test autosave --matrix --plan
+python -B -m tools test registration --with-spark
+python -B -m tools test config --with lithium
 ```
 
-The runner checks the fixture once and starts each scenario in a disposable directory under `.local/runs/`.
-Only restarts in the same scenario reuse the world. Each start binds to `127.0.0.1` and checks the console for
-`BLOCK_TRAVERSAL_PARITY_OK`. Logs stay in `.local/results/tests/<scenario>/` or the directory set with `--output`.
-Use `--keep-server` to inspect the working files after a failure
+`--plan` resolves the selected mods and overrides and counts JVMs including restarts without starting Minecraft.
+Omit the scenario to run all four groups
 
-`--carpet` checks four setups. With Carpet and Fabric API present, a fake player and a local network client join
-together. The login probe uses Minecraft 26.3 protocol 777. The other runs omit Carpet, omit Fabric API or disable the
-integration
+- `autosave` checks ordinary and failed writes, backup rotation, temporary files, logout and restart. It compares
+  staggered saves with vanilla timing and checks that an early write failure retries at the deadline
+- `carpet` joins a fake player and a local network client together. The other cases omit Carpet, omit the
+  networking module or disable the integration. The login probe uses Minecraft 26.3 protocol 777
+- `config` checks an invalid setting, previews edits and verifies active settings and exact file bytes across restarts
+- `registration` checks add-on commands and the effects of disabling diagnostics or autosave.
+  `--with-spark` adds a case with Spark installed
 
-`--config` starts with an invalid autosave setting, checks the warning and status, then corrects the value while the
-server runs. It verifies the preview, the active state after restart and the exact config bytes across both starts
+Each case starts with only its required mods. Add or exclude top-level Fabric IDs with `--with` and `--without`.
+Put the requested JARs in the fixture's `mods/` directory. Fabric handles bundled modules. `--matrix` runs each
+case without either optional mod, with Lithium, with VMP and with both. It requires both JARs in the fixture
 
-`--registration` checks feature loading and add-on commands. Use `--with-spark` with Spark installed,
-`--without-autosave` to disable the autosave patch or `--without-diagnostics` to check that `/takt sample` is
-unavailable. `--all` covers both diagnostics states by default. `--vanilla-periodic` runs the save checks with autosave
-disabled
+Integration tests and benchmarks share [the server runner](../tools/server/server.py). Each case gets a fresh
+directory under `.local/runs/`. Only restarts within that case reuse the world. The server binds to `127.0.0.1`.
+Each start checks `BLOCK_TRAVERSAL_PARITY_OK`, the loaded mods and feature status. Logs and runtime snapshots go to
+`.local/results/tests/<environment>/<case>/`. Use `--output` to choose another results directory in the checkout
+and `--keep-server` to inspect the working copy after a run
 
-`--force-failure` checks that a failed write leaves the current save and backup byte for byte intact. It checks for
-leftover temporary files and reloads the next successful save after restart. `--staggered` fails one early write and
-checks that the deadline retry saves the new level, rotates the previous save into the backup and leaves no temp file
-
-Smoke tests and benchmarks use [the same server runner](../tools/server/server.py). It logs console output, sends
-`stop` after a successful run and terminates the child process if startup, a test or shutdown times out.
-Run `python -B -m unittest discover -s scripts -p test_local_server.py` to exercise these paths without Minecraft
-
-Run `pyright` from the repo root to check all Python scripts in strict mode. Use `ruff check scripts tools` and
-`ruff format --check scripts tools` before opening a PR
+To exercise process startup, timeout handling and cleanup without Minecraft, run
+`python -B -m pytest tools/checks/test_local_server.py`. For all Python checks without Gradle, run
+`python -B -m pytest tools/checks`. Run `pyright`, `ruff check tools` and `ruff format --check tools` from the
+repository root before opening a PR
 
 ## Feature ownership
 

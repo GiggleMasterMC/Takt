@@ -4,10 +4,8 @@
 
 from __future__ import annotations
 
-import argparse
 import csv
 from dataclasses import dataclass
-from datetime import datetime
 from itertools import pairwise
 import json
 from math import ceil
@@ -18,14 +16,16 @@ import subprocess
 import sys
 from typing import cast
 
-import benchmark_tnt as tnt
-from benchmark_stress import COUNTERS, SCENARIOS, validate_stress_counts
-from benchmark_workload import STATS
+from tools.analysis.jfr import jfr_summary
+from tools.benchmark.schedule import MEASUREMENT_TICKS, WARMUP_TICKS, orders
+from tools.benchmark.scenarios import tnt
+from tools.benchmark.scenarios.stress import COUNTERS, SCENARIOS, validate_stress_counts
+from tools.benchmark.scenarios.workload import STATS
+from tools.variant import validate_name
 
 
 COMPLETE = "taktbench-complete"
 RUN_NAME = re.compile(r"([0-9]+)-([0-9]+)-([A-Za-z0-9_-]+)")
-JFR_DURATION = re.compile(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?")
 MIXED_COLUMNS = (
     "p50 ms",
     "p95 ms",
@@ -70,11 +70,6 @@ class Measurement:
     tick_starts: str = ""
 
 
-class Arguments(argparse.Namespace):
-    results: Path
-    jfr_tool: Path | None
-
-
 def as_object(value: object, label: str) -> dict[str, object]:
     if not isinstance(value, dict):
         raise ValueError(f"{label} must be a JSON object")
@@ -98,22 +93,49 @@ def integer(value: object, label: str, minimum: int = 0) -> int:
     return value
 
 
+def require_digest(value: object, label: str) -> None:
+    if not isinstance(value, str) or not re.fullmatch(r"[a-f0-9]{64}", value):
+        raise ValueError(f"Missing or invalid SHA-256 for {label}")
+
+
 def planned_runs(
-    results: Path, manifest: dict[str, object], variants: set[str]
+    results: Path, manifest: dict[str, object]
 ) -> tuple[list[RunPath], list[str]]:
-    orders = as_list(manifest.get("orders"), "orders")
-    runs: list[RunPath] = []
-    for round_number, order in enumerate(orders, start=1):
-        labels = as_list(order, f"round {round_number}")
-        if not all(isinstance(label, str) for label in labels):
-            raise ValueError(f"Round {round_number} has a non-string variant label")
-        labels = cast(list[str], labels)
-        if len(labels) != len(variants) or set(labels) != variants:
-            raise ValueError(f"Round {round_number} must list each variant once")
-        runs.extend(
-            RunPath(results / f"{round_number:02d}-{position:02d}-{variant}", variant)
-            for position, variant in enumerate(labels, start=1)
-        )
+    variants = as_object(manifest.get("variants"), "variants")
+    if len(variants) != 2:
+        raise ValueError("A comparison needs exactly two variants")
+    baseline, candidate = variants
+    validate_name(baseline)
+    validate_name(candidate)
+    if baseline.casefold() == candidate.casefold():
+        raise ValueError("Variant labels must be unique ignoring case")
+    configs = as_object(manifest.get("variantConfigs"), "variantConfigs")
+    for name, digest in variants.items():
+        if digest is not None:
+            require_digest(digest, name)
+    for name, digest in configs.items():
+        if variants.get(name) is None:
+            raise ValueError(f"Config without a Takt build: {name}")
+        require_digest(digest, f"{name} config")
+    same_config = configs.get(baseline) == configs.get(candidate)
+    if variants[baseline] == variants[candidate] and same_config:
+        raise ValueError("Both variants have identical builds and configs")
+    schedule = orders(baseline, candidate)
+    if manifest.get("orders") != [list(pair) for pair in schedule]:
+        raise ValueError("Expected A/B then B/A in baseline and candidate order")
+    if manifest.get("workload") != "worldgen":
+        require_digest(manifest.get("probe"), "benchmark probe")
+        warmup = integer(manifest.get("warmupTicks"), "warmupTicks")
+        measured = integer(manifest.get("measureTicks"), "measureTicks")
+        if warmup != WARMUP_TICKS or measured != MEASUREMENT_TICKS:
+            raise ValueError(
+                f"Expected {WARMUP_TICKS} warm-up ticks and {MEASUREMENT_TICKS} measured ticks"
+            )
+    runs = [
+        RunPath(results / f"{number:02d}-{position:02d}-{name}", name)
+        for number, pair in enumerate(schedule, start=1)
+        for position, name in enumerate(pair, start=1)
+    ]
     expected = {run.path.name for run in runs}
     unexpected = sorted(
         path.name
@@ -358,95 +380,6 @@ def worldgen_measurement(run: RunPath) -> Measurement:
     )
 
 
-def duration_millis(value: object) -> float:
-    match = JFR_DURATION.fullmatch(value) if isinstance(value, str) else None
-    if match is None or not any(match.groups()):
-        raise ValueError(f"Invalid JFR duration: {value!r}")
-    hours, minutes, seconds = (float(part or 0) for part in match.groups())
-    return (hours * 3600 + minutes * 60 + seconds) * 1000
-
-
-def jfr_summary(
-    tool: Path,
-    path: Path,
-    window: tuple[int, int] | None,
-    slow_ticks: tuple[TickSample, ...],
-) -> str:
-    if not path.is_file():
-        raise ValueError(f"Missing {path.name}")
-    command = (
-        str(tool),
-        "print",
-        "--json",
-        "--events",
-        "jdk.GCHeapSummary,jdk.GCPhasePause",
-        str(path),
-    )
-    result = subprocess.run(
-        command, capture_output=True, check=True, text=True, timeout=60
-    )
-    bundle = as_object(json.loads(result.stdout), "JFR output")
-    recording = as_object(bundle.get("recording"), "JFR recording")
-    heap: list[int] = []
-    pauses: list[float] = []
-    pause_windows: list[tuple[float, float]] = []
-    for entry in as_list(recording.get("events"), "JFR events"):
-        event = as_object(entry, "JFR event")
-        values = as_object(event.get("values"), "JFR values")
-        millis = None
-        if window is not None:
-            timestamp = values.get("startTime")
-            if not isinstance(timestamp, str):
-                raise ValueError("JFR event is missing its start time")
-            instant = datetime.fromisoformat(timestamp)
-            if instant.tzinfo is None:
-                raise ValueError(f"JFR event has no offset: {timestamp}")
-            millis = instant.timestamp() * 1000
-            if not window[0] <= millis <= window[1]:
-                continue
-        if (
-            event.get("type") == "jdk.GCHeapSummary"
-            and values.get("when") == "After GC"
-        ):
-            heap.append(integer(values.get("heapUsed"), "JFR heapUsed"))
-        if event.get("type") == "jdk.GCPhasePause":
-            duration = duration_millis(values.get("duration"))
-            pauses.append(duration)
-            if millis is not None:
-                pause_windows.append((millis, millis + duration))
-    scope = (
-        "measurement window, by event start"
-        if window is not None
-        else "recording-wide, no measurement timestamps"
-    )
-    heap_text = (
-        f"{median(heap) / 2**20:.2f} MiB median ({len(heap)} events)"
-        if heap
-        else "no after-GC samples"
-    )
-    max_pause = f"{max(pauses):.3f} ms" if pauses else "n/a (no pause events)"
-    summary = (
-        f"JFR ({scope}) heap after GC: {heap_text}; "
-        f"GC pauses: {len(pauses)}, total {sum(pauses):.3f} ms, max {max_pause}"
-    )
-    if slow_ticks:
-        paused = [
-            sample
-            for sample in slow_ticks
-            if any(
-                sample.start_epoch_nanos / 1e6 < pause_end
-                and (sample.start_epoch_nanos + sample.nanos) / 1e6 > pause_start
-                for pause_start, pause_end in pause_windows
-            )
-        ]
-        summary += (
-            f" | GC overlap at or above p99: {len(paused)}/{len(slow_ticks)} ticks"
-        )
-        if any(sample.queue_growths for sample in slow_ticks):
-            summary += f" | Growths on overlapping ticks: {sum(s.queue_growths for s in paused)}"
-    return summary
-
-
 def print_values(columns: tuple[str, ...], values: tuple[float | None, ...]) -> None:
     fields = [
         f"{name}={value:,.2f}" if value is not None else f"{name}=n/a"
@@ -455,22 +388,21 @@ def print_values(columns: tuple[str, ...], values: tuple[float | None, ...]) -> 
     print("  " + " | ".join(fields))
 
 
-def action_report(measurements: list[Measurement]) -> None:
-    if len(measurements) < 2:
-        print("Work counters: fewer than two complete runs to compare")
-        return
+def work_issues(measurements: list[Measurement], scenario: str | None) -> list[str]:
+    varying = (
+        ("start_moving_items", "end_moving_items") if scenario == "moving-drops" else ()
+    )
+    issues: list[str] = []
     for key in sorted({key for entry in measurements for key in entry.workload}):
         counts = {entry.workload.get(key) for entry in measurements}
-        if len(counts) > 1:
-            observed = ", ".join(
-                str(count)
-                for count in sorted(count for count in counts if count is not None)
-            )
-            print(
-                f"Work counter varied: {key} = {observed}{' (missing in some runs)' if None in counts else ''}"
-            )
-        else:
-            print(f"Work counter matched: {key} = {next(iter(counts))}")
+        if len(counts) == 1 or (key in varying and None not in counts):
+            continue
+        observed = ", ".join(
+            f"{entry.run.path.name}={entry.workload.get(key, 'missing')}"
+            for entry in measurements
+        )
+        issues.append(f"Different work for {key}: {observed}")
+    return issues
 
 
 def column_median(column: tuple[float | None, ...]) -> float | None:
@@ -489,28 +421,27 @@ def read_measurement(
 
 
 def report(results: Path, tool: Path | None) -> int:
-    manifest = read_json(results / "benchmark.json")
-    variants = set(as_object(manifest.get("variants"), "variants"))
-    if not variants or any(
-        re.fullmatch(r"[A-Za-z0-9_-]+", variant) is None for variant in variants
-    ):
-        raise ValueError("Expected non-empty benchmark variants with valid labels")
+    try:
+        manifest = read_json(results / "benchmark.json")
+        runs, issues = planned_runs(results, manifest)
+    except (OSError, ValueError) as error:
+        print(f"Invalid comparison: {error}", file=sys.stderr)
+        return 1
     workload = manifest.get("workload")
     if workload not in ("mixed", "stress", "worldgen"):
-        raise ValueError(f"Unsupported workload: {workload!r}")
+        print(f"Unsupported workload: {workload!r}", file=sys.stderr)
+        return 1
     scenario = None
     if workload == "stress":
         name = manifest.get("scenario")
         if not isinstance(name, str) or name not in SCENARIOS:
-            raise ValueError(f"Unsupported stress scenario: {name!r}")
+            print(f"Unsupported stress scenario: {name!r}", file=sys.stderr)
+            return 1
         scenario = name
-    runs, issues = planned_runs(results, manifest, variants)
-    if not runs:
-        issues.append("No run directories found")
     title = f"stress/{scenario}" if scenario else workload
     if manifest.get("sprint") is True:
         title += " sprint"
-    print(f"{title} benchmark (manifest order)")
+    print(f"{title} benchmark (A/B then B/A)")
     columns = WORLDGEN_COLUMNS if workload == "worldgen" else MIXED_COLUMNS
     measurements: list[Measurement] = []
     for run in runs:
@@ -524,6 +455,9 @@ def report(results: Path, tool: Path | None) -> int:
         measurements.append(measurement)
         print(f"{run.path.name} ({measurement.context})")
         print_values(columns, measurement.values)
+        if measurement.slow_ticks:
+            worst = max(measurement.slow_ticks, key=lambda tick: tick.nanos)
+            print(f"  Worst tick: {worst.tick} ({worst.nanos / 1e6:.2f} ms)")
         if measurement.tick_starts:
             print(measurement.tick_starts)
         for line in measurement.movement:
@@ -551,40 +485,21 @@ def report(results: Path, tool: Path | None) -> int:
         issues.append(
             "Measured worldgen runs used different dimensions, centers or radii"
         )
-    print("\nPer-variant medians of complete runs")
-    for variant in sorted(variants):
-        matched = [entry for entry in measurements if entry.run.variant == variant]
-        if not matched:
-            print(f"{variant}: no complete runs")
-            continue
-        print(f"{variant}: {len(matched)} run(s)")
-        samples = zip(*(entry.values for entry in matched), strict=True)
-        print_values(columns, tuple(map(column_median, samples)))
-    print()
-    action_report(measurements)
+    issues.extend(work_issues(measurements, scenario))
     if issues:
         sys.stdout.flush()
         print("\nIncomplete benchmark data:", file=sys.stderr)
         for issue in issues:
             print(f"  {issue}", file=sys.stderr)
+    else:
+        print("\nPer-variant medians of complete runs")
+    for variant in dict.fromkeys(run.variant for run in runs):
+        matched = [entry for entry in measurements if entry.run.variant == variant]
+        if not matched:
+            print(f"{variant}: no complete runs")
+            continue
+        print(f"{variant}: {len(matched)} run(s)")
+        if not issues:
+            samples = zip(*(entry.values for entry in matched), strict=True)
+            print_values(columns, tuple(map(column_median, samples)))
     return int(bool(issues))
-
-
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "results", type=Path, help="directory containing benchmark.json"
-    )
-    parser.add_argument(
-        "--jfr-tool", type=Path, help="path to the JDK 25 jfr executable"
-    )
-    args = parser.parse_args(namespace=Arguments())
-    try:
-        return report(args.results, args.jfr_tool)
-    except (OSError, ValueError) as error:
-        print(f"Could not read benchmark: {error}", file=sys.stderr)
-        return 1
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

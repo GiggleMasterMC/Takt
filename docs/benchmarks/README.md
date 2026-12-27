@@ -8,60 +8,58 @@
 
 ## Compare builds under load
 
-Check the [existing traces](../../CONTRIBUTING.md#investigate-slower-ticks) first. Use a short profile to answer a
-specific question. To [compare builds](../../CONTRIBUTING.md#before-opening-a-pr), start with a local
-[Fabric server](../server.md#install) and Carpet. Choose three CPU indexes on separate physical cores. Keep the
-source, fixture and output in separate directories. Set `JAVA_HOME` to JDK 25 or provide `--java` explicitly
+Use the [development setup](../development.md#run-the-project-checks) and a local Fabric server with Carpet
+and Fabric API. Choose three CPU indexes on separate physical cores with `--cpus` (default `0,2,4`)
 
 ```sh
-./gradlew benchmarkProbeJar
-python scripts/server_benchmark.py --cpus 0,2,4 prepare \
-  --source .local/source
-python scripts/server_benchmark.py --cpus 0,2,4 run \
-  --output .local/results/mixed-run \
-  --probe build/libs/takt-benchmark-probe.jar \
-  --variant A=.local/control.jar --variant B=.local/candidate.jar \
-  --warmup 7200 --ticks 2400 --repeats 2 --jfr
+./gradlew jar benchmarkProbeJar
+python -m tools prepare --source .local/source
+python -m tools bench mixed --plan
+python -m tools bench mixed --output mixed-run --jfr
+python -m tools report mixed-run
 ```
 
-`prepare` creates a fresh world in `.local/fixtures/modpack`. Use `--fixture` on both commands to select another
-directory. Each JVM gets a temporary copy under `.local/runs/`. The runner keeps inputs, logs, measurements and
-requested profiles in the new output directory. Add `--keep-server` to `run` only when debugging
+`prepare` generates a fresh world under `.local/fixtures/modpack`. Pass `--fixture NAME` to prepare or run another
+fixture. Its world and mod inventory must match the recorded hashes. Each JVM gets a disposable working copy.
+Use `--keep-server` only for debugging. Use a fresh output name under `.local/results/` for each comparison
 
-Variant names must be unique ignoring case. The runner reserves `probe` and checks the world, JAR and config hashes
-before starting a fresh JVM with an 8 GiB heap limit.
-With two variants, `--repeats 2` runs A/B then B/A. Keep all four runs and traces
+- By default A has no Takt and B uses the current build. Both use the same probe and selected mods
+- `--feature mixin.pistonmovement` disables the feature on A and enables it on B using the same build.
+  The runner discovers feature IDs from each JAR. It clears inherited Takt overrides in the working copy
+- `--baseline .local/reference.jar` compares a reference with the current build. Select another candidate with
+  `--build PATH`. For two complete boolean configs use `--config A.properties B.properties` on a shared build
+- `--minimal` selects Carpet and Fabric API. Use `--with ID` and `--without ID` to adjust the selection.
+  `--matrix` runs the four Lithium/VMP combinations. Check the selection with `--plan` first
+- `--sprint` runs uncapped. At 20 TPS each JVM takes six minutes to warm up and two minutes to measure.
+  TNT and piston scenarios require sprint
+- `vertical` needs the local fixed-order probes and candidate in `.local/experiments/vertical/`. It targets
+  200 TPS so C2ME can activate the trigger chunk inside the measurement. Use `--no-sprint` for 20 TPS.
+  The runner writes `vertical.json` only after all four placement, RNG and block-state checks pass
+- `worldgen` uses Chunky completion time. Choose `--dimension`, `--center X Z` and `--radius` outside the prepared
+  workload. Compare the same number of chunks. This measurement has no fixed tick window
 
-The runner writes `taktbench-complete` after the server stops and the results pass validation. The report checks
-the files again. If a run fails validation or lacks the marker, the report excludes it from medians and exits
-with status 1. This also applies to older runs without a marker
-
-- To test Takt against a control with only the probe added, replace both `--variant` arguments with
-  `--without-takt --variant takt=.local/takt.jar`
-- Use `--variant-config takt=.local/takt.properties` to change one variant. For the baseline, keep default patches
-  enabled and set `rule.netherfarm=false`
-- Mixed and stress runs target 20 TPS. Compare p99 and the longest tick against 50 ms. Add `--sprint` for uncapped
-  TPS in a new output directory. Background workers get less time between ticks
-- For fresh chunks, install Chunky and use `--workload worldgen` in a separate output directory. Pick a dimension,
-  center and radius outside the mixed workload. Compare elapsed time and chunks processed
+Each tick comparison starts four JVMs in A/B then B/A order. Each warms up for 7,200 ticks and measures 2,400.
+The runner freezes the builds and probe, records the effective mod and feature states and checks the requested
+settings before warm-up. It marks a run complete with `taktbench-complete` after shutdown and validation.
+The report withholds medians for incomplete runs, wrong order or unequal work
 
 The mixed workload uses five Carpet players. Two walk separate routes, one fights husks, one harvests wheat and
 one places blocks. Check both waypoint counts, kills, harvests and placements before comparing tick times
 
 The probe records tick durations, start times, allocations and CPU time. Intervals between tick starts include waits.
-For 480 ticks the report shows 479 intervals, their p50, p95 and p99, the longest interval with tick numbers and the
+For 2,400 ticks the report shows 2,399 intervals, their p50, p95 and p99, the longest interval with tick numbers and the
 first tick's duration, and how many intervals lasted at least 100 ms (two ticks at 20 TPS)
 
 With `--jfr`, compare heap after GC, pause durations and how many ticks at or above p99 overlapped a pause.
 Add `--spark` for a local profile if the server has Spark
 
 ```sh
-python scripts/benchmark_report.py .local/results/mixed-run --jfr-tool /jdk/bin/jfr
+python -m tools report mixed-run --jfr-tool /jdk/bin/jfr
 ```
 
 ## Run a stress scenario
 
-Keep warm-up and measurement within 9,600 ticks total. Try a short run first. The runner builds each arena in a
+The runner builds each arena in a
 fresh fixture copy and checks populations and items at setup, after warm-up and at the end. Only bridge scenarios
 need a Carpet player. All scenarios except TNT run in the Overworld
 
@@ -71,20 +69,15 @@ need a Carpet player. All scenarios except TNT run in the Overworld
 - `moving-drops` sends 2,304 block items through 288 water channels over packed ice with a dry ice runout
 - `bridge` lures 12 cows back and forth with wheat across a one-block-wide crossing
 - `bridge-drops` adds items on the crossing and a separate field of drops below
-- `combined` (default) runs `fire`, `flock`, `drops` and the item-covered crossing together
+- `combined` runs `fire`, `flock`, `drops` and the item-covered crossing together
 - `hopper-transfer` uses 64 active hoppers, each feeding an empty barrel from a barrel with 24 stacks
 - `hopper-idle` locks the same 64 hoppers with the same starting inventories
 - `item-merging` spawns waves of single items at age -6,000 in 36 separate cells
+- `pistons` checks 16 sticky pistons moving different concrete colors out and back every 20 ticks
 - [`tnt`](#tnt-explosions) checks repeated detonations, block drops and two bursts of 10,000 TNT
 
 ```sh
-python scripts/server_benchmark.py --cpus 0,2,4 run \
-  --output .local/results/item-stress \
-  --probe build/libs/takt-benchmark-probe.jar \
-  --workload stress --scenario moving-drops \
-  --variant A=.local/takt.jar --variant B=.local/takt.jar \
-  --variant-config A=.local/queue-off.properties --variant-config B=.local/queue-on.properties \
-  --warmup 7200 --ticks 2400 --repeats 2 --sprint --jfr --movement-queue
+python -m tools bench items --feature mixin.watercurrent --output item-stress --sprint --jfr --movement-queue
 ```
 
 The report counts crossings, distinct cows that crossed, hopper transfers and merges. Fixed drops have unlimited
@@ -95,7 +88,7 @@ moving items, item units, entity counts and `flow_recycled` before comparing TPS
 
 With `--sprint`, `moving-drops` freezes the world before spawning items. Each sprint adds one transition tick before
 the next freeze. The runner checks elapsed game time at all three boundaries and rejects returns on either transition
-tick. Use multiples of five for warm-up and measurement
+tick. The return schedule stays fixed across variants
 
 ## TNT explosions
 
@@ -104,14 +97,10 @@ The piston feeds charges into the test. For movement costs, see the [piston expe
 
 Use the probe, `--sprint` and a disposable Nether reaching Y 223. Setup replaces blocks around (648, 208, 8).
 Each 20-tick wave pushes 12 TNT with a piston. A separate charge breaks netherrack outside the stack to count drops
-before cleanup. The runner checks pushes, drops and explosions in both intervals. Use multiples of 20 for both
+before cleanup. The runner checks pushes, drops and explosions in both intervals. The measured window contains 120 waves
 
 ```sh
-python scripts/server_benchmark.py --cpus 0,2,4 run \
-  --output .local/results/tnt --probe build/libs/takt-benchmark-probe.jar \
-  --workload stress --scenario tnt --variant A=.local/reference.jar --variant B=.local/candidate.jar \
-  --variant-config A=.local/reference.properties --variant-config B=.local/candidate.properties \
-  --warmup 7200 --ticks 2400 --repeats 2 --sprint
+python -m tools bench tnt --feature mixin.explosiondamage
 ```
 
 The probe seeds explosions by index within each tick. After the waves the runner disables drops and fires 10,000 TNT

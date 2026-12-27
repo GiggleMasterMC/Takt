@@ -9,7 +9,7 @@ from collections.abc import Iterator
 from pathlib import Path
 import shutil
 
-from benchmark_pack import Datapack
+from .pack import Datapack
 
 if TYPE_CHECKING:
     from tools.server import Console

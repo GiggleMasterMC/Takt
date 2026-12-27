@@ -22,8 +22,17 @@ from .protocol import login
 def start_process(
     directory: Path, command: Sequence[str | Path]
 ) -> subprocess.Popen[str]:
+    temp = directory / "tmp"
+    temp.mkdir(exist_ok=True)
+    environment = {
+        **os.environ,
+        "TEMP": str(temp),
+        "TMP": str(temp),
+        "TMPDIR": str(temp),
+    }
     return subprocess.Popen(
         command,
+        env=environment,
         cwd=directory,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
@@ -184,8 +193,16 @@ class Server:
     def command(self, command: str) -> None:
         self.console.send(command)
 
+    def spawn_player(self, name: str) -> Player:
+        player = Player(name, self.console)
+        player.spawn()
+        return player
+
+    def save(self, *, flush: bool = False) -> None:
+        self.console.query("save-all flush" if flush else "save-all", "Saved the game")
+
     def connect(self, name: str) -> Player:
         console = self.console
         self._clients.enter_context(login(self.directory, name))
         console.wait_for(f"{name} joined the game")
-        return Player(name)
+        return Player(name, console)

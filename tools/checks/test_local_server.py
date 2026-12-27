@@ -10,9 +10,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-from server_benchmark import configure_mods
+from tools.benchmark.platform import configure_mods
 from tools.server import Fixture, Server, ServerConfig
 from tools.server.config import LOCAL
 from tools.server.server import start_process
@@ -20,8 +18,11 @@ from tools.server.server import start_process
 
 CHILD = """
 import sys
+import tempfile
+from pathlib import Path
 from time import sleep
 
+assert Path(tempfile.gettempdir()).resolve() == (Path.cwd() / "tmp").resolve()
 mode = sys.argv[1]
 if mode == "early":
     print("startup failed")

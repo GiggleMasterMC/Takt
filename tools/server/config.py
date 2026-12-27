@@ -46,7 +46,12 @@ class ServerConfig:
 
     def command(self, directory: Path) -> tuple[str | Path, ...]:
         java = self.java or java_executable()
-        options = (java, f"-Xmx{self.memory}M", *self.jvm)
+        options = (
+            java,
+            f"-Xmx{self.memory}M",
+            *self.jvm,
+            f"-Djava.io.tmpdir={directory / 'tmp'}",
+        )
         launcher = directory / "fabric-server-launcher.jar"
         if launcher.is_file():
             return (*options, "-jar", launcher.name, "nogui")

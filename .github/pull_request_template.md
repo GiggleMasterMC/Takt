@@ -19,7 +19,7 @@
 <!-- Name each test or command, what you checked and the result.
 Include in-game checks, reloads or GameTests where relevant -->
 
-- [ ] `python scripts/check.py` passed
+- [ ] `python -B -m tools.checks` passed
 - [ ] Updated the docs and ran `./gradlew updateFeatureDocs` if a feature changed
 
 <!-- What still needs a test? -->

@@ -4,7 +4,7 @@
 
 from pathlib import Path
 
-from benchmark_pack import Datapack
+from .pack import Datapack
 
 
 FLOOR = 210

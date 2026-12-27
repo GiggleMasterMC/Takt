@@ -1,15 +1,28 @@
+"""Check command and extension registration against the requested startup state"""
+
+import pytest
+
 from tools.server import Server
-from .setup import start_checked
+from tools.tests.session import Case, Session
 
 
-def check_registration(
-    server: Server,
-    expect_spark: bool,
-    expect_autosave: bool,
-    expect_diagnostics: bool,
-) -> None:
+def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
+    cases = [
+        Case("registration"),
+        Case("no-diagnostics", disable=("mixin.diagnostics",)),
+        Case("no-autosave", disable=("mixin.autosave",)),
+    ]
+    if metafunc.config.getoption("with_spark"):
+        cases.append(Case("registration-spark", mods=("fabric-api", "carpet", "spark")))
+    metafunc.parametrize("case", cases, ids=[case.name for case in cases])
+
+
+def test_registration(server: Server, session: Session, case: Case) -> None:
+    expect_spark = "spark" in session.mods.required
+    expect_autosave = "mixin.autosave" not in case.disable
+    expect_diagnostics = "mixin.diagnostics" not in case.disable
     directory = server.directory
-    console = start_checked(server, "registration.log")
+    console = session.start("registration.log")
     before = console.log_position()
     console.query("takt status", r"Takt features \|")
     console.send("takt sample status")

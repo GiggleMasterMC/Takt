@@ -1,6 +1,7 @@
 {
-    "include": ["scripts", "tools"],
-    "extraPaths": ["scripts"],
+    "venvPath": ".local",
+    "venv": "venv",
+    "include": ["tools"],
     "pythonVersion": "3.11",
     "typeCheckingMode": "strict"
 }

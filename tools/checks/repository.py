@@ -13,6 +13,7 @@ from collections import deque
 from pathlib import Path
 from urllib.parse import unquote
 
+ROOT = Path(__file__).resolve().parents[2]
 TEXT_FILENAMES = frozenset(
     {
         ".editorconfig",
@@ -191,4 +192,4 @@ def run_repository_checks(root: Path) -> None:
 
 
 if __name__ == "__main__":
-    run_repository_checks(Path(__file__).resolve().parents[1])
+    run_repository_checks(ROOT)

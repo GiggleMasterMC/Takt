@@ -9,8 +9,13 @@ import unittest
 from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
-import benchmark_report
-import server_benchmark as runner
+from dataclasses import replace
+from tools.analysis import report as benchmark_report
+from tools.benchmark import runner
+from tools.benchmark.scenarios.stress import validate_flow_clock
+from tools.environment import Environment, ModSelection
+from tools.takt import FeatureStatus, RuntimeState
+from tools.variant import Variant, ResolvedVariant
 from tools.server.config import LOCAL
 
 
@@ -63,26 +68,23 @@ class BenchmarkTests(unittest.TestCase):
         )
         self.results = self.root / "results"
         self.last = self.results / "02-02-A"
-        self.args = runner.Arguments(
+        self.args = runner.Benchmark(
             fixture=fixture,
             java=Path("java"),
             output=self.results,
-            variant=[],
-            variant_config=[],
+            comparison=self.variants("A", "B"),
+            environment=Environment("test", ModSelection.pack()),
             probe=self.jar("benchmark", "takt_benchmark_probe"),
-            without_takt=False,
             workload="stress",
             scenario="tnt",
-            warmup=7200,
-            ticks=2400,
-            repeats=2,
             cpus=(0, 1, 2),
             jfr=False,
             spark=False,
             sprint=True,
             movement_queue=False,
         )
-        self.variants("A", "B")
+        self.enterContext(patch.object(runner.RuntimeState, "capture", self.state))
+        self.change_inputs = False
         self.initial = waves(0)
         self.before = waves(360)
         self.after = waves(480)
@@ -102,32 +104,43 @@ class BenchmarkTests(unittest.TestCase):
         with ZipFile(path, "w") as archive:
             archive.writestr("fabric.mod.json", '{"id":"' + mod + '"}')
             archive.writestr("build", name)
+            if mod == "takt":
+                archive.writestr("takt-features.json", '[{"id":"mixin.spawning"}]')
         return path
 
-    def variants(self, *labels: str) -> None:
-        self.args.variant = []
-        self.args.variant_config = []
-        for i, label in enumerate(labels):
+    def variants(self, a: str, b: str) -> runner.Comparison:
+        def make(label: str, i: int) -> Variant:
             jar = self.jar(f"build{i}", "takt")
             config = self.root / f"config{i}.properties"
             config.write_text(f"mixin.spawning={str(i == 0).lower()}", encoding="utf-8")
-            self.args.variant.append((label, jar))
-            self.args.variant_config.append((label, config))
+            return Variant(label, jar, config=config)
 
-    def start(self, args: runner.Arguments, instance: runner.Server) -> Mock:
+        return runner.Comparison(make(a, 0), make(b, 1))
+
+    def state(self, instance: runner.Server, variant: ResolvedVariant) -> RuntimeState:
+        mods = {"takt": "test"}
+        if self.args.probe:
+            mods["takt_benchmark_probe"] = "test"
+        return RuntimeState(
+            mods, {v.id: FeatureStatus(v.enabled, "config") for v in variant.overrides}
+        )
+
+    def start(self, args: runner.Benchmark, instance: runner.Server) -> Mock:
         directory = instance.directory
         target = instance.results
         assert target is not None
         self.workspaces.append(directory)
         self.started.append(target.name)
-        label = target.name.split("-")[-1]
-        for file, inputs in [
-            ("mods/takt.jar", args.variant),
-            ("config/takt.properties", args.variant_config),
-        ]:
-            self.assertEqual(
-                (directory / file).read_bytes(), dict(inputs)[label].read_bytes()
-            )
+        i = 0 if target.name.endswith("-A") else 1
+        with ZipFile(directory / "mods/takt.jar") as archive:
+            self.assertEqual(archive.read("build"), f"build{i}".encode())
+        self.assertEqual(
+            (directory / "config/takt.properties").read_text(),
+            f"mixin.spawning={str(i == 0).lower()}",
+        )
+        if self.change_inputs and len(self.started) == 1:
+            for name in ("build1.jar", "config1.properties", "benchmark.jar"):
+                (self.root / name).write_bytes(b"edited after launch")
         blasts = iter(self.blasts)
 
         def probe(console: Mock, ticks: int, sprint: bool) -> int:
@@ -167,6 +180,75 @@ class BenchmarkTests(unittest.TestCase):
         counts.update(after=waves(479), delta=waves(119))
         runner.write_json(path, counts)
         self.check_incomplete()
+
+    def test_prepare_keeps_one_launcher_and_excludes_run_files(self) -> None:
+        source = self.root / "source"
+        (source / "mods").mkdir(parents=True)
+        for file in ("eula.txt", "fabric-server-launcher.jar"):
+            (source / file).touch()
+
+        def prepare_world(args: runner.Preparation, server: runner.Server) -> None:
+            directory = server.directory
+            self.assertTrue((directory / "fabric-server-launcher.jar").exists())
+            (directory / runner.WORLD).mkdir()
+            (directory / "takt-bench-fixture.json").touch()
+            (directory / "server.properties").touch()
+            (directory / "tmp").mkdir()
+            (directory / "tmp/native.dll").touch()
+            (directory / "logs").mkdir()
+
+        target = self.root / "destination"
+        args = runner.Preparation(
+            source=source, fixture=target, java=Path("java"), cpus=(0, 1, 2)
+        )
+        with (
+            patch.object(runner, "prepare_world", prepare_world),
+            patch.object(runner, "LOCAL", self.root),
+        ):
+            runner.prepare(args)
+        self.assertEqual(
+            {p.name for p in target.iterdir()},
+            {
+                "mods",
+                "eula.txt",
+                "fabric-server-launcher.jar",
+                "server.properties",
+                runner.WORLD,
+                "takt-bench-fixture.json",
+            },
+        )
+        self.assertFalse((source / "server.properties").exists())
+
+    def test_matrix_freezes_every_environment_before_the_first_launch(self) -> None:
+        self.change_inputs = True
+        other = replace(
+            self.args,
+            output=self.root / "other",
+            environment=Environment("second", self.args.environment.mods),
+        )
+        runner.run(self.args, other)
+        self.assertEqual(self.started, ["01-01-A", "01-02-B", "02-01-B", "02-02-A"] * 2)
+
+    def test_wrong_activation_stops_before_warmup(self) -> None:
+        wrong = RuntimeState(
+            {"takt": "test", "takt_benchmark_probe": "test"},
+            {"mixin.spawning": FeatureStatus(False, "config")},
+        )
+        with (
+            patch.object(runner.RuntimeState, "capture", return_value=wrong),
+            patch.object(runner, "execute_workload") as workload,
+        ):
+            with self.assertRaisesRegex(ValueError, "mixin.spawning"):
+                runner.run(self.args)
+            workload.assert_not_called()
+        self.assertFalse(any(d.exists() for d in self.workspaces))
+
+    def test_equal_config_with_different_formatting_is_rejected(self) -> None:
+        base = self.args.comparison.baseline
+        other = self.root / "different.properties"
+        other.write_text("# same settings\nmixin.spawning = true\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "No build or feature changes"):
+            runner.Comparison(base, replace(base, name="B", config=other)).resolve()
 
     def test_complete_comparison(self) -> None:
         runner.run(self.args)
@@ -245,7 +327,7 @@ class BenchmarkTests(unittest.TestCase):
         self.check_incomplete()
 
     def use_flow(self) -> None:
-        self.args.scenario = "moving-drops"
+        self.args = replace(self.args, scenario="moving-drops")
         self.initial = flow(0, 0, 0)
         self.before = flow(7201, 200, 2304)
         self.after = flow(9602, 400, 2303)
@@ -258,12 +340,8 @@ class BenchmarkTests(unittest.TestCase):
 
     def test_return_on_sprint_transition(self) -> None:
         self.use_flow()
-        self.args.warmup = 7199
-        self.before["flow_elapsed"] = 7200
-        self.after["flow_elapsed"] = 9601
         with self.assertRaisesRegex(ValueError, "transition"):
-            runner.run(self.args)
-        self.assertIn("A: no complete runs", self.report(1))
+            validate_flow_clock((0, 7200, 9601), 7199, 2400)
 
     def test_reject_invalid_flow(self) -> None:
         self.use_flow()
@@ -290,9 +368,8 @@ class BenchmarkTests(unittest.TestCase):
                 runner.write_json(path, counts)
                 self.check_incomplete()
 
-    def test_mixed_actions_and_smoke_mode(self) -> None:
-        self.args.scenario = None
-        self.args.workload = "mixed"
+    def test_mixed_actions_and_missing_probe(self) -> None:
+        self.args = replace(self.args, scenario=None, workload="mixed")
         self.blasts = [0, 0]
         start = {f"{name}_{label}": 0 for (name, _), label in runner.STATS.items()}
         end = dict.fromkeys(start, 1)
@@ -303,23 +380,20 @@ class BenchmarkTests(unittest.TestCase):
         ):
             runner.run(self.args)
             self.report(0)
-            self.variants("A")
-            self.args.output = self.root / "smoke"
-            self.args.sprint = False
-            self.args.probe = None
-            self.args.repeats = 1
-            runner.run(self.args)
-            self.assertFalse(
-                (self.args.output / "01-01-A" / benchmark_report.COMPLETE).exists()
-            )
+        with self.assertRaisesRegex(ValueError, "probe"):
+            runner.run(replace(self.args, probe=None))
 
     def test_worldgen_requires_results(self) -> None:
-        self.args.workload = "worldgen"
-        self.args.dimension = "minecraft:overworld"
-        self.args.scenario = self.args.probe = None
-        self.args.sprint = False
+        self.args = replace(
+            self.args,
+            workload="worldgen",
+            scenario=None,
+            probe=None,
+            sprint=False,
+            dimension="minecraft:overworld",
+        )
 
-        def worldgen(args: runner.Arguments, directory: Path, console: Mock) -> None:
+        def worldgen(args: runner.Benchmark, directory: Path, console: Mock) -> None:
             runner.write_json(
                 directory / "taktbench-worldgen.json",
                 dict(
@@ -340,15 +414,19 @@ class BenchmarkTests(unittest.TestCase):
     def test_labels_cannot_overwrite_inputs(self) -> None:
         for labels in (("A", "a"), ("A", "probe")):
             with self.subTest(labels=labels):
-                self.args.output = self.root / labels[1]
-                self.variants(*labels)
                 with self.assertRaises(ValueError):
-                    runner.run(self.args)
+                    self.variants(*labels)
                 self.assertFalse(self.started)
+
+    def test_frozen_sources(self) -> None:
+        self.change_inputs = True
+        runner.run(self.args)
+        self.report(0)
+        self.assertFalse(list(self.results.glob("inputs-*")))
 
     def test_corrupted_snapshot_never_reaches_a_server(self) -> None:
         copy = shutil.copy2
-        for broken in (self.args.variant[1][1], self.args.variant_config[1][1]):
+        for broken in (self.root / "build1.jar", self.root / "benchmark.jar"):
             with self.subTest(broken=broken):
 
                 def corrupt(source: Path, target: Path) -> Path:
@@ -357,10 +435,9 @@ class BenchmarkTests(unittest.TestCase):
                         copied.write_bytes(b"corrupt")
                     return copied
 
-                self.args.output = self.root / broken.stem
                 with (
                     patch.object(shutil, "copy2", corrupt),
                     self.assertRaises(ValueError),
                 ):
-                    runner.run(self.args)
+                    runner.run(replace(self.args, output=self.root / broken.stem))
                 self.assertFalse(self.started)

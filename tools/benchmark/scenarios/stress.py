@@ -5,18 +5,20 @@
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
-from benchmark_stress_extra import (
+from . import pistons
+from .storage import (
     EXTRA_SCENARIOS,
     append_extra_scenario,
     validate_extra_counts,
     wanted_extra_counts,
 )
-from benchmark_pack import Datapack
-from benchmark_tnt import create_tnt_pack
+from .pack import Datapack
+from .tnt import create_tnt_pack
 
 
 SCENARIOS = (
     "tnt",
+    "pistons",
     "fire",
     "flock",
     "drops",
@@ -71,6 +73,8 @@ def has_bridge(scenario: str) -> bool:
 
 
 def wanted_counts(scenario: str) -> dict[str, int]:
+    if scenario == "pistons":
+        return {"piston_home": pistons.LANES}
     expected = wanted_extra_counts(scenario)
     if scenario in ("fire", "combined"):
         expected["fire_animals"] = FIRE_ROWS * FIRE_COLUMNS
@@ -102,6 +106,8 @@ COUNTERS = frozenset(
         "merge_collapsed",
         "waves",
         "pushed",
+        "piston_pushes",
+        "piston_returns",
     }
 )
 
@@ -124,6 +130,12 @@ def validate_stress_counts(
     warmup: int,
     sprint: bool,
 ) -> None:
+    if scenario == "pistons":
+        pistons.validate_interval(warmup, ticks, sprint)
+        pistons.validate_positions(initial, 0)
+        pistons.validate_positions(before, warmup)
+        pistons.validate_positions(after, warmup + ticks)
+        return
     expected = wanted_counts(scenario)
     for boundary, sample in (("setup", initial), ("warm-up", before), ("end", after)):
         if any(sample.get(key) != value for key, value in expected.items()):
@@ -336,6 +348,9 @@ def create_stress_pack(pack: Path, scenario: str) -> None:
     datapack = Datapack(pack, "takt_stress", "Takt benchmark stress ground")
     if scenario == "tnt":
         create_tnt_pack(datapack)
+        return
+    if scenario == "pistons":
+        pistons.create_piston_pack(datapack, ARENA_FLOOR + 1)
         return
     function = datapack.function
 

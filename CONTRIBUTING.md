@@ -52,11 +52,11 @@ Pick one workload and one call site. Start with any profiles we already have
    array fits, compare it with the original code. Include sorting and updates
 6. **Add a permanent GameTest.** Cover the shortcut and the boundary where Minecraft takes over again.
    Use [shared fixtures](docs/development.md#run-gametests) for setup. Keep the expected result in the test
-7. **Run one short comparison.** Change one thing. Check that both runs did the same work, then compare calls,
-   time per tick and allocations. Stop if the shortcut costs as much as it saves
-8. **Verify promising changes.** Run the [full A/B and B/A](docs/benchmarks/README.md#compare-builds-under-load)
-   from the same world. Give each fresh JVM 7,200 warm-up ticks and 2,400 measured ticks.
-   Check that the workload stays active for all 9,600 ticks
+7. **Check the workload.** Change one thing. Run the scenario checks and use `--plan` to inspect the mod set,
+   variants and JVM count. Identify the counters that must match before interpreting timing data
+8. **Compare both orders.** Run [A/B then B/A](docs/benchmarks/README.md#compare-builds-under-load) from the
+   same world. Give each fresh JVM 7,200 warm-up ticks and 2,400 measured ticks. Check equivalent work first.
+   Report each pair, CPU time, allocations, p99 and the worst tick
 
 ## Preserve game behavior
 

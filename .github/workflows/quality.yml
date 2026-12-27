@@ -35,8 +35,11 @@ jobs:
               with:
                   python-version: "3.12"
 
+            - name: Install test dependencies
+              run: python -m pip install -r requirements-dev.txt
+
             - name: Run checks
-              run: python scripts/check.py
+              run: python -B -m tools.checks
 
     gametests:
         name: Opt-in GameTests (Lithium ${{ matrix.lithium }}, VMP ${{ matrix.vmp }})

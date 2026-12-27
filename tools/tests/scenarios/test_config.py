@@ -1,14 +1,19 @@
+import pytest
+
 from tools.server import Server
-from .setup import start_checked
+from tools.tests.session import Case, Session
 
 
-def check_config(server: Server) -> None:
+@pytest.mark.parametrize(
+    "case", [Case("config", exclude=("spark",), starts=3)], ids=["config"]
+)
+def test_config(server: Server, session: Session) -> None:
     directory = server.directory
     path = directory / "config/takt.properties"
     path.parent.mkdir()
     original = b"# Local settings\r\n# mixin.spawning=true\r\ncustom=keep\r\nmixin.autosave=flase"
     path.write_bytes(original)
-    console = start_checked(server, "config.log")
+    console = session.start("config.log")
     initial = path.read_bytes()
     assert initial.startswith(original + b"\n")
     assert initial.count(b"# mixin.spawning=") == 1
@@ -54,7 +59,7 @@ def check_config(server: Server) -> None:
     console.send("takt config check")
     console.wait_for("rule.netherfarm off -> on (config)")
     server.stop()
-    console = start_checked(server, "config-restart.log")
+    console = session.start("config-restart.log")
     assert path.read_bytes() == updated
     console.send("takt status")
     console.wait_for("mixin.autosave=on (config)")
@@ -82,7 +87,7 @@ def check_config(server: Server) -> None:
     assert "Disabling mixin.spawning" not in preview, preview
     assert "Disabling rule.netherfarm" not in preview, preview
     server.stop()
-    console = start_checked(server, "config-invalid-restart.log")
+    console = session.start("config-invalid-restart.log")
     assert path.read_bytes() == updated
     console.send("takt status mixin.spawning")
     console.wait_for("mixin.spawning=off (invalid value)")

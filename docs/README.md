@@ -9,7 +9,7 @@
 
 ## Develop Takt
 
-- [Development](development.md) covers builds, GameTests and smoke tests
+- [Development](development.md) covers builds, GameTests and Fabric integration tests
 - [Contributing](../CONTRIBUTING.md) explains what to check before a PR
 - [TODO](../TODO.md) lists the next changes
 

@@ -9,8 +9,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from zipfile import ZipFile
 
+from .repository import ROOT
 
-ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "io.github.smolblackhole.takt"
 GENERATE = ("processResources", "processGametestResources", "generateFeatureDocs")
 
