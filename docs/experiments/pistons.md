@@ -16,6 +16,45 @@ Keep Minecraft's part loop. Lithium 0.26.6 reuses moving shapes. Minecraft still
 its swept box for each target. The head has a plate and a rod. Both can matter, but the loop stops as soon as
 one part gives the full push. Lithium's single-cuboid shortcut doesn't apply to this head
 
+### Small farm pushes
+
+On Minecraft 26.3, `moveCollidedEntities` returns before `toAabbs()` when the entity search is empty.
+Otherwise it splits the shape once per half step. Lithium's moving shape mixin shortcuts the union in
+`getCollisionShape`. The transformed push loop still calls `moveByPositionAndProgress` and
+`PistonMath.getMovementArea` inside the part loop. A single Lithium cuboid returns a list with its bounds
+
+We recorded both half steps of eastward pushes. Counts matched with and without Lithium on each step.
+The search box is excluded. The drops and chickens started 0.08 blocks above the floor, spaced 0.13 apart
+along X in rows of four. All targets moved
+
+| Moved block | Targets    | Part sweeps | Distinct boxes |
+| ----------- | ---------- | ----------: | -------------: |
+| Head        | 1 drop     |           1 |              1 |
+| Head        | 8 drops    |          14 |              2 |
+| Head        | 4 chickens |           7 |              2 |
+| Stone       | 8 drops    |           8 |              1 |
+| Slime       | 8 drops    |           8 |              1 |
+| Honey       | 8 drops    |           8 |              1 |
+
+We replayed the captured target boxes and checked the ordered sweeps and push distances against Minecraft.
+The table gives median ns per head step with eight drops. Each variant warmed up for 14,400 calls per input,
+then rotated through nine batches of 2,500. Timings include shape splitting and exclude search and movement
+
+| Lithium | Half step | Original | Reuse first sweep | Original B/step |
+| ------- | --------: | -------: | ----------------: | --------------: |
+| Off     |         1 |      243 |               265 |             232 |
+| Off     |         2 |      421 |               464 |             232 |
+| On      |         1 |      297 |               350 |             304 |
+| On      |         2 |      370 |               427 |             304 |
+
+Reusing the first sweep with a progress check saved no bytes and lost time in all four cases.
+C2 compiled both loops. Feeding the original loop the parts directly brought allocation down to 0 B
+and took 59 to 106 ns. Only revisit shape splitting if it shows up in a real farm profile.
+The GameTests cover a drop touched only by the rod and a callback that finishes the piston before the
+second drop. Reusing the old plate would push that drop too
+
+### Stacked TNT
+
 We pushed 3,000 TNT east over obsidian for two ticks. The counts exclude the outer entity search box.
 Only two swept boxes were distinct per tick. The prototype prepared them once and rebuilt them if a target
 callback changed the piston. Single targets and shapes with more than two parts kept the original loop

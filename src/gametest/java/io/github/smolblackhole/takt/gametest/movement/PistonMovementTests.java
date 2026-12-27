@@ -17,16 +17,83 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.piston.PistonHeadBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.material.PushReaction;
 import net.minecraft.world.phys.Vec3;
 
 public final class PistonMovementTests {
+    private static final BlockState EAST_HEAD =
+            Blocks.PISTON_HEAD.defaultBlockState().setValue(PistonHeadBlock.FACING, Direction.EAST);
+
     @GameTest
     public void pistonHeadPushesEachTargetByItsOwnOverlap(GameTestHelper helper) {
-        var head =
-                Blocks.PISTON_HEAD
-                        .defaultBlockState()
-                        .setValue(PistonHeadBlock.FACING, Direction.EAST);
-        checkPush(helper, head, true, 0);
+        checkPush(helper, EAST_HEAD, true, 0);
+    }
+
+    @GameTest
+    public void rodPushesOnlyItemsInsideItsSweep(GameTestHelper helper) {
+        var cell = new BlockPos(2, 1, 2);
+        var origin = Vec3.atLowerCornerOf(helper.absolutePos(cell));
+        try (var entities = new TestEntities(helper)) {
+            // Both drops are behind the plate. Only the center drop overlaps the rod
+            var center = entities.dropNetherrack(cell);
+            var side = entities.dropNetherrack(cell);
+            center.setPos(origin.add(-0.16, 0.4, 0.5));
+            side.setPos(origin.add(-0.16, 0.4, 0.18));
+            var before = center.position();
+            var beside = side.position();
+            var piston = PistonFixture.placeMovingPiston(helper, cell, EAST_HEAD, true);
+            PistonFixture.advanceHalfBlock(helper, piston);
+            helper.assertTrue(
+                    center.position().distanceTo(before.add(0.51, 0, 0)) < 1e-6,
+                    "Rod pushes the center drop by a full step plus clearance");
+            helper.assertValueEqual(
+                    side.position(), beside, "The outer search box cannot push a drop");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void recheckHeadPositionAfterFirstPush(GameTestHelper helper) {
+        var cell = new BlockPos(2, 1, 2);
+        var pos = helper.absolutePos(cell);
+        var piston = PistonFixture.placeMovingPiston(helper, cell, EAST_HEAD, true);
+        var visited = new ArrayList<ItemEntity>();
+        var pushed = new ArrayList<ItemEntity>();
+        class FinishingDrop extends ItemEntity {
+            FinishingDrop(double z) {
+                super(
+                        helper.getLevel(),
+                        pos.getX() + 0.25,
+                        pos.getY() + 0.1,
+                        pos.getZ() + z,
+                        Items.STONE.getDefaultInstance());
+            }
+
+            @Override
+            public PushReaction getPistonPushReaction() {
+                visited.add(this);
+                return super.getPistonPushReaction();
+            }
+
+            @Override
+            public void move(MoverType type, Vec3 delta) {
+                super.move(type, delta);
+                if (type == MoverType.PISTON) {
+                    pushed.add(this);
+                    piston.finalTick();
+                }
+            }
+        }
+        try (var entities = new TestEntities(helper)) {
+            var first = entities.spawn(new FinishingDrop(0.25));
+            var second = entities.spawn(new FinishingDrop(0.75));
+            PistonFixture.advanceHalfBlock(helper, piston);
+            helper.assertTrue(
+                    visited.equals(List.of(first, second)), "Both drops checked in order");
+            helper.assertTrue(
+                    pushed.equals(List.of(first)), "The plate has moved past the second drop");
+        }
+        helper.succeed();
     }
 
     @GameTest

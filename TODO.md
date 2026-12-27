@@ -4,21 +4,21 @@
 
 ## Current work
 
-The cleanup checks passed locally. Start with
-[piston geometry](#piston-movement), then [chunk access](#chunk-access-across-workloads) and
-[TNT explosions](#tnt-explosions). Keep the existing workloads and controls
+The cleanup checks passed locally. Next, check empty
+[piston searches](#piston-movement). Finish the piston review before [chunk access](#chunk-access-across-workloads)
+and [TNT explosions](#tnt-explosions)
 
 ## Review production code
 
 ### Piston movement
 
-Start with geometry only. Work down this list in order
+Work down this list in order
 
-1. [ ] Check [collision geometry](docs/experiments/pistons.md#piston-sweep-geometry) on ordinary farm loads.
-   Count distinct swept boxes per piston step and repeated calculations per target, with and without Lithium.
-   C2 already removes temporary boxes in the stacked TNT case. Check what still runs after warm-up.
-   Try skipping that work without a cache only if it matters. Preserve part order and callback changes
-2. [ ] Check which empty searches can stop before the entity lookup
+1. [x] Keep the [part loop](docs/experiments/pistons.md#small-farm-pushes). Reusing the first sweep slowed
+   both head steps with eight drops, with and without Lithium. The warmed loop allocated 0 B with parts
+   supplied. Revisit `toAabbs()` only if a farm profile points there. Rod and callback GameTests passed
+2. [ ] Check which empty searches can stop before the entity lookup. Count empty results and calls that
+   a section check could skip. Include neighboring sections with entities reaching into the search box
 3. [ ] Trace [piston movement](docs/experiments/pistons.md#block-contacts) after contact.
    Check for redundant movement calculations. Keep block effects when the target stays put
    - [ ] Check [ground reads](docs/experiments/pistons.md#ground-reads) left after the TNT guard.
