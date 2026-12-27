@@ -8,8 +8,11 @@ import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.item.PrimedTnt;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.piston.MovingPistonBlock;
+import net.minecraft.world.level.block.piston.PistonBaseBlock;
+import net.minecraft.world.level.block.piston.PistonHeadBlock;
 import net.minecraft.world.level.block.piston.PistonMovingBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.PistonType;
 import net.minecraft.world.phys.Vec3;
 
 public record PistonFixture(Vec3 start, PrimedTnt tnt) {
@@ -40,6 +43,32 @@ public record PistonFixture(Vec3 start, PrimedTnt tnt) {
         level.setBlockAndUpdate(pos, state);
         level.setBlockEntity(piston);
         return piston;
+    }
+
+    public static PistonMovingBlockEntity retractStickyPiston(
+            GameTestHelper helper, BlockPos cell) {
+        var base =
+                Blocks.STICKY_PISTON
+                        .defaultBlockState()
+                        .setValue(PistonBaseBlock.FACING, Direction.EAST)
+                        .setValue(PistonBaseBlock.EXTENDED, true);
+        var head =
+                Blocks.PISTON_HEAD
+                        .defaultBlockState()
+                        .setValue(PistonHeadBlock.FACING, Direction.EAST)
+                        .setValue(PistonHeadBlock.TYPE, PistonType.STICKY);
+        helper.setBlock(cell, base);
+        helper.setBlock(cell.east(), head);
+        var level = helper.getLevel();
+        var pos = helper.absolutePos(cell);
+        helper.assertTrue(
+                base.triggerEvent(
+                        level,
+                        pos,
+                        PistonBaseBlock.TRIGGER_CONTRACT,
+                        Direction.EAST.get3DDataValue()),
+                "Sticky piston retracts");
+        return (PistonMovingBlockEntity) level.getBlockEntity(pos);
     }
 
     public static void advanceHalfBlock(GameTestHelper helper, PistonMovingBlockEntity piston) {

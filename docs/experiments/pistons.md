@@ -175,6 +175,33 @@ The second used 21 after 32, passed the move arguments directly and cleared move
 Compare medians within each pair. The first Lithium gain disappeared on the second setup. The unchanged wall
 control also varied, from 1,264 to 1,431 ns without Lithium in the first run
 
+## Sticky piston retraction
+
+On retraction, Minecraft checks the entity's new position after the head pushes it. Only the source piston
+can push it back out of the base. In a sweep of ten starting positions, the first half step hit five drops
+and pushed four back out. Both moves run block effects. The GameTests check their order, a drop that stays
+clear, a push clipped by the base and a stone block pulled by the sticky piston
+
+Lithium 0.26.6 precomputes the combined base and head shapes in `getCollisionShape`. The transformed
+`fixEntityWithinPistonBase` still calls `Shapes.block().bounds()` for each target. Takt supplies the immutable
+unit box there. Minecraft offsets it to the base and checks the intersection as usual. Replacing the second
+distance calculation with a clamp saved no additional bytes
+
+We replayed `moveCollidedEntities` with eight drops per half step, resetting positions and piston deltas
+before each call. The probe switched only the unit box lookup. Ordered hashes of positions, X piston deltas
+and horizontal collision flags matched. Medians in µs per call across 11 alternating pairs of 320 calls
+after 40 warm-up pairs
+
+| Lithium | Half step | Original | Unit box | Bytes saved |
+| ------- | --------: | -------: | -------: | ----------: |
+| Off     |         1 |    24.91 |    22.63 |       1,280 |
+| Off     |         2 |    33.65 |    31.23 |       1,280 |
+| On      |         1 |    15.76 |    15.80 |           0 |
+| On      |         2 |    30.75 |    28.37 |           0 |
+
+Batch times overlapped in all four pairs. Keep the allocation saving without Lithium. The short replay
+doesn't establish a throughput gain
+
 ## Lithium collision lists
 
 For ordinary TNT moving horizontally on one axis without stepping up, pass Lithium's sweeper directly to

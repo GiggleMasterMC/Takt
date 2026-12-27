@@ -17,6 +17,7 @@ import net.minecraft.world.entity.item.PrimedTnt;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.piston.PistonHeadBlock;
+import net.minecraft.world.level.block.piston.PistonMovingBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.PushReaction;
 import net.minecraft.world.phys.Vec3;
@@ -126,6 +127,84 @@ public final class PistonMovementTests {
                     visited.equals(List.of(first, second)), "Both drops checked in order");
             helper.assertTrue(
                     pushed.equals(List.of(first)), "The plate has moved past the second drop");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void stickyHeadOnlyCorrectsDropsInsideTheBase(GameTestHelper helper) {
+        var cell = new BlockPos(2, 1, 2);
+        var piston = PistonFixture.retractStickyPiston(helper, cell);
+        var pos = helper.absolutePos(cell);
+        class Drop extends ItemEntity {
+            final List<Double> contactEdges = new ArrayList<>();
+
+            Drop(double x) {
+                super(
+                        helper.getLevel(),
+                        pos.getX() + x,
+                        pos.getY() + 0.1,
+                        pos.getZ() + 0.2,
+                        Items.STONE.getDefaultInstance());
+            }
+
+            @Override
+            public void applyEffectsFromBlocks(Vec3 from, Vec3 to) {
+                contactEdges.add(getBoundingBox().minX - pos.getX());
+                super.applyEffectsFromBlocks(from, to);
+            }
+
+            void checkEdges(double... expected) {
+                helper.assertValueEqual(contactEdges.size(), expected.length, "Block effect count");
+                for (int i = 0; i < expected.length; i++) {
+                    helper.assertTrue(
+                            Math.abs(contactEdges.get(i) - expected[i]) < 1e-6,
+                            "Expected west edge "
+                                    + expected[i]
+                                    + " at contact "
+                                    + i
+                                    + ", got "
+                                    + contactEdges);
+                }
+            }
+        }
+
+        try (var entities = new TestEntities(helper)) {
+            var inside = entities.spawn(new Drop(1.25));
+            var clear = entities.spawn(new Drop(1.75));
+            PistonFixture.advanceHalfBlock(helper, piston);
+            inside.checkEdges(0.99, 1.02);
+            clear.checkEdges(1.115);
+        }
+
+        // A fresh drop has the full piston movement allowance for the second half step
+        try (var entities = new TestEntities(helper)) {
+            var clipped = entities.spawn(new Drop(1.25));
+            PistonFixture.advanceHalfBlock(helper, piston);
+            clipped.checkEdges(0.75, 1.02);
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void pulledStoneDoesNotPushTheDropBackOut(GameTestHelper helper) {
+        var cell = new BlockPos(2, 1, 2);
+        helper.setBlock(cell.east(2), Blocks.STONE);
+        var piston = PistonFixture.retractStickyPiston(helper, cell);
+        var pos = helper.absolutePos(cell);
+        var stone = (PistonMovingBlockEntity) helper.getLevel().getBlockEntity(pos.east());
+        helper.assertTrue(
+                stone != null && stone.getMovedState().is(Blocks.STONE),
+                "Sticky piston pulls stone");
+        PistonFixture.advanceHalfBlock(helper, piston);
+
+        try (var entities = new TestEntities(helper)) {
+            var drop = entities.dropNetherrack(cell);
+            drop.setPos(pos.getX() + 1.75, pos.getY() + 0.1, pos.getZ() + 0.2);
+            PistonFixture.advanceHalfBlock(helper, stone);
+            helper.assertTrue(
+                    Math.abs(drop.getBoundingBox().maxX - (pos.getX() + 1.49)) < 1e-6,
+                    "Drop stays just west of the pulled block");
         }
         helper.succeed();
     }
