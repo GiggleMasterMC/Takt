@@ -4,9 +4,9 @@
 
 from tools.server import Console
 from tools.benchmark.metrics import Metric, Role, Source
-from tools.benchmark.scenario import Scenario, Snapshot, TickMode
+from tools.benchmark.scenario import Prepared, Snapshot, TickMode
 
-from tools.fixtures.datapack import Datapack
+from tools.fixtures.datapack import Datapack, wait_for_sites
 from tools.fixtures.entities import grazing_animals
 from tools.fixtures.players import CarpetPlayer, check_players
 from tools.fixtures.structures import Region
@@ -32,11 +32,10 @@ STATS: dict[tuple[str, str], str] = {
 }
 
 
-class Mixed(Scenario):
+class Mixed(Prepared):
     description = "Five Carpet players walking, fighting, farming and building"
     mode = TickMode.FLEXIBLE
     requires = ("carpet",)
-    prepared = True
     namespace = "takt_bench"
     storage = "workload"
     pack_description = "Takt Carpet benchmark"
@@ -47,6 +46,18 @@ class Mixed(Scenario):
 
     def build(self, pack: Datapack) -> None:
         build_sites(pack)
+
+    def prepare(self, console: Console) -> None:
+        console.send(
+            "execute in minecraft:overworld run function takt_bench:load_sites"
+        )
+        # A forced region ticket starts generation. Wait for the outer chunk corners before building
+        wait_for_sites(console, "takt_bench", "TAKT_SITES_LOADED")
+        console.query(
+            "execute in minecraft:overworld run function takt_bench:build",
+            r"TAKT_SITES_BUILT",
+        )
+        console.send("function takt_bench:objectives")
 
     def start(self, console: Console) -> None:
         console.send("execute in minecraft:overworld run function takt_bench:spawn")

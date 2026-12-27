@@ -185,7 +185,7 @@ class VerticalTests(unittest.TestCase):
                 "-c",
                 "import sys; from tools.__main__ import main; "
                 "assert main(['report', sys.argv[1]]) == 0; "
-                "assert not any(m.startswith(('tools.scenarios', 'tools.benchmark.scenarios')) for m in sys.modules)",
+                "assert not any(m.startswith('tools.scenarios') for m in sys.modules)",
                 self.root,
             ],
             capture_output=True,

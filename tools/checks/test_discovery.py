@@ -95,10 +95,16 @@ def test_invalid_id_fails_before_import(package: ModuleType) -> None:
         discover(package)
 
 
-def test_reserved_name_fails_before_import(package: ModuleType) -> None:
-    write(package, "moving_drops.py", "raise RuntimeError()")
-    with pytest.raises(ValueError, match="duplicate benchmark name"):
-        discover(package, reserved={"moving-drops"})
+def test_duplicate_module_across_package_roots(package: ModuleType) -> None:
+    write(package, "lane.py", IMPLEMENTATION)
+    other = Path(package.__path__[0]) / "other"
+    other.mkdir()
+    (other / "lane.py").write_text("raise RuntimeError()", encoding="utf-8")
+    with (
+        patch.object(package, "__path__", [*package.__path__, str(other)]),
+        pytest.raises(ValueError, match="duplicate benchmark name"),
+    ):
+        discover(package)
 
 
 def test_one_file_supplies_plan_mods_and_datapack(

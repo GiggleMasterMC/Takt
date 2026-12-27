@@ -123,7 +123,7 @@ repository root before opening a PR
 
 ## Add a benchmark scenario
 
-Add one public file under `tools/scenarios/`. For a shorter piston row, create `short_rows.py`
+Add one public file under `tools/scenarios/`. For example, `short_rows.py` can reuse the piston fixture
 
 ```python
 from tools.fixtures.pistons import PistonLayout
@@ -141,7 +141,7 @@ constructor. Discovery ignores imported classes and files starting with `_`. Kee
 
 For a different workload, implement [Scenario](../tools/benchmark/scenario.py). Use `build(pack)` to write the
 datapack and `validate(sample)` to check cumulative work at setup, after warm-up and after measurement.
-Keep run state in the world and snapshots. The runner validates each snapshot
+`validate_run(initial, before, after, sprint)` checks progress across intervals. Keep run state in the world and snapshots
 
 For a stress pack, put block changes in `StressSetup.terrain`, entities in `spawn` and observations in
 `counters`. Call `setup.write()` once after all fixtures have contributed their commands.
@@ -153,9 +153,13 @@ Use deltas for cumulative counters, snapshots for start and end counts and probe
 Diagnostics can differ between variants. Offline reports read the schema from `benchmark.json` and check the
 completion marker against the recorded workload. Runs without a saved schema need a new measurement
 
-Set `feature`
-for a default A/B switch, `requires` for required mod IDs and `probes` for extra instrumentation.
+Set `feature` for the default A/B switch, `requires` for mod IDs and `probes` for extra instrumentation.
 Use `start(console)` only for commands needed between spawning and the first snapshot
+
+Tick workloads default to sprint. Choose `TickMode.FLEXIBLE` to allow paced ticks and sprint. Use `Prepared`
+for sites built once in the fixture, `Generation` for chunk completion or `PacedScan` for fixed-order scans.
+Keep a load parameter separate from the A/B switch. Define `parameter` and `with_load(value)` to support
+[explicit load selection](benchmarks/README.md#compare-builds-under-load)
 
 For JVM instrumentation, implement `SampleProbe` in `src/benchmark/java/taktbench` and add `@Probe("lane-count")`.
 Tag its mixins under `taktbench.mixin` with `@ProbeMixin("lane-count")`. Run `./gradlew benchmarkProbeJar` and set

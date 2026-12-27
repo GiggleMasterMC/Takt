@@ -30,7 +30,11 @@ Use `--keep-server` only for debugging. Use a fresh output name under `.local/re
 - `--baseline .local/reference.jar` compares a reference with the current build. Select another candidate with
   `--build PATH`. For two complete boolean configs use `--config A.properties B.properties` on a shared build
 - `--minimal` selects Carpet and Fabric API. Use `--with ID` and `--without ID` to adjust the selection.
-  `--matrix` runs the four Lithium/VMP combinations. Check the selection with `--plan` first
+  `--matrix` runs the four Lithium/VMP combinations. Keep the full pack for a world built with modded blocks
+  and points of interest. Removing their mods can invalidate the saved world
+- `--load sticky-blocks=2` sets the number of sticky blocks per piston row (0 to 10). Repeat the option to
+  compare specific loads. Each selected load gets its own A/B and B/A runs in every selected mod environment.
+  Use `python -m tools bench pistons --load sticky-blocks=2 --load sticky-blocks=6 --plan` to preview eight JVMs
 - `--sprint` runs uncapped. At 20 TPS each JVM takes six minutes to warm up and two minutes to measure.
   TNT and piston scenarios require sprint
 - `vertical` needs the local fixed-order probes and candidate in `.local/experiments/vertical/`. It targets
@@ -42,7 +46,9 @@ Use `--keep-server` only for debugging. Use a fresh output name under `.local/re
 Each tick comparison starts four JVMs in A/B then B/A order. Each warms up for 7,200 ticks and measures 2,400.
 The runner freezes the builds and probe, records the effective mod and feature states and checks the requested
 settings before warm-up. It marks a run complete with `taktbench-complete` after shutdown and validation.
-The report withholds medians for incomplete runs, wrong order or unequal work
+The report withholds medians for incomplete runs, wrong order or unequal work. It reads the saved metrics and
+units from the manifest, so you can remove or change a scenario and still inspect its runs. Results predating
+the metric schema need a new run
 
 The mixed workload uses five Carpet players. Two walk separate routes, one fights husks, one harvests wheat and
 one places blocks. Check both waypoint counts, kills, harvests and placements before comparing tick times
@@ -96,9 +102,8 @@ Keep CSV diagnostics separate from the deterministic results in `taktbench-repla
 
 To add a workload, see [Add a benchmark scenario](../development.md#add-a-benchmark-scenario)
 
-The runner builds each arena in a
-fresh fixture copy and checks populations and items at setup, after warm-up and at the end. Only bridge scenarios
-need a Carpet player. All scenarios except TNT run in the Overworld
+Each arena starts in a fresh copy of the fixture. The runner checks populations and items at setup, after
+warm-up and at the end. Only bridge scenarios need a Carpet player. All arenas except TNT run in the Overworld
 
 - `fire` keeps 240 sheep burning with regeneration. Both effects last 12,000 ticks
 - `flock` keeps 320 chickens ticking in a fenced pen
@@ -115,7 +120,7 @@ need a Carpet player. All scenarios except TNT run in the Overworld
 - [`tnt`](#tnt-explosions) checks repeated detonations, block drops and two bursts of 10,000 TNT
 
 ```sh
-python -m tools bench items --feature mixin.watercurrent --output item-stress --sprint --jfr --movement-queue
+python -m tools bench moving-drops --feature mixin.watercurrent --output item-stress --sprint --jfr --movement-queue
 ```
 
 The report counts crossings, distinct cows that crossed, hopper transfers and merges. Fixed drops have unlimited
@@ -162,7 +167,7 @@ the ordered hits, damage, success flags, impulses, resulting velocities, block c
 The report repeats that check from `parity/`. A mismatch stops the comparison. The four timed JVMs load no trace
 hooks. Their 10,000-TNT bursts check explosion counts only
 
-The probe seeds explosions by index within each tick. After the waves the runner disables drops and fires 10,000 TNT
+The probe seeds explosions by index within each tick. After the waves the scenario disables drops and fires 10,000 TNT
 at 49 positions above obsidian with four glass blocks and three iron golems. It repeats the setup in the same JVM.
 Each burst must finish in one tick. Read `first-ticks.csv` and `repeat-ticks.csv` for durations and the matching
 `*-metrics.json` files for CPU and allocation. The report covers only the waves. A command limit during setup or

@@ -4,9 +4,10 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 import json
 from pathlib import Path
-
+from time import monotonic
 
 from tools.fixtures.structures import ARENA_FLOOR, Region
+from tools.server import Console
 
 ARENA_MIN, ARENA_MAX = -48, 48
 ITEM_SPACING = 2
@@ -73,3 +74,18 @@ def arena(pack: Datapack, *, margin: int = 0) -> StressSetup:
         "loaded", [f"execute {region.loaded(ARENA_FLOOR)} run say TAKT_STRESS_LOADED"]
     )
     return StressSetup(pack)
+
+
+def wait_for_sites(console: Console, namespace: str, message: str) -> None:
+    deadline = monotonic() + 180
+    while monotonic() < deadline:
+        try:
+            console.query(
+                f"execute in minecraft:overworld run function {namespace}:loaded",
+                message,
+                5,
+            )
+        except TimeoutError:
+            continue
+        return
+    raise TimeoutError(f"Benchmark regions failed to load. See {console.log}")

@@ -176,8 +176,6 @@ def read_actions(
     for metric in metrics:
         key = metric.name
         if metric.source == Source.DELTA:
-            if not stress and not delta[key]:
-                raise ValueError(f"Workload action stalled: {key}")
             values[key] = delta[key]
         elif metric.source == Source.SNAPSHOT:
             values[f"start_{key}"] = before[key]

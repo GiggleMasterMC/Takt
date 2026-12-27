@@ -1,4 +1,4 @@
-"""Contract for tick benchmarks backed by a generated datapack"""
+"""Workload contracts for tick samples, paced scans and chunk generation"""
 
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping
@@ -87,7 +87,6 @@ class Scenario(Definition):
     def with_load(cls, value: int) -> "Scenario":
         raise ValueError(f"{cls.__name__} has no load parameter")
 
-    prepared: ClassVar[bool] = False
     freeze_on_sprint: ClassVar[bool] = False
     namespace: ClassVar[str] = "takt_stress"
     storage: ClassVar[str] = "work"
@@ -121,3 +120,11 @@ class Scenario(Definition):
         sprint: Callable[[int], int],
     ) -> dict[str, int]:
         raise NotImplementedError("Burst labels require a measurement hook")
+
+
+class Prepared(Scenario):
+    """Build the sites once, in the fixture, before copying it into each run"""
+
+    @abstractmethod
+    def prepare(self, console: Console) -> None:
+        """Generate sites and scoreboard objectives"""
