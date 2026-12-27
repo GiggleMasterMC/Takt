@@ -3,9 +3,12 @@
 # pyright: strict
 
 from collections.abc import Callable, Iterable
+from functools import cache
 from pathlib import Path
 
-from . import pistons
+from tools.benchmark.discovery import discover
+from tools.benchmark.scenario import Scenario, Snapshot, TickMode
+
 from .storage import (
     EXTRA_SCENARIOS,
     append_extra_scenario,
@@ -16,12 +19,8 @@ from .pack import Datapack
 from .tnt import create_tnt_pack
 
 
-SPRINT_ONLY = {
-    "tnt": ("-Dtaktbench.tnt=true",),
-    **{name: layout.jvm for name, layout in pistons.SCENARIOS.items()},
-}
-SCENARIOS = (
-    *SPRINT_ONLY,
+BUILT_INS = (
+    "tnt",
     "fire",
     "flock",
     "drops",
@@ -31,6 +30,31 @@ SCENARIOS = (
     "combined",
     *EXTRA_SCENARIOS,
 )
+
+
+@cache
+def catalog() -> dict[str, type[Scenario]]:
+    return discover(reserved=(*BUILT_INS, "items", "mixed", "vertical", "worldgen"))
+
+
+def scenario_names() -> tuple[str, ...]:
+    return (*BUILT_INS, *catalog())
+
+
+def requires_sprint(name: str | None) -> bool:
+    if name and (definition := catalog().get(name)):
+        return definition.mode is TickMode.SPRINT
+    return name == "tnt"
+
+
+def validate_mode(name: str, sprint: bool) -> None:
+    if name in catalog() or name == "tnt":
+        required = requires_sprint(name)
+        if required != sprint:
+            mode = "sprint" if required else "normal ticks"
+            raise ValueError(f"{name} requires {mode}")
+
+
 BRIDGE_PLAYER = "TaktTempt"
 ARENA_MIN, ARENA_MAX = -48, 48
 # The mixed benchmark pads are at Y=210. These arenas reuse the prepared chunks above them
@@ -76,8 +100,6 @@ def has_bridge(scenario: str) -> bool:
 
 
 def wanted_counts(scenario: str) -> dict[str, int]:
-    if scenario in pistons.SCENARIOS:
-        return {"piston_home": pistons.LANES}
     expected = wanted_extra_counts(scenario)
     if scenario in ("fire", "combined"):
         expected["fire_animals"] = FIRE_ROWS * FIRE_COLUMNS
@@ -109,8 +131,6 @@ COUNTERS = frozenset(
         "merge_collapsed",
         "waves",
         "pushed",
-        "piston_pushes",
-        "piston_returns",
     }
 )
 
@@ -133,11 +153,14 @@ def validate_stress_counts(
     warmup: int,
     sprint: bool,
 ) -> None:
-    if scenario in pistons.SCENARIOS:
-        pistons.validate_interval(warmup, ticks, sprint)
-        pistons.validate_positions(initial, 0)
-        pistons.validate_positions(before, warmup)
-        pistons.validate_positions(after, warmup + ticks)
+    if definition := catalog().get(scenario):
+        validate_mode(scenario, sprint)
+        if warmup <= 0 or ticks <= 0:
+            raise ValueError("Both intervals must be positive")
+        case = definition()
+        case.validate(Snapshot(0, initial))
+        case.validate(Snapshot(warmup, before))
+        case.validate(Snapshot(warmup + ticks, after))
         return
     expected = wanted_counts(scenario)
     for boundary, sample in (("setup", initial), ("warm-up", before), ("end", after)):
@@ -352,10 +375,8 @@ def create_stress_pack(pack: Path, scenario: str) -> None:
     if scenario == "tnt":
         create_tnt_pack(datapack)
         return
-    if scenario in pistons.SCENARIOS:
-        pistons.create_piston_pack(
-            datapack, ARENA_FLOOR + 1, pistons.SCENARIOS[scenario]
-        )
+    if definition := catalog().get(scenario):
+        definition().build(datapack)
         return
     function = datapack.function
 

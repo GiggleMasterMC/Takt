@@ -10,6 +10,9 @@ from tools.benchmark.scenarios.pack import Datapack
 from tools.server import Console
 
 
+PROBE_FLAGS = {"piston-movement": "-Dtaktbench.pistonFarm=true"}
+
+
 class TickMode(Enum):
     SPRINT = "sprint"
     NORMAL = "normal"
@@ -21,6 +24,7 @@ class Snapshot:
 
     ticks: int
     counts: Mapping[str, int]
+    explosions: int = 0
 
 
 class Scenario(ABC):

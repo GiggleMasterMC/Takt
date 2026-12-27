@@ -23,7 +23,8 @@ python -m tools report mixed-run
 fixture. Its world and mod inventory must match the recorded hashes. Each JVM gets a disposable working copy.
 Use `--keep-server` only for debugging. Use a fresh output name under `.local/results/` for each comparison
 
-- By default A has no Takt and B uses the current build. Both use the same probe and selected mods
+- `pistons` and `piston-farm` toggle `mixin.pistonmovement` by default. Use `--no-feature` to compare
+  A without Takt against B with the current build. Other scenarios default to that comparison
 - `--feature mixin.pistonmovement` disables the feature on A and enables it on B using the same build.
   The runner discovers feature IDs from each JAR. It clears inherited Takt overrides in the working copy
 - `--baseline .local/reference.jar` compares a reference with the current build. Select another candidate with
@@ -93,6 +94,8 @@ Keep CSV diagnostics separate from the deterministic results in `taktbench-repla
 
 ## Run a stress scenario
 
+To add a workload, see [Add a benchmark scenario](../development.md#add-a-benchmark-scenario)
+
 The runner builds each arena in a
 fresh fixture copy and checks populations and items at setup, after warm-up and at the end. Only bridge scenarios
 need a Carpet player. All scenarios except TNT run in the Overworld
@@ -128,8 +131,8 @@ tick. The return schedule stays fixed across variants
 ## Piston farm
 
 ```sh
-python -m tools bench piston-farm --feature mixin.pistonmovement --output piston-farm-lithium
-python -m tools bench piston-farm --feature mixin.pistonmovement --without lithium --output piston-farm-plain
+python -m tools bench piston-farm --output piston-farm-lithium
+python -m tools bench piston-farm --without lithium --output piston-farm-plain
 ```
 
 Sixteen sticky pistons move parallel rows every 20 ticks. Slime and honey alternate so neighboring rows stay

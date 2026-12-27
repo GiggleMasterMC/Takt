@@ -2,15 +2,20 @@
 
 from collections.abc import Iterator
 from importlib import import_module
-import sys
-from unittest.mock import patch
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
 from types import ModuleType
+from unittest.mock import patch
+from zipfile import ZipFile
 
 import pytest
 
+from tools import scenarios
+from tools.benchmark import cli, runner
 from tools.benchmark.discovery import discover
+from tools.benchmark.scenarios import stress
+from tools.checks.test_variant import build
 from tools.server.config import LOCAL
 
 
@@ -68,6 +73,8 @@ class Partial(Scenario):
         ("", "found 0"),
         (IMPLEMENTATION + "class Extra(Example): pass", "found 2"),
         (IMPLEMENTATION + "    def __init__(self, arg): pass", "no arguments"),
+        (IMPLEMENTATION + "    probes = ('typo',)", "unknown benchmark probe"),
+        (IMPLEMENTATION + "    mode = 'sprint'", "invalid tick mode"),
         ("raise RuntimeError('broken import')", "broken import"),
     ],
 )
@@ -89,3 +96,70 @@ def test_reserved_name_fails_before_import(package: ModuleType) -> None:
     write(package, "moving_drops.py", "raise RuntimeError()")
     with pytest.raises(ValueError, match="duplicate benchmark name"):
         discover(package, reserved={"moving-drops"})
+
+
+def test_one_file_supplies_plan_mods_and_datapack(
+    package: ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(
+        package,
+        "new_lane.py",
+        """
+from tools.scenarios.pistons import Pistons
+from tools.fixtures.pistons import PistonLayout
+
+class NewLane(Pistons):
+    requires = ("lithium",)
+    layout = PistonLayout(sticky_blocks=2)
+""",
+    )
+    root = Path(package.__path__[0])
+    mods = root / "mods"
+    mods.mkdir()
+    with ZipFile(mods / "lithium.jar", "w") as archive:
+        archive.writestr("fabric.mod.json", '{"id":"lithium"}')
+    probe = root / "probe.jar"
+    with ZipFile(probe, "w") as archive:
+        archive.writestr("fabric.mod.json", '{"id":"takt_benchmark_probe"}')
+    jar = build(root / "takt.jar", "mixin.pistonmovement")
+    args = [
+        "new-lane",
+        "--plan",
+        "--fixture",
+        str(root),
+        "--build",
+        str(jar),
+        "--probe",
+        str(probe),
+        "--java",
+        sys.executable,
+    ]
+    stress.catalog.cache_clear()
+    try:
+        with (
+            patch.object(scenarios, "__path__", [str(root), *scenarios.__path__]),
+            patch.object(runner, "run") as run,
+        ):
+            assert cli.execute("bench", args) == 0
+            plan = capsys.readouterr().out
+            assert "mixin.pistonmovement=False" in plan
+            assert "mixin.pistonmovement=True" in plan
+            assert "Lithium=True" in plan
+            assert "7200 + 2400 ticks (sprint)" in plan
+            assert cli.execute("bench", [*args, "--no-feature"]) == 0
+            assert "without Takt" in capsys.readouterr().out
+            with pytest.raises(ValueError, match="lithium"):
+                cli.execute("bench", [*args, "--without", "lithium"])
+            with pytest.raises(ValueError, match="requires sprint"):
+                cli.execute("bench", [*args, "--no-sprint"])
+            run.assert_not_called()
+            pack = root / "pack"
+            stress.create_stress_pack(pack, "new-lane")
+            commands = (pack / "data/takt_stress/function/build.mcfunction").read_text(
+                encoding="utf-8"
+            )
+            assert commands.count("minecraft:slime_block") == 16
+            assert commands.count("minecraft:honey_block") == 16
+    finally:
+        stress.catalog.cache_clear()
+        sys.modules.pop("tools.scenarios.new_lane", None)

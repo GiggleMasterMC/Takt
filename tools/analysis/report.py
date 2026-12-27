@@ -20,7 +20,12 @@ from tools.analysis.parity import compare_replay
 from tools.analysis.jfr import jfr_summary
 from tools.benchmark.schedule import MEASUREMENT_TICKS, WARMUP_TICKS, orders
 from tools.benchmark.scenarios import tnt
-from tools.benchmark.scenarios.stress import COUNTERS, SCENARIOS, validate_stress_counts
+from tools.benchmark.scenarios.stress import (
+    COUNTERS,
+    catalog,
+    scenario_names,
+    validate_stress_counts,
+)
 from tools.benchmark.scenarios.workload import STATS
 from tools.variant import validate_name
 
@@ -177,13 +182,15 @@ def read_actions(
             tnt.validate_waves(delta, ticks, explosions["measurement"])
             for label in tnt.BURSTS:
                 tnt.validate_burst(label, explosions[label])
+        definition = catalog().get(scenario)
+        counters = definition.counters if definition else COUNTERS
         work: dict[str, int] = {}
         for label, snapshot in (("start", before), ("end", after)):
             work.update(
                 {
                     f"{label}_{key}": value
                     for key, value in snapshot.items()
-                    if key not in COUNTERS
+                    if key not in counters
                 }
             )
             if "item_units" in snapshot:
@@ -193,7 +200,7 @@ def read_actions(
                 work[f"{label}_lost_units"] = (
                     initial["item_units"] - snapshot["item_units"]
                 )
-        work.update({key: value for key, value in delta.items() if key in COUNTERS})
+        work.update({key: value for key, value in delta.items() if key in counters})
         return work
     expected = {f"{name}_{label}" for (name, _), label in STATS.items()}
     if delta.keys() != expected or any(value <= 0 for value in delta.values()):
@@ -435,7 +442,7 @@ def report(results: Path, tool: Path | None) -> int:
     scenario = None
     if workload == "stress":
         name = manifest.get("scenario")
-        if not isinstance(name, str) or name not in SCENARIOS:
+        if not isinstance(name, str) or name not in scenario_names():
             print(f"Unsupported stress scenario: {name!r}", file=sys.stderr)
             return 1
         scenario = name

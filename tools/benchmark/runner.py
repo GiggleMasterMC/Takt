@@ -19,11 +19,14 @@ from tools.benchmark.inputs import (
 )
 from tools.benchmark.platform import configure_mods, pinned_process
 from tools.benchmark.schedule import Comparison, WARMUP_TICKS, MEASUREMENT_TICKS, orders
-from tools.benchmark.scenarios import pistons, tnt
+from tools.benchmark.scenario import PROBE_FLAGS, Snapshot
+from tools.benchmark.scenarios import tnt
 from tools.benchmark.scenarios.stress import (
     BRIDGE_PLAYER,
-    SCENARIOS,
-    SPRINT_ONLY,
+    catalog,
+    requires_sprint,
+    scenario_names,
+    validate_mode,
     create_stress_pack,
     has_bridge,
     wanted_counts,
@@ -101,12 +104,12 @@ class Benchmark(Launch):
                 raise ValueError("Expected a dimension ID and positive radius")
         elif not self.probe:
             raise ValueError("A tick comparison needs the benchmark probe")
-        if self.workload == "stress" and self.scenario not in SCENARIOS:
+        if self.workload == "stress" and self.scenario not in scenario_names():
             raise ValueError(f"Unknown stress scenario {self.scenario}")
         if self.scenario and self.workload != "stress":
             raise ValueError("Only stress runs use scenarios")
-        if self.scenario in SPRINT_ONLY and not self.sprint:
-            raise ValueError(f"{self.scenario} requires sprint")
+        if self.scenario:
+            validate_mode(self.scenario, self.sprint)
         if self.output.resolve().is_relative_to(
             self.fixture.resolve()
         ) or self.fixture.resolve().is_relative_to(self.output.resolve()):
@@ -116,8 +119,10 @@ class Benchmark(Launch):
 
 def benchmark_config(args: Launch) -> ServerConfig:
     options: list[str] = list(JVM)
-    if args.scenario and args.scenario in SPRINT_ONLY:
-        options.extend(SPRINT_ONLY[args.scenario])
+    if args.scenario == "tnt":
+        options.append("-Dtaktbench.tnt=true")
+    if args.scenario and (definition := catalog().get(args.scenario)):
+        options.extend(PROBE_FLAGS[probe] for probe in definition.probes)
     if args.movement_queue:
         options.extend(
             ("--add-opens=java.base/java.util=ALL-UNNAMED", "-Dtaktbench.movement=true")
@@ -290,6 +295,12 @@ def spawn_stress(
             "execute in minecraft:overworld run function takt_stress:bridge/start",
             r"TAKT_STRESS_BRIDGE_STARTED",
         )
+    if definition := catalog().get(scenario):
+        case = definition()
+        case.start(console)
+        initial = stress_counts(console)
+        case.validate(Snapshot(0, initial))
+        return initial
     initial = stress_counts(console)
     expected = wanted_counts(scenario)
     if any(initial.get(key) != count for key, count in expected.items()):
@@ -377,7 +388,9 @@ def stop_profiles(args: Benchmark, directory: Path, console: Console) -> None:
 
 def execute_workload(args: Benchmark, directory: Path, console: Console) -> None:
     initial: dict[str, int] | None = None
-    freeze_flow = args.scenario in ("moving-drops", *SPRINT_ONLY) and args.sprint
+    freeze_flow = (
+        args.scenario == "moving-drops" or requires_sprint(args.scenario)
+    ) and args.sprint
     if args.scenario:
         initial = spawn_stress(console, args.scenario, freeze_flow=freeze_flow)
         sample = stress_counts
@@ -391,10 +404,14 @@ def execute_workload(args: Benchmark, directory: Path, console: Console) -> None
         )
     start_profiles(args, directory, console)
     before = sample(console)
+    definition = catalog().get(args.scenario) if args.scenario else None
+    case = definition() if definition else None
+    if case is not None:
+        case.validate(Snapshot(WARMUP_TICKS, before, warm_blasts))
     blasts = probe_ticks(console, MEASUREMENT_TICKS, args.sprint)
     after = sample(console)
-    if args.scenario in pistons.SCENARIOS and (warm_blasts or blasts):
-        raise ValueError("Unexpected explosions during piston test")
+    if case is not None:
+        case.validate(Snapshot(WARMUP_TICKS + MEASUREMENT_TICKS, after, blasts))
     if before.keys() != after.keys():
         raise AssertionError(
             f"Work counters changed from {before} to {after}. See {console.log}"

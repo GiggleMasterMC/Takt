@@ -121,6 +121,32 @@ To exercise process startup, timeout handling and cleanup without Minecraft, run
 `python -B -m pytest tools/checks`. Run `pyright`, `ruff check tools` and `ruff format --check tools` from the
 repository root before opening a PR
 
+## Add a benchmark scenario
+
+Add one public file under `tools/scenarios/`. For a shorter piston row, create `short_rows.py`
+
+```python
+from tools.fixtures.pistons import PistonLayout
+from tools.scenarios.pistons import Pistons
+
+
+class ShortRows(Pistons):
+    description = "Two sticky blocks and a concrete tip per lane"
+    layout = PistonLayout(sticky_blocks=2)
+```
+
+Run `python -m tools bench short-rows --plan` to check the mods, A/B variants and JVM count.
+The filename supplies the CLI name. Each public module defines one concrete scenario with a no-argument
+constructor. Discovery ignores imported classes and files starting with `_`. Keep imports free of side effects
+
+For a different workload, implement [Scenario](../tools/benchmark/scenario.py). Use `build(pack)` to write the
+datapack and `validate(sample)` to check cumulative work at setup, after warm-up and after measurement.
+Keep run state in the world and snapshots. The report creates a fresh scenario to check saved counts
+
+Declare cumulative counter names in `counters`. Other counts appear as start and end values. Set `feature`
+for a default A/B switch, `requires` for required mod IDs and `probes` for extra instrumentation.
+Use `start(console)` only for commands needed between spawning and the first snapshot
+
 ## Feature ownership
 
 Give each Vanilla patch a package under `features.<name>` and each mod adapter a package under `integrations.<name>`.

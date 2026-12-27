@@ -8,7 +8,7 @@ import sys
 from tools.analysis.report import report
 from tools.benchmark import replay, runner, schedule
 from tools.benchmark.scenarios import vertical
-from tools.benchmark.scenarios.stress import SCENARIOS, SPRINT_ONLY
+from tools.benchmark.scenarios.stress import catalog, requires_sprint, scenario_names
 from tools.environment import ModSelection
 from tools.matrix import LIBS, Matrix, environments, fixture_path, local_path
 from tools.server.config import LOCAL, java_executable
@@ -27,14 +27,14 @@ def cpu_list(value: str) -> tuple[int, ...]:
     return cpus
 
 
-def comparison(args: argparse.Namespace) -> schedule.Comparison:
+def comparison(args: argparse.Namespace, feature: str | None) -> schedule.Comparison:
     current = Variant.from_jar(args.build, "B") if args.build else Variant.current("B")
-    if args.feature:
+    if feature:
         if args.config:
             raise ValueError("Choose a feature or a config pair")
         return schedule.Comparison(
-            replace(current, name="A").disable(args.feature),
-            current.enable(args.feature),
+            replace(current, name="A").disable(feature),
+            current.enable(feature),
         )
     if args.config:
         return schedule.Comparison(
@@ -53,13 +53,20 @@ def plan(args: argparse.Namespace, java: Path) -> list[runner.Benchmark]:
     fixture = fixture_path(args.fixture)
     matrix = Matrix.load(fixture)
     scenario = "moving-drops" if args.scenario == "items" else args.scenario
-    workload = "stress" if scenario in SCENARIOS else scenario
+    definition = catalog().get(scenario)
+    workload = "stress" if scenario in scenario_names() else scenario
     output = result_path(args.output or args.scenario)
     base = (
         ModSelection.pack()
         if not args.minimal
         else ModSelection.minimal("fabric-api", "carpet")
     )
+    feature = args.feature
+    if definition:
+        if not (feature or args.no_feature or args.baseline or args.config):
+            feature = definition.feature
+        base = base.with_mods(*definition.requires)
+        print(f"{scenario}: {definition.description}")
     if args.spark:
         base = base.with_mods("spark")
     if workload == "worldgen":
@@ -67,9 +74,9 @@ def plan(args: argparse.Namespace, java: Path) -> list[runner.Benchmark]:
     choices = environments(
         base.with_mods(*args.include).without(*args.exclude), args.matrix
     )
-    pair = comparison(args)
+    pair = comparison(args, feature)
     probe = None if workload == "worldgen" else args.probe
-    sprint = args.sprint if args.sprint is not None else scenario in SPRINT_ONLY
+    sprint = args.sprint if args.sprint is not None else requires_sprint(scenario)
     for resolved in pair.resolve():
         settings = " ".join(
             f"{change.id}={change.enabled}" for change in resolved.overrides
@@ -78,6 +85,10 @@ def plan(args: argparse.Namespace, java: Path) -> list[runner.Benchmark]:
     jobs: list[runner.Benchmark] = []
     for env in choices:
         mods = matrix.resolve(env, probe=probe)
+        if definition and (
+            missing := set(definition.requires).difference(mods.required)
+        ):
+            raise ValueError(f"{env.name} lacks required mods: {sorted(missing)}")
         job = runner.Benchmark(
             java=java,
             cpus=args.cpus,
@@ -95,7 +106,7 @@ def plan(args: argparse.Namespace, java: Path) -> list[runner.Benchmark]:
             dimension=args.dimension,
             center=tuple(args.center),
             radius=args.radius,
-            feature=args.feature,
+            feature=feature,
             movement_queue=args.movement_queue,
         )
         job.validate()
@@ -163,14 +174,12 @@ def execute(command: str, argv: list[str]) -> int:
         "scenario",
         choices=("all", *replay.EXPECTED)
         if command == "replay"
-        else (*SCENARIOS, "items", "mixed", "worldgen", "vertical"),
+        else (*scenario_names(), "items", "mixed", "worldgen", "vertical"),
     )
     parser.add_argument("--output")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--feature", help="Disable on A, enable on B")
-    mode.add_argument(
-        "--baseline", type=Path, help="Reference Takt JAR (default: no Takt)"
-    )
+    mode.add_argument("--baseline", type=Path, help="Reference Takt JAR for A")
     mode.add_argument("--config", type=Path, nargs=2, metavar=("A", "B"))
     parser.add_argument("--build", type=Path, help="Candidate or shared Takt JAR")
     parser.add_argument("--probe", type=Path, default=LIBS / "takt-benchmark-probe.jar")
@@ -200,7 +209,7 @@ def execute(command: str, argv: list[str]) -> int:
             matrix,
             tuple(matrix.resolve(env, probe=args.probe) for env in choices),
         )
-        pair = comparison(args)
+        pair = comparison(args, args.feature)
         pair.resolve()
         output = result_path(args.output or "replay-" + args.scenario)
         for job in jobs:
@@ -210,6 +219,11 @@ def execute(command: str, argv: list[str]) -> int:
                 jobs, matrix.fixture, java, pair, output, args.feature, args.keep_server
             )
         return 0
+    mode.add_argument(
+        "--no-feature",
+        action="store_true",
+        help="Compare without Takt against the candidate",
+    )
     parser.add_argument("--sprint", action=argparse.BooleanOptionalAction, default=None)
     for option in (
         "minimal",
@@ -227,6 +241,7 @@ def execute(command: str, argv: list[str]) -> int:
         if any(
             (
                 args.feature,
+                args.no_feature,
                 args.baseline,
                 args.build,
                 args.config,

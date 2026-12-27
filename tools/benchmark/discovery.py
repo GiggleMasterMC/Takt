@@ -8,7 +8,7 @@ import re
 from types import ModuleType
 
 from tools import scenarios
-from tools.benchmark.scenario import Scenario
+from tools.benchmark.scenario import PROBE_FLAGS, Scenario, TickMode
 
 
 def scenario_type(module: ModuleType) -> type[Scenario]:
@@ -31,6 +31,11 @@ def scenario_type(module: ModuleType) -> type[Scenario]:
         raise ValueError(
             f"{module.__name__}: scenario must accept no arguments"
         ) from error
+    if cls.mode not in tuple(TickMode):
+        raise ValueError(f"{module.__name__}: invalid tick mode {cls.mode!r}")
+    for probe in cls.probes:
+        if probe not in PROBE_FLAGS:
+            raise ValueError(f"{module.__name__}: unknown benchmark probe {probe!r}")
     return cls
 
 

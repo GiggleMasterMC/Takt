@@ -4,7 +4,7 @@
 
 ## Current work
 
-Start with benchmark discovery and the piston scenarios. Then trace
+Next, extract shared benchmark fixtures. Then trace
 [explosion visibility](#tnt-explosions) with Lithium and Polymer
 
 ## Piston movement

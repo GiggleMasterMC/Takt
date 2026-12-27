@@ -357,6 +357,16 @@ class BenchmarkTests(unittest.TestCase):
             runner.run(self.args)
         self.assertIn("A: no complete runs", self.report(1))
 
+    def test_invalid_piston_warmup_stops_before_measurement(self) -> None:
+        self.args = replace(self.args, scenario="piston-farm")
+        self.initial = dict(piston_home=16, piston_pushes=0, piston_returns=0)
+        self.before = dict(piston_home=16, piston_pushes=5760, piston_returns=5759)
+        self.blasts = [0]
+        with self.assertRaisesRegex(ValueError, "Pistons after 7200 ticks"):
+            runner.run(self.args)
+        self.assertEqual(len(self.started), 1)
+        self.assertFalse(any(d.exists() for d in self.workspaces))
+
     def test_incomplete_waves_stop_before_bursts(self) -> None:
         self.blasts[1] -= 1
         with patch.object(runner, "measure_bursts") as bursts:

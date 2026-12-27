@@ -7,7 +7,9 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from tools.analysis.report import read_actions
-from tools.benchmark.scenarios import pistons, stress
+from tools.benchmark.scenario import Snapshot
+from tools.benchmark.scenarios import stress
+from tools.fixtures import pistons
 from tools.benchmark.schedule import MEASUREMENT_TICKS, WARMUP_TICKS
 from tools.server.config import LOCAL
 
@@ -21,8 +23,13 @@ class PistonTests(unittest.TestCase):
         LOCAL.mkdir(exist_ok=True)
         self.root = Path(self.enterContext(TemporaryDirectory(dir=LOCAL)))
 
+    def test_load_must_fit_the_forced_chunk(self) -> None:
+        for size in (-1, 11):
+            with self.assertRaisesRegex(ValueError, "0 to 10"):
+                pistons.PistonLayout(sticky_blocks=size)
+
     def test_pushes_and_returns_check_the_original_lane_order(self) -> None:
-        self.assertIn("pistons", stress.SCENARIOS)
+        self.assertIn("pistons", stress.scenario_names())
         pack = self.root / "takt_stress"
         stress.create_stress_pack(pack, "pistons")
         functions = {
@@ -72,6 +79,13 @@ class PistonTests(unittest.TestCase):
                 self.assertIn(f"if block {x} {cell}", home)
             self.assertIn(f"if block 15 {y} {z} minecraft:air", home)
 
+    def test_only_the_farm_requests_timing_and_both_reject_explosions(self) -> None:
+        for name, probes in (("pistons", ()), ("piston-farm", ("piston-movement",))):
+            scenario = stress.catalog()[name]()
+            self.assertEqual(scenario.probes, probes)
+            with self.assertRaisesRegex(ValueError, "explosions"):
+                scenario.validate(Snapshot(2400, sample(1920), explosions=1))
+
     def test_report_counts_only_measured_strokes(self) -> None:
         path = self.root / "work.json"
         counts = {
@@ -108,4 +122,13 @@ class PistonTests(unittest.TestCase):
     def test_requires_complete_cycles_and_sprint(self) -> None:
         for args in ((7200, 2400, False), (7199, 2400, True), (7200, 2401, True)):
             with self.assertRaises(ValueError):
-                pistons.validate_interval(*args)
+                warmup, ticks, sprint = args
+                stress.validate_stress_counts(
+                    "pistons",
+                    sample(0),
+                    sample(5760),
+                    sample(7680),
+                    ticks,
+                    warmup,
+                    sprint,
+                )
