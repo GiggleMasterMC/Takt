@@ -3,9 +3,9 @@ package io.github.smolblackhole.takt.features.pistonmovement.mixins;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
-import io.github.smolblackhole.takt.features.pistonmovement.TntCollisionBox;
+import io.github.smolblackhole.takt.features.pistonmovement.ItemOrTntCollisionBox;
+import io.github.smolblackhole.takt.features.pistonmovement.PistonMovement;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.item.PrimedTnt;
 import net.minecraft.world.level.EntityGetter;
 import net.minecraft.world.phys.AABB;
 import org.spongepowered.asm.mixin.Mixin;
@@ -27,10 +27,8 @@ interface EntityGetterMixin {
             double margin,
             Operation<AABB> original,
             @Local(argsOnly = true) Entity source) {
-        if (source != null
-                && source.getClass() == PrimedTnt.class
-                && box.getClass() == AABB.class) {
-            return new TntCollisionBox(box, margin);
+        if (source != null && PistonMovement.isItemOrTnt(source) && box.getClass() == AABB.class) {
+            return new ItemOrTntCollisionBox(box, margin);
         }
         return original.call(box, margin);
     }

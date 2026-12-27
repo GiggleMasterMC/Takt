@@ -4,7 +4,7 @@
 
 A moving piston finds nearby entities, tests each against the parts of its shape and moves the ones it touches.
 The head, slime and honey tests cover different push behavior. The large stacks below use primed TNT.
-Ground reads, the Lithium list shortcut and the section filter below rely on TNT-specific behavior
+Only airborne TNT skips ground reads. Dropped items also use the section filter and the Lithium list shortcut
 
 In a 30-second Spark profile with stacked TNT, `moveCollidedEntities` appeared in 54.3% of server thread
 samples. Through this caller, `Entity.move` accounted for 31.4% and `applyEffectsFromBlocks` for 15.7%.
@@ -202,9 +202,37 @@ after 40 warm-up pairs
 Batch times overlapped in all four pairs. Keep the allocation saving without Lithium. The short replay
 doesn't establish a throughput gain
 
+## Slime launches
+
+Minecraft sets the velocity along the push axis before testing the swept face. A drop behind that face can
+gain speed without moving. Keep the launch, the simulation check and the push reaction in their original order.
+The GameTests also cover a wall, two overlapping drops and a solid item subclass that ignores the launch
+
+The work we could skip came after the launch. Without Lithium, each moving drop searched the section again.
+Use the existing TNT filter for ordinary drops too. Lithium 0.26.6 already selects possible blockers in
+`WorldHelper.getEntitiesForCollision`. Its transformed movement loop still builds a lazy list. Takt can
+use the sweeper directly for these horizontal pushes. Both shortcuts also apply outside piston movement
+
+We replayed the second half step of an eastward slime push with stationary drops in two rows. Each row
+compares the original TNT-only shortcut with the same shortcut enabled for drops. Times cover
+`moveCollidedEntities` in µs per half step. We reset positions, speeds and piston deltas before each call.
+Ordered hashes of those values and horizontal collision flags matched
+
+| Lithium | Drops | Free before / after | Wall before / after | B saved per drop (free / wall) |
+| ------- | ----: | ------------------: | ------------------: | -----------------------------: |
+| Off     |     8 |       14.49 / 13.37 |       15.00 / 17.27 |                        48 / 48 |
+| Off     |   128 |     314.83 / 183.09 |     336.59 / 206.61 |                        48 / 48 |
+| On      |     8 |       15.39 / 11.97 |         9.26 / 7.58 |                      168 / 112 |
+| On      |   128 |     132.14 / 115.81 |     126.90 / 126.43 |                      168 / 112 |
+
+Medians cover nine alternating pairs after 16 warm-up pairs, with 1,024 drops per batch. The slower wall
+result with eight drops reversed in a short repeat without Lithium (11.78 to 10.84 µs, 24 warm-up pairs,
+2,048 drops per batch, opposite starting order). The allocation saving held. Small pushes need a longer
+run before drawing conclusions about speed
+
 ## Lithium collision lists
 
-For ordinary TNT moving horizontally on one axis without stepping up, pass Lithium's sweeper directly to
+For ordinary TNT and drops moving horizontally on one axis without stepping up, pass Lithium's sweeper directly to
 `Shapes.collide`. Check pending entities, the world border and the final block in that order. Lithium held
 back the final block on all 6,000 wall moves. Disabling either `integration.lithium` or `mixin.pistonmovement`
 restores Lithium's loop
@@ -219,7 +247,7 @@ probe. Keep Minecraft's block list
 
 ## TNT collision queries without Lithium
 
-For TNT collision queries, count exact `PrimedTnt` and `ItemEntity` instances together. Skip a section
+For TNT and drop collision queries, count exact `PrimedTnt` and `ItemEntity` instances together. Skip a section
 containing only those classes. When they outnumber the rest, keep potential obstacles in section order
 and check their current bounds and collision rules. At a tie or below, release the list and scan normally.
 Subclasses stay eligible. Ordinary entity queries still see everything

@@ -2,13 +2,13 @@ package io.github.smolblackhole.takt.integrations.lithium.mixins.pistonmovement;
 
 import com.llamalad7.mixinextras.sugar.Local;
 import com.llamalad7.mixinextras.sugar.ref.LocalBooleanRef;
+import io.github.smolblackhole.takt.features.pistonmovement.PistonMovement;
 import java.util.ArrayList;
 import java.util.List;
 import net.caffeinemc.mods.lithium.common.entity.LithiumEntityCollisions;
 import net.caffeinemc.mods.lithium.common.entity.movement.ChunkAwareBlockCollisionSweeperVoxelShape;
 import net.minecraft.core.Direction;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.item.PrimedTnt;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -43,7 +43,7 @@ abstract class PistonCollisionMixin {
             @Local(ordinal = 1) AABB query,
             @Local ChunkAwareBlockCollisionSweeperVoxelShape blocks) {
         if (entity == null
-                || entity.getClass() != PrimedTnt.class
+                || !PistonMovement.isItemOrTnt(entity)
                 || movement.y != 0
                 || (movement.x == 0) == (movement.z == 0)
                 || pending == null

@@ -11,7 +11,7 @@ Set the feature ID in `config/takt.properties` and restart. Use `/takt status` t
   Requires `carpet`, `fabric-networking-api-v1`
 
 - `integration.lithium` (On by default)
-  Use section counts for resting items, skip TNT air rays and stream single-axis TNT collisions
+  Use section counts for resting items, skip TNT air rays and stream single-axis collisions for drops and TNT
   Adapts `mixin.blockcontacts`, `mixin.explosionrays`, `mixin.pistonmovement`
   Requires `lithium`
 
@@ -55,7 +55,7 @@ Set the feature ID in `config/takt.properties` and restart. Use `/takt status` t
   Skip unrelated single-item advancement checks on inventory changes
 
 - `mixin.pistonmovement` (On by default)
-  Reuse piston base bounds. Skip TNT and item collisions for TNT and ground reads on free horizontal TNT pushes
+  Reuse piston base bounds. Skip collisions among drops and TNT and ground reads on free horizontal TNT pushes
 
 - `mixin.portals` (On by default)
   Reuse the current chunk while reading portal creation candidates

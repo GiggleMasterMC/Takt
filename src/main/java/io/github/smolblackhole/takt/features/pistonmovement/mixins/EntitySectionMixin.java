@@ -4,13 +4,12 @@ import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
-import io.github.smolblackhole.takt.features.pistonmovement.TntCollisionBox;
+import io.github.smolblackhole.takt.features.pistonmovement.ItemOrTntCollisionBox;
+import io.github.smolblackhole.takt.features.pistonmovement.PistonMovement;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Iterator;
 import net.minecraft.util.ClassInstanceMultiMap;
-import net.minecraft.world.entity.item.ItemEntity;
-import net.minecraft.world.entity.item.PrimedTnt;
 import net.minecraft.world.level.entity.EntityAccess;
 import net.minecraft.world.level.entity.EntitySection;
 import net.minecraft.world.phys.AABB;
@@ -23,13 +22,6 @@ abstract class EntitySectionMixin {
     @Unique private int takt$nonBlockers;
     @Unique private ArrayList<EntityAccess> takt$potentialBlockers;
 
-    @Unique
-    private static boolean takt$cannotBlockTnt(EntityAccess entity) {
-        // Both inherit Entity.canBeCollidedWith. Subclasses can override it
-        var type = entity.getClass();
-        return type == PrimedTnt.class || type == ItemEntity.class;
-    }
-
     @ModifyExpressionValue(
             method = "add",
             at =
@@ -41,7 +33,7 @@ abstract class EntitySectionMixin {
         if (!added) {
             return false;
         }
-        if (takt$cannotBlockTnt(entity)) {
+        if (PistonMovement.isItemOrTnt(entity)) {
             takt$nonBlockers++;
         } else if (takt$potentialBlockers != null) {
             if (takt$potentialBlockers.size() + 1 >= takt$nonBlockers) {
@@ -64,7 +56,7 @@ abstract class EntitySectionMixin {
         if (!removed) {
             return false;
         }
-        if (takt$cannotBlockTnt(entity)) {
+        if (PistonMovement.isItemOrTnt(entity)) {
             takt$nonBlockers--;
             if (takt$potentialBlockers != null
                     && takt$potentialBlockers.size() >= takt$nonBlockers) {
@@ -93,7 +85,7 @@ abstract class EntitySectionMixin {
             ClassInstanceMultiMap<? extends EntityAccess> storage,
             Operation<Iterator<?>> original,
             @Local(argsOnly = true) AABB box) {
-        if (!(box instanceof TntCollisionBox) || takt$nonBlockers == 0) {
+        if (!(box instanceof ItemOrTntCollisionBox) || takt$nonBlockers == 0) {
             return original.call(storage);
         }
         if (takt$potentialBlockers != null) {
@@ -109,7 +101,7 @@ abstract class EntitySectionMixin {
 
         var candidates = new ArrayList<EntityAccess>(remaining);
         for (var entity : storage) {
-            if (!takt$cannotBlockTnt(entity)) {
+            if (!PistonMovement.isItemOrTnt(entity)) {
                 candidates.add(entity);
             }
         }

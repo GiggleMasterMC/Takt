@@ -215,6 +215,98 @@ public final class PistonMovementTests {
     }
 
     @GameTest
+    public void slimeAcceleratesBeforeCheckingTheSweptFace(GameTestHelper helper) {
+        var cell = new BlockPos(2, 1, 2);
+        var origin = Vec3.atLowerCornerOf(helper.absolutePos(cell));
+        var piston =
+                PistonFixture.placeMovingPiston(
+                        helper, cell, Blocks.SLIME_BLOCK.defaultBlockState(), true);
+        try (var entities = new TestEntities(helper)) {
+            var behind = entities.dropNetherrack(cell);
+            var ahead = entities.dropNetherrack(cell);
+            behind.setPos(origin.add(-0.5, 0.1, 0.5));
+            ahead.setPos(origin.add(0.25, 0.1, 0.5));
+            var start = behind.position();
+            var velocity = new Vec3(-0.5, 0.25, -0.125);
+            behind.setDeltaMovement(velocity);
+            ahead.setDeltaMovement(velocity);
+            PistonFixture.advanceHalfBlock(helper, piston);
+
+            var launch = new Vec3(1, velocity.y, velocity.z);
+            helper.assertValueEqual(
+                    behind.getDeltaMovement(), launch, "Slime accelerates the rear drop");
+            helper.assertValueEqual(behind.position(), start, "Only the front drop moves");
+            helper.assertValueEqual(
+                    ahead.getDeltaMovement(), launch, "Keep both transverse components");
+            helper.assertTrue(
+                    Math.abs(ahead.getBoundingBox().minX - (origin.x + 0.51)) < 1e-6,
+                    "Front drop clears the moving face");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void slimePushStopsAtTheSolidDropBeforeTheWall(GameTestHelper helper) {
+        var cell = new BlockPos(2, 1, 2);
+        var origin = Vec3.atLowerCornerOf(helper.absolutePos(cell));
+        helper.setBlock(cell.east(), Blocks.OBSIDIAN);
+        var piston =
+                PistonFixture.placeMovingPiston(
+                        helper, cell, Blocks.SLIME_BLOCK.defaultBlockState(), true);
+        PistonFixture.advanceHalfBlock(helper, piston);
+        try (var entities = new TestEntities(helper)) {
+            var blocked = entities.dropNetherrack(cell);
+            var wall = entities.dropNetherrack(cell);
+            var other = entities.dropNetherrack(cell);
+            blocked.setPos(origin.add(0.75, 0.1, 0.25));
+            wall.setPos(origin.add(0.75, 0.1, 0.75));
+            other.setPos(wall.position());
+            var solid =
+                    entities.spawn(
+                            new ItemEntity(
+                                    helper.getLevel(),
+                                    origin.x + 1.0625,
+                                    origin.y + 0.1,
+                                    origin.z + 0.25,
+                                    Items.STONE.getDefaultInstance()) {
+                                @Override
+                                public boolean canBeCollidedWith(Entity other) {
+                                    return true;
+                                }
+
+                                @Override
+                                public PushReaction getPistonPushReaction() {
+                                    return PushReaction.IGNORE_ENTITY;
+                                }
+                            });
+            var face = solid.getBoundingBox().minX;
+            var start = solid.position();
+            solid.setDeltaMovement(Vec3.ZERO);
+            PistonFixture.advanceHalfBlock(helper, piston);
+
+            helper.assertValueEqual(
+                    solid.position(), start, "Ignore the solid drop during the push");
+            helper.assertValueEqual(
+                    solid.getDeltaMovement(), Vec3.ZERO, "No launch for ignored entities");
+            helper.assertTrue(
+                    Math.abs(blocked.getBoundingBox().maxX - face) < 1e-6,
+                    "The solid drop stops the first lane");
+            for (var drop : List.of(wall, other)) {
+                helper.assertTrue(
+                        Math.abs(drop.getBoundingBox().maxX - (origin.x + 1)) < 1e-6,
+                        "Ordinary drops reach the wall together");
+            }
+            for (var drop : List.of(blocked, wall, other)) {
+                helper.assertTrue(drop.horizontalCollision, "Horizontal collision");
+                // Minecraft negates the eastward speed before multiplying by zero bounciness
+                helper.assertValueEqual(
+                        drop.getDeltaMovement().x, -0.0, "Collision cancels the launch");
+            }
+        }
+        helper.succeed();
+    }
+
+    @GameTest
     public void retractingHoneyPushesBothTargetsWest(GameTestHelper helper) {
         checkPush(helper, Blocks.HONEY_BLOCK.defaultBlockState(), false, 0);
     }

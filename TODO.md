@@ -4,8 +4,8 @@
 
 ## Current work
 
-The cleanup checks passed locally. Next, trace slime launches
-and subsequent collisions. Finish the [piston review](#piston-movement) before
+The cleanup checks passed locally. Next, count honey block searches
+and check which entities ride the surface. Finish the [piston review](#piston-movement) before
 [chunk access](#chunk-access-across-workloads) and [TNT explosions](#tnt-explosions)
 
 ## Review production code
@@ -28,7 +28,8 @@ Work down this list in order
          All 628 destination checks repeated earlier work in the sample. Keep the sweep when clipping adds cells
 4. [x] Reuse the [unit box on retraction](docs/experiments/pistons.md#sticky-piston-retraction). The probe saved
    160 B per pushed drop without Lithium and none with it. Keep both moves and their block effects
-5. [ ] Check slime acceleration and subsequent collisions
+5. [x] Keep [slime acceleration](docs/experiments/pistons.md#slime-launches) before the face check. Reuse the
+   section filter for drops and stream their single-axis horizontal collisions with Lithium
 6. [ ] Count extra honey lookups and verify which entities ride the moving surface
 7. [ ] Check pushability and connected block groups, including the movement limit
 
