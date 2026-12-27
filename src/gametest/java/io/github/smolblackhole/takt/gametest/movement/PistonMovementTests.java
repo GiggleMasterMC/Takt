@@ -42,7 +42,8 @@ public final class PistonMovementTests {
         var previous = level.getBlockState(pos);
         helper.assertTrue(previous.isAir(), "Free space at the section corner");
         try (var entities = new TestEntities(helper)) {
-            var piston = PistonFixture.placeMovingPiston(level, pos, EAST_HEAD, true);
+            var piston =
+                    PistonFixture.placeMovingPiston(level, pos, EAST_HEAD, Direction.EAST, true);
             PistonFixture.advanceHalfBlock(helper, piston);
 
             // Both drops start below and north of the plate. Only one reaches into its sweep

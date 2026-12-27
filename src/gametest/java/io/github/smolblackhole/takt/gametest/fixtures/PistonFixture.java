@@ -29,17 +29,19 @@ public record PistonFixture(Vec3 start, PrimedTnt tnt) {
 
     public static PistonMovingBlockEntity placeMovingPiston(
             GameTestHelper helper, BlockPos cell, BlockState moved, boolean extending) {
-        return placeMovingPiston(helper.getLevel(), helper.absolutePos(cell), moved, extending);
+        return placeMovingPiston(
+                helper.getLevel(), helper.absolutePos(cell), moved, Direction.EAST, extending);
     }
 
     public static PistonMovingBlockEntity placeMovingPiston(
-            ServerLevel level, BlockPos pos, BlockState moved, boolean extending) {
+            ServerLevel level,
+            BlockPos pos,
+            BlockState moved,
+            Direction facing,
+            boolean extending) {
         var state =
-                Blocks.MOVING_PISTON
-                        .defaultBlockState()
-                        .setValue(MovingPistonBlock.FACING, Direction.EAST);
-        var piston =
-                new PistonMovingBlockEntity(pos, state, moved, Direction.EAST, extending, false);
+                Blocks.MOVING_PISTON.defaultBlockState().setValue(MovingPistonBlock.FACING, facing);
+        var piston = new PistonMovingBlockEntity(pos, state, moved, facing, extending, false);
         level.setBlockAndUpdate(pos, state);
         level.setBlockEntity(piston);
         return piston;

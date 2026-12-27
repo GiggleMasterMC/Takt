@@ -230,6 +230,32 @@ result with eight drops reversed in a short repeat without Lithium (11.78 to 10.
 2,048 drops per batch, opposite starting order). The allocation saving held. Small pushes need a longer
 run before drawing conclusions about speed
 
+## Honey blocks
+
+Horizontal honey searches twice per half step. `moveCollidedEntities` pushes the front, then
+`moveStuckEntities` looks for riders on top. Vertical movement skips the second search. Lithium 0.26.6
+speeds up small section scans and reuses piston shapes. Both searches remain in the transformed code
+
+A push callback can move a new rider onto the surface before the second search. Reusing the first list
+would miss it. The GameTests cover that case on retraction, a supported overhang, the inclusive center
+boundary, airborne drops, ignored push reactions and an upward push
+
+We tried searching both regions together first and skipping both calls if the box was empty. These are
+median ns per eastward half step across nine alternating pairs after 16 warm-up pairs
+
+| Drops        | Without Lithium, before / after | With Lithium, before / after |
+| ------------ | ------------------------------: | ---------------------------: |
+| None         |                        200 / 56 |                     110 / 58 |
+| One airborne |                       163 / 218 |                    190 / 289 |
+| One riding   |                     2480 / 2553 |                  1920 / 2017 |
+| Eight riding |                   18957 / 15825 |                11639 / 12850 |
+
+The check skipped both calls in all 36,000 empty steps per configuration. An occupied box took three
+searches and added 256 B per step without Lithium or 232 B with it. Keep the two original searches
+
+Reusing the local surface box saved 64 B against a hook that always built a fresh box. The unmodified
+empty step already allocated the same 392 B without Lithium and 376 B with it. We dropped the hook
+
 ## Lithium collision lists
 
 For ordinary TNT and drops moving horizontally on one axis without stepping up, pass Lithium's sweeper directly to

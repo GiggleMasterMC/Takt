@@ -4,8 +4,8 @@
 
 ## Current work
 
-The cleanup checks passed locally. Next, count honey block searches
-and check which entities ride the surface. Finish the [piston review](#piston-movement) before
+The cleanup checks passed locally. Next, check pushability,
+connected block groups and the movement limit. Finish the [piston review](#piston-movement) before
 [chunk access](#chunk-access-across-workloads) and [TNT explosions](#tnt-explosions)
 
 ## Review production code
@@ -30,7 +30,8 @@ Work down this list in order
    160 B per pushed drop without Lithium and none with it. Keep both moves and their block effects
 5. [x] Keep [slime acceleration](docs/experiments/pistons.md#slime-launches) before the face check. Reuse the
    section filter for drops and stream their single-axis horizontal collisions with Lithium
-6. [ ] Count extra honey lookups and verify which entities ride the moving surface
+6. [x] Keep both [horizontal honey searches](docs/experiments/pistons.md#honey-blocks). A push can add a rider
+   in the same half step. A combined empty check added a third search whenever a drop rode the block
 7. [ ] Check pushability and connected block groups, including the movement limit
 
 Extend the piston head, slime and retracting honey GameTests as each case comes up
