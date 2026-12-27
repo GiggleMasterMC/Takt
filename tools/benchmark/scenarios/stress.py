@@ -2,19 +2,27 @@
 
 # pyright: strict
 
-from collections.abc import Iterable
 from functools import cache
 from pathlib import Path
 
 from tools.benchmark.discovery import discover
 from tools.benchmark.scenario import Scenario, Snapshot, TickMode
-
 from tools.fixtures.datapack import Datapack, StressSetup, count_entities, store_count
+from tools.fixtures.entities import (
+    BRIDGE_HERD,
+    FIRE_PEN,
+    FLOCK_PEN,
+    bridge_cows,
+    count_stack,
+    fire_animals,
+    fixed_drop,
+    flock,
+)
+from tools.fixtures.players import CarpetPlayer
 from tools.fixtures.structures import (
     ARENA_FLOOR,
     BRIDGE_FLOOR,
     BRIDGE_Z,
-    PEN_FLOOR,
     Region,
     bridge,
     fill,
@@ -66,13 +74,11 @@ def validate_mode(name: str, sprint: bool) -> None:
             raise ValueError(f"{name} requires {mode}")
 
 
-BRIDGE_PLAYER = "TaktTempt"
+BRIDGE_PLAYER = CarpetPlayer("TaktTempt", 4, BRIDGE_FLOOR + 1, BRIDGE_Z)
 ARENA_MIN, ARENA_MAX = -48, 48
 BRIDGE_SWITCH_TICKS = 140
 BRIDGE_POLL_TICKS = 10
 BRIDGE_SITE_ITEMS = range(-4, 5)
-FIRE_ROWS, FIRE_COLUMNS = 15, 16
-FLOCK_ROWS, FLOCK_COLUMNS = 20, 16
 ITEM_SPACING = 2
 FLOW_CHANNEL_PITCH = 16
 FLOW_WATER_LENGTH = 8
@@ -91,13 +97,6 @@ FLOW_BLOCKS = (
     "granite",
     "dirt",
 )
-BRIDGE_HERD = 12
-# Vanilla's special pickup delay disables both pickup and merging for fixed-population scenarios
-NO_PICKUP_OR_MERGE = 32767
-# Leave room for setup, command handling and the probe's arming ticks
-MAX_STRESS_TICKS = 9_600
-FIRE_LIFETIME = 12_000
-UNLIMITED_ITEM_AGE = -32_768
 
 
 def has_bridge(scenario: str) -> bool:
@@ -107,10 +106,10 @@ def has_bridge(scenario: str) -> bool:
 def wanted_counts(scenario: str) -> dict[str, int]:
     expected = wanted_extra_counts(scenario)
     if scenario in ("fire", "combined"):
-        expected["fire_animals"] = FIRE_ROWS * FIRE_COLUMNS
+        expected["fire_animals"] = FIRE_PEN.size
         expected["burning_animals"] = expected["fire_animals"]
     if scenario in ("flock", "combined"):
-        expected["flock_chickens"] = FLOCK_ROWS * FLOCK_COLUMNS
+        expected["flock_chickens"] = FLOCK_PEN.size
     if scenario == "moving-drops":
         lanes = range(ARENA_MIN, ARENA_MAX, ITEM_SPACING)
         rows = range(ARENA_MIN, ARENA_MAX, FLOW_CHANNEL_PITCH)
@@ -204,35 +203,6 @@ def validate_stress_counts(
     validate_extra_counts(scenario, initial, before, after, ticks)
 
 
-def fire_animals() -> Iterable[str]:
-    for row in range(FIRE_ROWS):
-        for column in range(FIRE_COLUMNS):
-            # Regeneration keeps ordinary fire damage active without exhausting the herd mid-run
-            yield (
-                f"summon minecraft:sheep {-46 + column}.5 {PEN_FLOOR + 1} {-46 + row}.5 "
-                f'{{Tags:["tbs_fire"],Fire:{FIRE_LIFETIME}s,PersistenceRequired:1b,'
-                f'active_effects:[{{id:"minecraft:regeneration",amplifier:2b,duration:{FIRE_LIFETIME},'
-                "show_particles:0b,show_icon:0b}]}"
-            )
-
-
-def flock() -> Iterable[str]:
-    for row in range(FLOCK_ROWS):
-        for column in range(FLOCK_COLUMNS):
-            yield (
-                f"summon minecraft:chicken {23 + column}.5 {PEN_FLOOR + 1} {-46 + row}.5 "
-                '{Tags:["tbs_flock"],PersistenceRequired:1b}'
-            )
-
-
-def item(x: int, y: int, z: int, tag: str, block: str = "netherrack") -> str:
-    return (
-        f"summon minecraft:item {x + 0.5} {y} {z + 0.5} "
-        f'{{Tags:["{tag}"],Age:{UNLIMITED_ITEM_AGE}s,PickupDelay:{NO_PICKUP_OR_MERGE}s,'
-        f'Item:{{id:"minecraft:{block}",count:1}}}}'
-    )
-
-
 def add_flow_channels(setup: StressSetup) -> None:
     y = ARENA_FLOOR + 1
     west_wall = ARENA_MIN - 1
@@ -263,7 +233,7 @@ def add_flow_channels(setup: StressSetup) -> None:
                 ]
             )
             setup.spawn.extend(
-                item(x, y, z + index, "tbs_item", block)
+                fixed_drop(x, y, z + index, "tbs_item", block)
                 for index, block in enumerate(FLOW_BLOCKS)
             )
         # Return only drops that reached the ice runout. The simulator still supplies all in-channel motion
@@ -292,13 +262,7 @@ def add_flow_channels(setup: StressSetup) -> None:
         "flow/tick",
         [*recycle, f"schedule function takt_stress:flow/tick {FLOW_POLL_TICKS}t"],
     )
-    setup.pack.function(
-        "flow/count_unit",
-        [
-            "execute store result score #stack tbs_flow run data get entity @s Item.count",
-            "scoreboard players operation #units tbs_flow += #stack tbs_flow",
-        ],
-    )
+    setup.pack.function("flow/count_unit", count_stack("tbs_flow"))
     setup.counters.extend(
         [
             count_entities(
@@ -314,17 +278,6 @@ def add_flow_channels(setup: StressSetup) -> None:
             store_count("flow_elapsed", "elapsed", "tbs_flow"),
         ]
     )
-
-
-def bridge_cows() -> Iterable[str]:
-    for index in range(BRIDGE_HERD):
-        # All starting cells are within the vanilla wheat temptation range of the eastern bait
-        x = -3.9 + (index % 4) * 0.2
-        z = BRIDGE_Z - 1 + index // 4
-        yield (
-            f"summon minecraft:cow {x:.1f} {BRIDGE_FLOOR + 1} {z + 0.5} "
-            '{Tags:["tbs_cow","tbs_west"],PersistenceRequired:1b}'
-        )
 
 
 def count_arrival(side: str, previous_side: str, x: int, dx: int) -> str:
@@ -401,7 +354,7 @@ def create_stress_pack(pack: Path, scenario: str) -> None:
             )
             positions = range(ARENA_MIN, ARENA_MAX, ITEM_SPACING)
             setup.spawn.extend(
-                item(x, ARENA_FLOOR + 1, z, "tbs_item")
+                fixed_drop(x, ARENA_FLOOR + 1, z, "tbs_item")
                 for x in positions
                 for z in positions
             )
@@ -410,7 +363,7 @@ def create_stress_pack(pack: Path, scenario: str) -> None:
         setup.spawn.extend(bridge_cows())
         if scenario in ("bridge-drops", "combined"):
             setup.spawn.extend(
-                item(x, BRIDGE_FLOOR + 1, BRIDGE_Z, "tbs_bridge_item")
+                fixed_drop(x, BRIDGE_FLOOR + 1, BRIDGE_Z, "tbs_bridge_item")
                 for x in BRIDGE_SITE_ITEMS
             )
             setup.counters.append(
@@ -457,21 +410,15 @@ def create_stress_pack(pack: Path, scenario: str) -> None:
             function(
                 f"bridge/{side}",
                 [
-                    f"tp {BRIDGE_PLAYER} {x} {BRIDGE_FLOOR + 1} {BRIDGE_Z + 0.5}",
+                    f"tp {BRIDGE_PLAYER.name} {x} {BRIDGE_FLOOR + 1} {BRIDGE_Z + 0.5}",
                     f"schedule function takt_stress:bridge/{other} {BRIDGE_SWITCH_TICKS}t",
                 ],
             )
-        function(
-            "bridge/player",
-            [
-                f"player {BRIDGE_PLAYER} spawn at 4.5 {BRIDGE_FLOOR + 1} {BRIDGE_Z + 0.5} "
-                "facing 0 0 in minecraft:overworld in survival",
-            ],
-        )
+        function("bridge/player", [BRIDGE_PLAYER.spawn()])
         function(
             "bridge/start",
             [
-                f"item replace entity {BRIDGE_PLAYER} weapon.mainhand with minecraft:wheat",
+                BRIDGE_PLAYER.equip("wheat"),
                 "scoreboard objectives add tbs_bridge dummy",
                 "scoreboard players set #arrivals tbs_bridge 0",
                 "function takt_stress:bridge/east",

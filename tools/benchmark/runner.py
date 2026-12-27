@@ -31,16 +31,9 @@ from tools.benchmark.scenarios.stress import (
     has_bridge,
     wanted_counts,
 )
-from tools.benchmark.scenarios.workload import (
-    BUILDER,
-    FARMER,
-    FIGHTER,
-    STATS,
-    WALKERS,
-    create_pack,
-)
-
+from tools.benchmark.scenarios.workload import PLAYERS, STATS, create_pack
 from tools.environment import Environment
+from tools.fixtures.players import check_players
 from tools.matrix import Matrix, local_path
 from tools.server import Console, Fixture, Server, ServerConfig
 from tools.server.config import LOCAL
@@ -232,12 +225,7 @@ def wait_for_sites(console: Console, namespace: str, message: str) -> None:
 
 def spawn_workload(console: Console) -> None:
     console.send("execute in minecraft:overworld run function takt_bench:spawn")
-    console.expect(r"TaktBuild joined the game", 60)
-    console.send("list")
-    players = console.expect(r"There are \d+ of a max of \d+ players online: (.*)")
-    for player in (*WALKERS, FIGHTER, FARMER, BUILDER):
-        if player not in players[1]:
-            raise AssertionError(f"Carpet bot {player} is missing, see {console.log}")
+    check_players(console, PLAYERS)
     console.send("execute in minecraft:overworld run function takt_bench:start")
 
 
@@ -288,7 +276,7 @@ def spawn_stress(
     if has_bridge(scenario):
         console.query(
             "execute in minecraft:overworld run function takt_stress:bridge/player",
-            rf"{BRIDGE_PLAYER} joined the game",
+            rf"\b{BRIDGE_PLAYER.name} joined the game",
             60,
         )
         console.query(

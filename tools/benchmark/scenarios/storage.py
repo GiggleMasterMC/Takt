@@ -3,6 +3,7 @@
 # pyright: strict
 
 from tools.fixtures.datapack import StressSetup, store_count
+from tools.fixtures.entities import count_stack
 from tools.fixtures.structures import Region
 
 
@@ -119,13 +120,7 @@ def merge_waves(floor: int, setup: StressSetup) -> None:
             f"schedule function takt_stress:merging/wave {MERGE_WAVE_TICKS}t",
         ],
     )
-    setup.pack.function(
-        "merging/sum_item",
-        [
-            f"execute store result score #stack {MERGE_OBJECTIVE} run data get entity @s Item.count",
-            f"scoreboard players operation #units {MERGE_OBJECTIVE} += #stack {MERGE_OBJECTIVE}",
-        ],
-    )
+    setup.pack.function("merging/sum_item", count_stack(MERGE_OBJECTIVE))
     setup.counters.extend(
         [
             f"scoreboard players set #cells {MERGE_OBJECTIVE} 0",
