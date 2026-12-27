@@ -4,7 +4,7 @@
 
 ## Current work
 
-Trace the [explosion visibility](#tnt-explosions) allocations with Lithium and Polymer
+Isolate slow [explosion damage](#tnt-explosions) bursts with visibility enabled
 
 ## Piston movement
 
@@ -14,16 +14,10 @@ Trace the [explosion visibility](#tnt-explosions) allocations with Lithium and P
 
 ## TNT explosions
 
-- [ ] Trace the extra 4.4 GB allocated in some 10,000 TNT bursts with Lithium and Polymer.
-      Compare `mixin.explosionvisibility` off and on. Follow `getSeenPercent` through Lithium's raycast to
-      `BlockBehaviour.getCollisionShape` and Polymer's callback. Check which allocations survive JIT compilation.
-      If a shortcut pays off, verify it locally in A/B and B/A with matching damage, knockback and block changes
-- [ ] Count duplicate `getChunkNow` calls from `emptySection` into `inspect` per target.
-      Keep [visibility](docs/experiments/explosions.md#visibility-between-charges) live across damage callbacks
 - [ ] Isolate the [13-charge slowdown](docs/experiments/explosions.md#small-tnt-waves) on detonation ticks.
       Separate entity lookup, visibility fallback and block work from wave setup. Check drop order, counts,
       positions and cost for zero or one stack
-- [ ] Isolate slow `mixin.explosiondamage` bursts in the full pack. Time entity queries, damage callbacks and
+- [ ] Isolate slow `mixin.explosiondamage` bursts with `mixin.explosionvisibility` on. Time queries, damage callbacks and
       block rays separately. Match [hit order, damage and knockback](docs/experiments/explosions.md#damage-and-knockback)
       and compare the resulting velocities
 - [ ] Trace the [first ray](docs/experiments/explosions.md#block-rays-and-chunk-reads) into each missing chunk

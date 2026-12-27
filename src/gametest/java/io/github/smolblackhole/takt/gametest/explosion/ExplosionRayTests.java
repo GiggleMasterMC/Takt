@@ -2,6 +2,7 @@ package io.github.smolblackhole.takt.gametest.explosion;
 
 import io.github.smolblackhole.takt.explosion.BlastGeometry;
 import io.github.smolblackhole.takt.features.explosionrays.TntRays;
+import io.github.smolblackhole.takt.features.explosionvisibility.ExplosionVisibility;
 import io.github.smolblackhole.takt.gametest.GameTestPaths;
 import io.github.smolblackhole.takt.gametest.fixtures.ExplosionFixture;
 import java.util.ArrayList;
@@ -21,6 +22,7 @@ import net.minecraft.world.level.Explosion;
 import net.minecraft.world.level.ExplosionDamageCalculator;
 import net.minecraft.world.level.ServerExplosion;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 public final class ExplosionRayTests {
@@ -161,21 +163,31 @@ public final class ExplosionRayTests {
             helper.assertTrue(
                     expectedHits.equals(TntRays.trace(point, space, RandomSource.create(17))),
                     "Ordered hits at a negative block corner");
-            helper.assertFalse(BlastGeometry.isAir(level, origin, wall), "Bedrock blocks sight");
-            helper.assertTrue(BlastGeometry.isAir(level, origin, origin.east()), "Air above floor");
+            var eye = Vec3.atCenterOf(origin);
+            var target = new AABB(wall).deflate(0.01);
+            helper.assertFalse(
+                    ExplosionVisibility.isFullyVisible(level, eye, target), "Bedrock blocks sight");
+            helper.assertTrue(
+                    ExplosionVisibility.isFullyVisible(level, eye, target.move(-1, 0, 0)),
+                    "Air above floor");
             fixture.set(wall, Blocks.GLASS);
-            helper.assertFalse(BlastGeometry.isAir(level, origin, wall), "Glass blocks sight");
+            helper.assertFalse(
+                    ExplosionVisibility.isFullyVisible(level, eye, target), "Glass blocks sight");
             helper.assertTrue(BlastGeometry.find(explosion, calculator) == null, "Breakable wall");
             helper.assertFalse(
                     BlastGeometry.canSkipAirRays(explosion, calculator), "Glass needs rays");
             fixture.set(wall, Blocks.WATER);
             helper.assertTrue(BlastGeometry.find(explosion, calculator) == null, "Fluid");
-            helper.assertFalse(BlastGeometry.isAir(level, origin, wall), "Fluid needs raycast");
+            helper.assertFalse(
+                    ExplosionVisibility.isFullyVisible(level, eye, target), "Fluid needs raycast");
             fixture.set(wall, Blocks.MOVING_PISTON);
-            helper.assertFalse(BlastGeometry.isAir(level, origin, wall), "Moving piston");
+            helper.assertFalse(
+                    ExplosionVisibility.isFullyVisible(level, eye, target), "Moving piston");
             helper.assertTrue(BlastGeometry.find(explosion, calculator) == null, "Dynamic shape");
             fixture.set(wall, Blocks.AIR);
-            helper.assertTrue(BlastGeometry.isAir(level, origin, wall), "Air after block update");
+            helper.assertTrue(
+                    ExplosionVisibility.isFullyVisible(level, eye, target),
+                    "Air after block update");
             helper.assertTrue(BlastGeometry.find(explosion, calculator) != null, "Wall removed");
             helper.assertTrue(
                     BlastGeometry.find(explosion, new ExplosionDamageCalculator()) == null,

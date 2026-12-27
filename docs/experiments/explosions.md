@@ -9,6 +9,48 @@ target box, including both endpoints. In nonempty sections, inspect only the int
 or any non-air cell require the original raycast. A hit callback can place a block before the next target.
 Collision shapes can depend on the target, so sharing a shape by position alone would be unsafe
 
+### Allocation profiles
+
+In four saved full-pack JFRs, `mixin.explosionvisibility` was off. The server thread allocated 14.19 GB twice
+and 18.56 GB twice on the second 10,000 TNT burst. Both groups included a run with `mixin.explosiondamage`
+enabled and one with it disabled
+
+Lithium 0.26.6 reuses the clip context in `getSeenPercent`. Each ray still visits blocks in `traverseBlocks`.
+In the transformed `BlockStateBase.getCollisionShape`, Mixin constructs a `CallbackInfoReturnable` before
+Polymer Core 0.18.8 checks whether it handles that block. JFR attributed about 4.42 and 4.64 GB to this
+allocation in the two expensive repeats. Both stacks went through compiled code. The recordings lack
+inlining decisions, so we can't tell why those two JVMs kept the allocation
+
+The air check skips that entire call chain. Read each chunk once per target, check the section's air flag
+and scan the clipped cells only if needed. Pass integer bounds through the scan. Both temporary `BlockPos`
+objects showed up in JFR when the scan took object arguments
+
+With Lithium and Polymer in the full pack, the intermediate single-pass scan cut repeat-burst server
+allocations from 14.19 GB to 1.13 GB in A/B and from 14.19 GB to 1.07 GB in B/A. Both controls landed in
+the cheaper group. That comparison measures the whole toggle. The intermediate scan still passed two
+positions per target and raised small-wave p99 from 2.04 to 2.52 ms and 2.17 to 2.35 ms
+
+### Integer bounds
+
+We then kept visibility enabled and compared the original shortcut (A) with the single-pass integer scan (B).
+Each fresh JVM ran 7,200 warm-up ticks and 2,400 measured ticks with JFR. Each sample completed 120 waves,
+1,440 piston pushes and 1,560 explosions. The isolated replay matched hit and push order, damage, block
+changes, drops and the next RNG draw
+
+| Run | Wave CPU ms/tick | p99 / max ms | First burst s | Repeat s | Repeat CPU s | Repeat GB |
+| --- | ---------------: | -----------: | ------------: | -------: | -----------: | --------: |
+| A1  |             0.33 | 3.10 / 60.33 |          9.78 |     1.58 |         1.25 |     0.727 |
+| B1  |             0.27 | 1.63 / 20.57 |          7.66 |     0.97 |         0.95 |     0.741 |
+| B2  |             0.27 | 1.47 / 18.98 |          7.57 |     1.09 |         1.00 |     0.717 |
+| A2  |             0.32 |  2.00 / 3.25 |          7.77 |     1.10 |         1.00 |     0.727 |
+
+CPU and allocations cover the server thread. Each burst detonated 10,000 TNT in one tick. Wave p99 and CPU
+fell in both pairs. JFR recorded 19.56 and 17.80 ms GC pauses inside the two B maxima. The repeat burst
+tied on CPU in B/A and allocations went in opposite directions. Keep the simpler single lookup and leave
+visibility opt-in
+
+### Earlier visibility tests
+
 We tested the original single-section shortcut in the [full pack](../benchmarks/mod-versions.md#full-pack).
 Each burst used 49 positions, glass obstacles, three golems, fixed IDs and seeds, zero motion and no drops.
 We warmed each JVM with 20 TNT. Times include the probe and cover one tick per size

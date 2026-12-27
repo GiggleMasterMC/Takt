@@ -31,6 +31,44 @@ public final class ExplosionVisibilityTests {
     }
 
     @GameTest
+    public void checkBothSidesOfAnExactSectionEdge(GameTestHelper helper) {
+        try (var fixture = ExplosionFixture.atSectionBoundary(helper)) {
+            var level = helper.getLevel();
+            var edge = fixture.origin();
+            var center = Vec3.atCenterOf(edge.east(2));
+            var box = new AABB(edge);
+            fixture.set(edge.south(2), Blocks.OBSIDIAN);
+            helper.assertTrue(
+                    ExplosionVisibility.isFullyVisible(level, center, box),
+                    "Off-path obsidian leaves the sight line clear");
+            fixture.set(edge.west(), Blocks.GLASS);
+            helper.assertFalse(
+                    ExplosionVisibility.isFullyVisible(level, center, box),
+                    "Ray extension can enter the neighboring section");
+            fixture.set(edge.west(), Blocks.AIR);
+            helper.assertTrue(
+                    ExplosionVisibility.isFullyVisible(level, center, box),
+                    "Removed glass no longer blocks the sight line");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void keepRayMarginWithinBuildHeight(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var top = helper.absolutePos(BlockPos.ZERO).atY(level.getMaxY());
+        var center = Vec3.atCenterOf(top);
+        var box = new AABB(top);
+        helper.assertTrue(
+                ExplosionVisibility.isFullyVisible(level, center, box.deflate(0.01)),
+                "Air inside the last buildable layer");
+        helper.assertFalse(
+                ExplosionVisibility.isFullyVisible(level, center, box),
+                "A ray crossing the build limit needs the original raycast");
+        helper.succeed();
+    }
+
+    @GameTest
     public void respectBlocksPlacedByEarlierTargets(GameTestHelper helper) {
         try (var fixture = ExplosionFixture.inAir(helper)) {
             var source = fixture.charge(0, 0, 0);

@@ -6,6 +6,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.item.PrimedTnt;
 import net.minecraft.world.level.EntityBasedExplosionDamageCalculator;
 import net.minecraft.world.level.ExplosionDamageCalculator;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.ServerExplosion;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.chunk.LevelChunkSection;
@@ -68,35 +69,47 @@ public final class BlastGeometry {
         if (!level.isInWorldBounds(min) || !level.isInWorldBounds(max)) {
             return null;
         }
-        return inspect(level, min, max, mode);
+        return inspect(
+                level,
+                min.getX(),
+                min.getY(),
+                min.getZ(),
+                max.getX(),
+                max.getY(),
+                max.getZ(),
+                mode);
     }
 
     // Entity callbacks can edit blocks after the block rays. Read live sections for each target
-    public static boolean isAir(ServerLevel level, BlockPos min, BlockPos max) {
-        return level.isInWorldBounds(min)
-                && level.isInWorldBounds(max)
-                && inspect(level, min, max, Inspection.AIR_ONLY) == CLEAR;
-    }
-
-    public static boolean emptySection(ServerLevel level, int x, int y, int z) {
-        if (level.isOutsideBuildHeight(y)) {
-            return false;
-        }
-        var chunk = level.getChunkSource().getChunkNow(x >> 4, z >> 4);
-        return chunk != null && chunk.getSection(chunk.getSectionIndex(y)).hasOnlyAir();
+    public static boolean isAir(
+            ServerLevel level, int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
+        return minX >= -Level.MAX_LEVEL_SIZE
+                && minZ >= -Level.MAX_LEVEL_SIZE
+                && maxX < Level.MAX_LEVEL_SIZE
+                && maxZ < Level.MAX_LEVEL_SIZE
+                && !level.isOutsideBuildHeight(minY)
+                && !level.isOutsideBuildHeight(maxY)
+                && inspect(level, minX, minY, minZ, maxX, maxY, maxZ, Inspection.AIR_ONLY) == CLEAR;
     }
 
     @Nullable
     private static BlastGeometry inspect(
-            ServerLevel level, BlockPos min, BlockPos max, Inspection mode) {
+            ServerLevel level,
+            int minX,
+            int minY,
+            int minZ,
+            int maxX,
+            int maxY,
+            int maxZ,
+            Inspection mode) {
         long[] shields = null;
-        for (int cx = min.getX() >> 4; cx <= max.getX() >> 4; cx++) {
-            for (int cz = min.getZ() >> 4; cz <= max.getZ() >> 4; cz++) {
+        for (int cx = minX >> 4; cx <= maxX >> 4; cx++) {
+            for (int cz = minZ >> 4; cz <= maxZ >> 4; cz++) {
                 var chunk = level.getChunkSource().getChunkNow(cx, cz);
                 if (chunk == null) {
                     return null;
                 }
-                for (int cy = min.getY() >> 4; cy <= max.getY() >> 4; cy++) {
+                for (int cy = minY >> 4; cy <= maxY >> 4; cy++) {
                     var section = chunk.getSection(chunk.getSectionIndex(cy << 4));
                     if (section.hasOnlyAir()) {
                         continue;
@@ -105,7 +118,15 @@ public final class BlastGeometry {
                         shields = new long[WORDS];
                     }
                     if (!inspectSection(
-                            mode, shields, section, min, max, cx << 4, cy << 4, cz << 4)) {
+                            mode,
+                            shields,
+                            section,
+                            Math.max(0, minX - (cx << 4)),
+                            Math.max(0, minY - (cy << 4)),
+                            Math.max(0, minZ - (cz << 4)),
+                            Math.min(15, maxX - (cx << 4)),
+                            Math.min(15, maxY - (cy << 4)),
+                            Math.min(15, maxZ - (cz << 4)))) {
                         return null;
                     }
                 }
@@ -118,17 +139,12 @@ public final class BlastGeometry {
             Inspection mode,
             @Nullable long[] shields,
             LevelChunkSection section,
-            BlockPos min,
-            BlockPos max,
-            int x0,
-            int y0,
-            int z0) {
-        int left = Math.max(0, min.getX() - x0);
-        int right = Math.min(15, max.getX() - x0);
-        int near = Math.max(0, min.getZ() - z0);
-        int far = Math.min(15, max.getZ() - z0);
-        int bottom = Math.max(0, min.getY() - y0);
-        int top = Math.min(15, max.getY() - y0);
+            int left,
+            int bottom,
+            int near,
+            int right,
+            int top,
+            int far) {
         for (int y = bottom; y <= top; y++) {
             for (int z = near; z <= far; z++) {
                 for (int x = left; x <= right; x++) {
