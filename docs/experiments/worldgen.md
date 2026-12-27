@@ -93,6 +93,19 @@ Keep the shortcut on by default. Times cover 1,565,912 scans summed across worke
 | A/B   | 1,709.34 | 1,141.56 |      33.2% |
 | B/A   | 1,679.99 | 1,191.85 |      29.1% |
 
+The first two predicates share X and Z for the entire scan. Inside the write zone we resolve the chunk
+once and read live states from it. Outside the zone and for later predicates, keep the region's bounds checks
+and diagnostics. The pack's transformed `WorldGenRegion.getBlockState` still performed the same dependency
+and status checks on each read
+
+We repeated the fixed-order test with adjacent state reuse enabled in both variants. All block, placement
+and RNG hashes matched again. The gain varied between pairs
+
+| Order | Per read (ms) | Per scan (ms) | Time saved |
+| ----- | ------------: | ------------: | ---------: |
+| A/B   |      1,101.83 |      1,016.09 |       7.8% |
+| B/A   |      1,212.54 |        834.38 |      31.2% |
+
 ## Saved Nether fortress chunks
 
 A reload during a template read used to return the previous pack's dimensions to the in-flight caller.

@@ -52,7 +52,7 @@ Extend the piston GameTests as each case comes up
 - [x] Trace Lithium hits, C2ME status futures and server polling.
       [Repeat ticket requests](docs/experiments/worldgen.md#work-behind-the-waits) followed the waits
 - [x] [Vertical scans](docs/experiments/worldgen.md#vertical-scans) skipped 20,193,542 block reads.
-      Enabled by default after scan time fell 33.2% in A/B and 29.1% in B/A with matching placements and RNG
+      Reusing the chunk for the first two predicates saved another 7.8% and 31.2% with matching placements and RNG
 - [ ] If cold loads still dominate, separate storage reads, template conversions and C2ME handoff latency.
       Trace dependencies by chunk and status. Parallel worker times overlap
 

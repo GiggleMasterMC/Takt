@@ -6,7 +6,10 @@ import java.util.List;
 import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.SectionPos;
 import net.minecraft.core.Vec3i;
+import net.minecraft.server.level.WorldGenRegion;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.WorldGenLevel;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.blockpredicates.AllOfPredicate;
@@ -44,12 +47,20 @@ public final class VerticalScan {
             return false;
         }
 
+        // Only the first two predicates stay in this column. Keep region checks for other offsets
+        BlockGetter column = level;
+        if (level instanceof WorldGenRegion region && region.isWithinWriteZone(start)) {
+            column =
+                    region.getChunk(
+                            SectionPos.blockToSectionCoord(start.getX()),
+                            SectionPos.blockToSectionCoord(start.getZ()));
+        }
         var cursor = start.mutable();
-        var state = level.getBlockState(cursor);
+        var state = column.getBlockState(cursor);
         for (int step = 0; ; step++) {
             BlockState ahead = null;
             if (here.takt$matches(state)) {
-                ahead = level.getBlockState(cursor.move(direction));
+                ahead = column.getBlockState(cursor.move(direction));
                 cursor.move(direction.getOpposite());
                 if (next.takt$matches(ahead) && matchesRest(tests, level, cursor)) {
                     output.accept(cursor);
@@ -61,7 +72,7 @@ public final class VerticalScan {
                     || level.isOutsideBuildHeight(cursor.move(direction).getY())) {
                 return true;
             }
-            state = ahead != null ? ahead : level.getBlockState(cursor);
+            state = ahead != null ? ahead : column.getBlockState(cursor);
         }
     }
 
