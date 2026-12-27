@@ -18,7 +18,10 @@ GENERATE = ("processResources", "processGametestResources", "generateFeatureDocs
 class GradleTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.root = Path(cls.enterClassContext(TemporaryDirectory(prefix="takt-build-")))
+        local = ROOT / ".local"
+        local.mkdir(exist_ok=True)
+        project = TemporaryDirectory(prefix="takt-build-", dir=local)
+        cls.root = Path(cls.enterClassContext(project))
         for name in ("gradle", "src"):
             shutil.copytree(ROOT / name, cls.root / name)
         for name in (
@@ -89,11 +92,55 @@ class GradleTests(unittest.TestCase):
             self.gradle("gametestClasses", f"-P{flag}=invalid", error=flag)
 
     def test_invalid_vmp(self) -> None:
-        self.gradle("gametestClasses", "-PwithVmp", "-PvmpJar=other.jar", error="either")
+        self.gradle(
+            "gametestClasses", "-PwithVmp", "-PvmpJar=other.jar", error="either"
+        )
         self.gradle("gametestClasses", "-PvmpJar=missing.jar", error="vmpJar")
         with ZipFile(self.root / "other.jar", "w") as archive:
             archive.writestr("fabric.mod.json", '{"id": "other"}')
         self.gradle("gametestClasses", "-PvmpJar=other.jar", error="vmpJar")
+
+    def test_probe_jars(self) -> None:
+        benchmark = self.gradle("benchmarkProbeJar")
+        self.assertIn(":compileBenchmarkJava", benchmark)
+        self.assertNotIn(":compileTestProbeJava", benchmark)
+        self.assertNotIn(":compileJava", benchmark)
+        self.gradle("jar", "testProbeJar")
+
+        jars: dict[str, set[str]] = {}
+        for path in (self.root / "build/libs").glob("*.jar"):
+            with ZipFile(path) as archive:
+                entries = archive.namelist()
+                self.assertEqual(entries.count("fabric.mod.json"), 1)
+                metadata = json.loads(archive.read("fabric.mod.json"))
+                identifier = metadata["id"]
+                self.assertNotIn(identifier, jars)
+                jars[identifier] = set(entries)
+                if identifier == "takt_benchmark_probe":
+                    self.assertNotIn("takt", metadata["depends"])
+
+        self.assertEqual(set(jars), {"takt", "takt_test", "takt_benchmark_probe"})
+        self.assertIn("takt-features.json", jars["takt"])
+        self.assertIn("taktprobe/StatusProbe.class", jars["takt_test"])
+        self.assertIn("taktbench/TickBench.class", jars["takt_benchmark_probe"])
+        for identifier, files in jars.items():
+            with self.subTest(mod=identifier):
+                self.assertEqual(
+                    any(f.startswith(("verification/", "taktprobe/")) for f in files),
+                    identifier == "takt_test",
+                )
+                self.assertEqual(
+                    any(f.startswith("taktbench/") for f in files),
+                    identifier == "takt_benchmark_probe",
+                )
+                self.assertEqual(
+                    "takt-test.mixins.json" in files, identifier == "takt_test"
+                )
+                self.assertEqual(
+                    "takt-benchmark.mixins.json" in files,
+                    identifier == "takt_benchmark_probe",
+                )
+                self.assertFalse(any(f.startswith("benchmark-probe/") for f in files))
 
     def test_feature_docs(self) -> None:
         page = self.root / "docs/features.md"

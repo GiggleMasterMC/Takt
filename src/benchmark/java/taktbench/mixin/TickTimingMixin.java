@@ -9,6 +9,7 @@ import taktbench.TickBench;
 
 @Mixin(MinecraftServer.class)
 abstract class TickTimingMixin {
+
     @Inject(method = "logTickMethodTime", at = @At("HEAD"))
     private void taktbench$recordTick(long tickStart, CallbackInfo info) {
         // Vanilla has just written tickServer's duration into the ring, even without debug logging

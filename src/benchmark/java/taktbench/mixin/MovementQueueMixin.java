@@ -13,8 +13,12 @@ import taktbench.MovementQueue;
 
 @Mixin(Entity.class)
 abstract class MovementQueueMixin {
-    @Shadow @Final private ArrayDeque<?> movementThisTick;
-    @Unique private int taktbench$previousCapacity;
+
+    @Shadow
+    @Final
+    private ArrayDeque<?> movementThisTick;
+    @Unique
+    private int taktbench$previousCapacity;
 
     @Inject(method = "addMovementThisTick", at = @At("RETURN"))
     private void taktbench$recordMovement(CallbackInfo info) {

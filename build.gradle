@@ -49,6 +49,10 @@ sourceSets {
         compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
         runtimeClasspath += sourceSets.main.runtimeClasspath
     }
+    benchmark {
+        compileClasspath += sourceSets.main.compileClasspath
+        runtimeClasspath += configurations.runtimeClasspath
+    }
 }
 
 spotless {
@@ -61,17 +65,11 @@ spotless {
 tasks.register('testProbeJar', Jar) {
     archiveFileName = 'takt-test-probe.jar'
     from sourceSets.testProbe.output
-    exclude 'taktbench/**', 'benchmark-probe/**'
 }
 
 tasks.register('benchmarkProbeJar', Jar) {
     archiveFileName = 'takt-benchmark-probe.jar'
-    from(sourceSets.testProbe.output.classesDirs) {
-        include 'taktbench/**'
-    }
-    from(tasks.named(sourceSets.testProbe.processResourcesTaskName).map {
-        new File(it.destinationDir, 'benchmark-probe')
-    })
+    from sourceSets.benchmark.output
 }
 
 tasks.withType(JavaCompile).configureEach {
