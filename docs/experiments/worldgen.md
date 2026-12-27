@@ -106,6 +106,25 @@ and RNG hashes matched again. The gain varied between pairs
 | A/B   |      1,101.83 |      1,016.09 |       7.8% |
 | B/A   |      1,212.54 |        834.38 |      31.2% |
 
+#### Updating only the cursor height
+
+Keep the current cursor update. Replacing it with `setY` saved 3.4% of worker time in A/B and cost 24.8% in B/A.
+All four runs matched the reference for 1,565,912 scans, 9,667 placements, 6,673,506 RNG draws and 44 block hashes
+
+`python -m tools bench vertical` uses the local fixed-order fixture. Each fresh JVM warmed up for 7,200 ticks
+and measured 2,400 at a target of 200 TPS. An uncapped trial ended before C2ME activated the trigger chunk.
+The probe requests the full region from the server thread in one tick. In each run the overload message followed
+`SCAN_END 72` in the same second. The maximum includes waiting for generation across the region
+
+| Run     | Scan ms | Wall s | p99 ms | Worst tick | Max ms | CPU ms/tick | KiB/tick |
+| ------- | ------: | -----: | -----: | ---------: | -----: | ----------: | -------: |
+| Current | 1,006.1 |  24.18 |   0.53 |      7,365 | 12,185 |       12.20 |    7,646 |
+| setY    |   972.1 |  22.61 |   0.33 |      7,321 | 10,613 |       10.30 |    7,637 |
+| setY    | 1,243.9 |  24.52 |   0.39 |      7,318 | 12,521 |       12.78 |    7,749 |
+| Current |   996.5 |  22.53 |   0.34 |      7,324 | 10,539 |       12.10 |    7,693 |
+
+Scan time sums worker measurements. CPU and allocated bytes cover the process
+
 ## Saved Nether fortress chunks
 
 A reload during a template read used to return the previous pack's dimensions to the in-flight caller.
