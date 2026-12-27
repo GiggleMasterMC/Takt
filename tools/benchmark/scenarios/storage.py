@@ -4,16 +4,15 @@
 
 from tools.fixtures.datapack import StressSetup, store_count
 from tools.fixtures.entities import count_stack
+from tools.fixtures.hoppers import HopperBank
 from tools.fixtures.structures import Region
 
 
-EXTRA_SCENARIOS = ("hopper-transfer", "hopper-idle", "item-merging")
-HOPPER_CELLS = tuple((x, z) for x in range(-18, 22, 5) for z in range(-18, 22, 5))
-HOPPER_STACKS = 24
-STACK_SIZE = 64
-HOPPER_STOCK = len(HOPPER_CELLS) * HOPPER_STACKS * STACK_SIZE
-HOPPER_OBJECTIVE = "tbs_hopper"
-HOPPER_ITEM = "minecraft:cobblestone"
+HOPPERS = {
+    "hopper-transfer": HopperBank(locked=False),
+    "hopper-idle": HopperBank(locked=True),
+}
+EXTRA_SCENARIOS = (*HOPPERS, "item-merging")
 MERGE_CELLS = tuple((x, z) for x in range(-10, 8, 3) for z in range(-10, 8, 3))
 MERGE_OFFSETS = (0.4, 0.45, 0.5, 0.55)
 MERGE_ROWS = (0.45, 0.5, 0.55)
@@ -23,72 +22,11 @@ MERGE_SELECTOR = "@e[type=minecraft:item,tag=tbs_merge]"
 
 
 def wanted_extra_counts(scenario: str) -> dict[str, int]:
-    if scenario in ("hopper-transfer", "hopper-idle"):
-        return {"hopper_cells": len(HOPPER_CELLS), "hopper_stock": HOPPER_STOCK}
+    if bank := HOPPERS.get(scenario):
+        return bank.expected_counts()
     if scenario == "item-merging":
         return {"merge_cells": len(MERGE_CELLS)}
     return {}
-
-
-def count_container(position: str, receiver: bool) -> list[str]:
-    result = [
-        f"execute store result score #stack {HOPPER_OBJECTIVE} "
-        f"if items block {position} container.* {HOPPER_ITEM}",
-        f"scoreboard players operation #stock {HOPPER_OBJECTIVE} += #stack {HOPPER_OBJECTIVE}",
-    ]
-    if receiver:
-        result.extend(
-            [
-                f"scoreboard players operation #moved {HOPPER_OBJECTIVE} += #stack {HOPPER_OBJECTIVE}",
-                f"execute if score #stack {HOPPER_OBJECTIVE} matches 1.. "
-                f"run scoreboard players add #receivers {HOPPER_OBJECTIVE} 1",
-            ]
-        )
-    return result
-
-
-def hopper_banks(idle: bool, floor: int, setup: StressSetup) -> None:
-    y = floor + 1
-    power = "redstone_block" if idle else "stone"
-    enabled = "false" if idle else "true"
-    hopper = f"minecraft:hopper[facing=east,enabled={enabled}]"
-    # Each lane can transfer 1,200 items in 9,600 ticks. Leave stock for setup and probe boundaries
-    contents = ",".join(
-        f'{{Slot:{slot}b,id:"{HOPPER_ITEM}",count:{STACK_SIZE}}}'
-        for slot in range(HOPPER_STACKS)
-    )
-    setup.terrain.extend(Region(-20, -20, 20, 20).platform(floor))
-    setup.spawn.append(f"scoreboard objectives add {HOPPER_OBJECTIVE} dummy")
-    setup.counters.extend(
-        f"scoreboard players set #{score} {HOPPER_OBJECTIVE} 0"
-        for score in ("cells", "stock", "moved", "receivers")
-    )
-    for x, z in HOPPER_CELLS:
-        setup.terrain.extend(
-            [
-                f"setblock {x - 1} {y} {z} minecraft:{power}",
-                f"setblock {x + 1} {y} {z} minecraft:barrel",
-                f"setblock {x} {y} {z} {hopper}",
-            ]
-        )
-        setup.spawn.append(
-            f"setblock {x} {y + 1} {z} minecraft:barrel{{Items:[{contents}]}}"
-        )
-        setup.counters.append(
-            f"execute if block {x} {y} {z} {hopper} "
-            f"run scoreboard players add #cells {HOPPER_OBJECTIVE} 1"
-        )
-        setup.counters.extend(count_container(f"{x} {y + 1} {z}", receiver=False))
-        setup.counters.extend(count_container(f"{x} {y} {z}", receiver=False))
-        setup.counters.extend(count_container(f"{x + 1} {y} {z}", receiver=True))
-    setup.counters.extend(
-        [
-            store_count("hopper_cells", "cells", HOPPER_OBJECTIVE),
-            store_count("hopper_stock", "stock", HOPPER_OBJECTIVE),
-            store_count("hopper_transferred", "moved", HOPPER_OBJECTIVE),
-            store_count("hopper_receivers", "receivers", HOPPER_OBJECTIVE),
-        ]
-    )
 
 
 def merge_waves(floor: int, setup: StressSetup) -> None:
@@ -146,8 +84,8 @@ def merge_waves(floor: int, setup: StressSetup) -> None:
 
 
 def append_extra_scenario(scenario: str, arena_floor: int, setup: StressSetup) -> None:
-    if scenario in ("hopper-transfer", "hopper-idle"):
-        hopper_banks(scenario == "hopper-idle", arena_floor, setup)
+    if bank := HOPPERS.get(scenario):
+        bank.build(setup, arena_floor)
     elif scenario == "item-merging":
         merge_waves(arena_floor, setup)
 
@@ -159,32 +97,10 @@ def validate_extra_counts(
     after: dict[str, int],
     measured_ticks: int,
 ) -> None:
-    observations = (initial, before, after)
-    if scenario in ("hopper-transfer", "hopper-idle"):
-        if any(
-            sample["hopper_stock"] != HOPPER_STOCK
-            or sample["hopper_cells"] != len(HOPPER_CELLS)
-            for sample in observations
-        ):
-            raise ValueError(
-                f"Hopper lane count or total stock changed: {observations}"
-            )
-        if scenario == "hopper-idle" and any(
-            sample["hopper_transferred"] for sample in observations
-        ):
-            raise ValueError(f"Locked hopper lanes transferred items: {observations}")
-        if (
-            scenario == "hopper-transfer"
-            and measured_ticks >= 24
-            and (
-                after["hopper_transferred"] <= before["hopper_transferred"]
-                or after["hopper_receivers"] != len(HOPPER_CELLS)
-            )
-        ):
-            raise ValueError(
-                f"Some active hopper lanes did not transfer items: {observations}"
-            )
+    if bank := HOPPERS.get(scenario):
+        bank.validate(initial, before, after, measured_ticks)
     elif scenario == "item-merging":
+        observations = (initial, before, after)
         if any(
             sample["merge_units"] != sample["merge_spawned"]
             or not 0 < sample["merge_entities"] <= sample["merge_units"]

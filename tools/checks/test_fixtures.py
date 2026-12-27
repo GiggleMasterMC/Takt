@@ -139,3 +139,64 @@ def test_flow_and_merging_count_units_by_stack_size(root: Path) -> None:
             f"execute store result score #stack {objective} run data get entity @s Item.count",
             f"scoreboard players operation #units {objective} += #stack {objective}",
         ]
+
+
+@pytest.mark.parametrize(
+    ("scenario", "power", "enabled"),
+    [("hopper-transfer", "stone", "true"), ("hopper-idle", "redstone_block", "false")],
+)
+def test_hopper_lanes_are_built_before_stocking(
+    root: Path, scenario: str, power: str, enabled: str
+) -> None:
+    functions = arena(root, scenario)
+    build = commands(functions, "build")
+    spawn = commands(functions, "spawn")
+    assert build[:2] == [
+        "fill -20 272 -20 20 272 20 minecraft:stone",
+        "fill -20 273 -20 20 276 20 minecraft:air",
+    ]
+    assert len(build) == 2 + 3 * 64 + 1
+    assert len(spawn) == 1 + 64 + 1
+    cells = [(x, z) for x in range(-18, 22, 5) for z in range(-18, 22, 5)]
+    for index, (x, z) in enumerate(cells):
+        start = 2 + 3 * index
+        assert build[start : start + 3] == [
+            f"setblock {x - 1} 273 {z} minecraft:{power}",
+            f"setblock {x + 1} 273 {z} minecraft:barrel",
+            f"setblock {x} 273 {z} minecraft:hopper[facing=east,enabled={enabled}]",
+        ]
+        barrel = spawn[1 + index]
+        assert barrel.startswith(f"setblock {x} 274 {z} minecraft:barrel")
+        assert barrel.count('id:"minecraft:cobblestone",count:64') == 24
+    assert stress.wanted_counts(scenario) == {"hopper_cells": 64, "hopper_stock": 98304}
+
+
+def test_hopper_checks_detect_losses_disabled_lanes_and_stalls() -> None:
+    empty = dict(
+        hopper_cells=64, hopper_stock=98304, hopper_transferred=0, hopper_receivers=0
+    )
+    active = dict(empty, hopper_transferred=640, hopper_receivers=64)
+    moved = dict(active, hopper_transferred=1280)
+
+    def validate(name: str, before: dict[str, int], after: dict[str, int]) -> None:
+        stress.validate_stress_counts(name, empty, before, after, 2400, 7200, True)
+
+    validate("hopper-idle", empty, empty)
+    validate("hopper-transfer", active, moved)
+    with pytest.raises(ValueError, match="Locked hopper"):
+        validate("hopper-idle", empty, active)
+    with pytest.raises(ValueError, match="Locked hopper"):
+        validate("hopper-idle", empty, dict(empty, hopper_receivers=1))
+    with pytest.raises(ValueError, match="Missing hopper"):
+        incomplete = dict(hopper_stock=98304, hopper_cells=64)
+        stress.validate_stress_counts(
+            "hopper-transfer", incomplete, incomplete, incomplete, 2400, 7200, True
+        )
+    for invalid in (
+        active,
+        dict(moved, hopper_receivers=63),
+        dict(moved, hopper_stock=98303),
+        dict(moved, hopper_cells=63),
+    ):
+        with pytest.raises(ValueError):
+            validate("hopper-transfer", active, invalid)
