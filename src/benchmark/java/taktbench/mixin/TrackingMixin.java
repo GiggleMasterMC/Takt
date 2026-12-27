@@ -1,4 +1,4 @@
-package taktbench.entities.mixin;
+package taktbench.mixin;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
@@ -14,8 +14,10 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Coerce;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import taktbench.ProbeMixin;
 import taktbench.entities.TrackingScenario;
 
+@ProbeMixin("tracking")
 @Pseudo
 @Mixin(targets = "com.ishland.vmp.common.playerwatching.NearbyEntityTracking", remap = false)
 abstract class TrackingMixin {

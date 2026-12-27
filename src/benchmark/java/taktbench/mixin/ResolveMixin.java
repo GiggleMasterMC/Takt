@@ -1,4 +1,4 @@
-package taktbench.pistons.mixin;
+package taktbench.mixin;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import net.minecraft.world.level.block.piston.PistonStructureResolver;
@@ -8,8 +8,10 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+import taktbench.ProbeMixin;
 import taktbench.pistons.FarmStats;
 
+@ProbeMixin("piston-movement")
 @Mixin(PistonStructureResolver.class)
 abstract class ResolveMixin {
     @Unique private long taktbench$start;

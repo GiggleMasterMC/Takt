@@ -1,9 +1,0 @@
-{
-    "required": true,
-    "package": "taktbench.players.mixin",
-    "plugin": "taktbench.ReplayMixins",
-    "mixins": ["PlayerDataStorageMixin", "InventoryChangeTriggerMixin", "SimpleCriterionTriggerMixin"],
-    "injectors": {
-        "defaultRequire": 1
-    }
-}

@@ -20,11 +20,13 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemContainerContents;
 import net.minecraft.world.level.storage.LevelResource;
+import taktbench.Probe;
 import taktbench.Scenario;
 
 /**
  * Observe both writers at the same boundaries, including compression and sync in the write phase
  */
+@Probe(value = "save-phase", replay = true)
 public final class SavePhaseScenario implements Scenario {
     public enum Phase {
         CAPTURE,

@@ -157,6 +157,12 @@ Set `feature`
 for a default A/B switch, `requires` for required mod IDs and `probes` for extra instrumentation.
 Use `start(console)` only for commands needed between spawning and the first snapshot
 
+For JVM instrumentation, implement `SampleProbe` in `src/benchmark/java/taktbench` and add `@Probe("lane-count")`.
+Tag its mixins under `taktbench.mixin` with `@ProbeMixin("lane-count")`. Run `./gradlew benchmarkProbeJar` and set
+`probes = ("lane-count",)` in the Python scenario. Gradle generates the factories, mixin list and ID catalog.
+The runner checks the selected JAR and passes the IDs through `-Dtaktbench.probes`. Each interval gets new
+probe instances. Keep file writes in `write` so they stay outside the measured ticks
+
 ## Feature ownership
 
 Give each Vanilla patch a package under `features.<name>` and each mod adapter a package under `integrations.<name>`.

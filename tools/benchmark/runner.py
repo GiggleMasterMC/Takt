@@ -21,7 +21,8 @@ from tools.benchmark.inputs import (
 )
 from tools.benchmark.platform import configure_mods, pinned_process
 from tools.benchmark.schedule import Comparison, WARMUP_TICKS, MEASUREMENT_TICKS, orders
-from tools.benchmark.scenario import PROBE_FLAGS, Snapshot
+from tools.benchmark.probes import check_probes
+from tools.benchmark.scenario import Snapshot
 from tools.benchmark.scenarios import tnt
 from tools.benchmark.scenarios.stress import (
     BRIDGE_PLAYER,
@@ -63,6 +64,15 @@ class Launch:
     fixture: Path
     scenario: str | None = None
     movement_queue: bool = False
+
+    @property
+    def probes(self) -> tuple[str, ...]:
+        selected: tuple[str, ...] = ()
+        if self.scenario == "tnt":
+            selected = ("explosion-seed",)
+        elif self.scenario and (definition := catalog().get(self.scenario)):
+            selected = definition.probes
+        return selected + (("movement-queue",) if self.movement_queue else ())
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -111,19 +121,19 @@ class Benchmark(Launch):
             self.fixture.resolve()
         ) or self.fixture.resolve().is_relative_to(self.output.resolve()):
             raise ValueError("The results and fixture must be separate directories")
+        if self.probe:
+            check_probes(
+                self.probe, self.probes, ("tnt",) if self.scenario == "tnt" else ()
+            )
         local_path(self.output)
 
 
 def benchmark_config(args: Launch) -> ServerConfig:
     options: list[str] = list(JVM)
-    if args.scenario == "tnt":
-        options.append("-Dtaktbench.tnt=true")
-    if args.scenario and (definition := catalog().get(args.scenario)):
-        options.extend(PROBE_FLAGS[probe] for probe in definition.probes)
-    if args.movement_queue:
-        options.extend(
-            ("--add-opens=java.base/java.util=ALL-UNNAMED", "-Dtaktbench.movement=true")
-        )
+    if args.probes:
+        options.append(f"-Dtaktbench.probes={','.join(args.probes)}")
+    if "movement-queue" in args.probes:
+        options.append("--add-opens=java.base/java.util=ALL-UNNAMED")
     return ServerConfig(
         java=args.java,
         memory=8192,
@@ -390,7 +400,7 @@ def execute_workload(args: Benchmark, directory: Path, console: Console) -> None
         spawn_workload(console)
         sample = work_counts
     warm_blasts = probe_ticks(console, WARMUP_TICKS, args.sprint)
-    if args.movement_queue:
+    if "movement-queue" in args.probes:
         (directory / "taktbench-ticks.csv").rename(
             directory / "taktbench-warmup-ticks.csv"
         )
@@ -573,7 +583,8 @@ def run_environment(
         "probe": inputs.hashes.get("mod:takt_benchmark_probe"),
         "spark": args.spark,
         "sprint": args.sprint,
-        "movementQueue": args.movement_queue,
+        "movementQueue": "movement-queue" in args.probes,
+        "probes": args.probes,
         "jfr": args.jfr,
     }
     if args.workload != "worldgen":

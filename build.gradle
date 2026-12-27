@@ -55,6 +55,8 @@ sourceSets {
     }
 }
 
+apply from: 'gradle/takt-probes.gradle'
+
 spotless {
     java {
         target 'src/*/java/**/*.java'

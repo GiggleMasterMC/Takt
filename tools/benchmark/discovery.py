@@ -9,7 +9,8 @@ from types import ModuleType
 
 from tools import scenarios
 from tools.benchmark.metrics import validate_metrics
-from tools.benchmark.scenario import PROBE_FLAGS, Scenario, TickMode
+from tools.benchmark.probes import validate_ids
+from tools.benchmark.scenario import Scenario, TickMode
 
 
 def scenario_type(module: ModuleType) -> type[Scenario]:
@@ -34,10 +35,8 @@ def scenario_type(module: ModuleType) -> type[Scenario]:
         ) from error
     if cls.mode not in tuple(TickMode):
         raise ValueError(f"{module.__name__}: invalid tick mode {cls.mode!r}")
-    for probe in cls.probes:
-        if probe not in PROBE_FLAGS:
-            raise ValueError(f"{module.__name__}: unknown benchmark probe {probe!r}")
     try:
+        validate_ids(cls.probes)
         validate_metrics(cls.metrics)
     except ValueError as error:
         raise ValueError(f"{module.__name__}: {error}") from error

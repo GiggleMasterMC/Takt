@@ -17,8 +17,10 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.structure.Structure;
+import taktbench.Probe;
 import taktbench.Scenario;
 
+@Probe(value = "cold-access", replay = true)
 public final class ColdAccessScenario implements Scenario {
     private static final ThreadMXBean THREADS = ManagementFactory.getThreadMXBean();
     private final Map<ChunkPos, List<String>> references = new HashMap<>();

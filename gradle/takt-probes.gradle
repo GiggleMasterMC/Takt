@@ -1,0 +1,116 @@
+import com.sun.source.tree.AssignmentTree
+import com.sun.source.tree.ClassTree
+import com.sun.source.tree.LiteralTree
+import com.sun.source.tree.NewArrayTree
+import groovy.json.JsonOutput
+import javax.tools.ToolProvider
+
+def mixinPackage = 'taktbench.mixin'
+def literal = { expression ->
+    if (!(expression instanceof LiteralTree)) {
+        throw new GradleException("Use literal probe annotation values: ${expression}")
+    }
+    return expression.value
+}
+
+def discover = { sources ->
+    def probes = new TreeMap()
+    def mixins = new TreeMap()
+    // Parse before compilation because the benchmark code calls the generated factories
+    def compiler = ToolProvider.systemJavaCompiler
+    compiler.getStandardFileManager(null, null, java.nio.charset.StandardCharsets.UTF_8).withCloseable { files ->
+        def units = files.getJavaFileObjectsFromFiles(sources)
+        compiler.getTask(null, files, null, null, null, units).parse().each { unit ->
+            unit.typeDecls.findAll { it instanceof ClassTree }.each { type ->
+                def name = unit.packageName.toString() + '.' + type.simpleName
+                def annotations = type.modifiers.annotations.collectEntries { annotation ->
+                    def key = annotation.annotationType.toString().tokenize('.').last()
+                    [(key): annotation.arguments.collectEntries { arg ->
+                        arg instanceof AssignmentTree ? [(arg.variable.toString()): arg.expression] : [value: arg]
+                    }]
+                }
+                def probe = annotations.Probe
+                if (probe != null) {
+                    def id = literal(probe.value)
+                    if (!(id ==~ /[a-z][a-z0-9]*(?:-[a-z0-9]+)*/)) {
+                        throw new GradleException("Invalid probe ID ${id} on ${name}")
+                    }
+                    if (probes.containsKey(id)) {
+                        throw new GradleException("Duplicate probe ID ${id} on ${probes[id].name} and ${name}")
+                    }
+                    probes[id] = [name: name, replay: probe.replay != null && literal(probe.replay)]
+                }
+                if (annotations.containsKey('Mixin') || annotations.containsKey('ProbeMixin')) {
+                    if (!name.startsWith(mixinPackage + '.') || !annotations.containsKey('Mixin') ||
+                            !annotations.containsKey('ProbeMixin')) {
+                        throw new GradleException("Expected @Mixin and @ProbeMixin in ${mixinPackage}: ${name}")
+                    }
+                    def value = annotations.ProbeMixin.value
+                    def ids = (value instanceof NewArrayTree ? value.initializers : [value]).collect(literal)
+                    if (!ids || ids.size() != ids.toSet().size()) {
+                        throw new GradleException("Empty or duplicate probe IDs on ${name}")
+                    }
+                    mixins[name] = ids.sort()
+                }
+            }
+        }
+    }
+    mixins.each { name, ids ->
+        if (ids != ['*']) {
+            (ids - probes.keySet()).each { id ->
+                throw new GradleException("Unknown probe ID ${id} on ${name}")
+            }
+        }
+    }
+    return [probes: probes, mixins: mixins]
+}
+
+def factory = { probes, signature ->
+    def cases = probes.collect { id, probe -> "            case \"${id}\" -> new ${probe.name}();" }
+    return """    static ${signature}(String id) {
+        return switch (id) {
+${cases.join('\n')}
+            default -> null;
+        };
+    }"""
+}
+
+def generated = layout.buildDirectory.dir('generated/takt-probes')
+def generate = tasks.register('generateBenchmarkProbes') {
+    def sources = fileTree('src/benchmark/java') { include '**/*.java' }
+    inputs.files(sources).withPathSensitivity(PathSensitivity.RELATIVE)
+    outputs.dir(generated)
+    doLast {
+        def registry = discover(sources.files)
+        def samples = registry.probes.findAll { !it.value.replay }
+        def replays = registry.probes.findAll { it.value.replay }
+        def javaFile = generated.get().file('java/taktbench/GeneratedProbes.java').asFile
+        javaFile.parentFile.mkdirs()
+        javaFile.setText("""package taktbench;
+
+final class GeneratedProbes {
+${factory(samples, 'SampleProbe sample')}
+
+${factory(replays, 'Scenario replay')}
+}
+""", 'UTF-8')
+        def resources = generated.get().dir('resources').asFile
+        resources.mkdirs()
+        def writeJson = { name, data ->
+            new File(resources, name).setText(JsonOutput.prettyPrint(JsonOutput.toJson(data)) + '\n', 'UTF-8')
+        }
+        writeJson('taktbench-probes.json', [
+            samples: samples.keySet(), replays: replays.keySet(), mixins: registry.mixins,
+        ])
+        writeJson('takt-benchmark.mixins.json', [
+            required: true,
+            package: mixinPackage,
+            plugin: 'taktbench.ReplayMixins',
+            mixins: registry.mixins.keySet().collect { it.substring(mixinPackage.length() + 1) },
+            injectors: [defaultRequire: 1],
+        ])
+    }
+}
+
+sourceSets.benchmark.java.srcDir(generate.map { generated.get().dir('java') })
+sourceSets.benchmark.resources.srcDir(generate.map { generated.get().dir('resources') })

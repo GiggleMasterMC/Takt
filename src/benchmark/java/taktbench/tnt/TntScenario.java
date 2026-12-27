@@ -21,9 +21,11 @@ import net.minecraft.world.level.ServerExplosion;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
+import taktbench.Probe;
 import taktbench.Scenario;
 
 /** Two isolated charges in one tick. IDs describe spawn order, never the global entity counter */
+@Probe(value = "tnt", replay = true)
 public final class TntScenario implements Scenario {
     private static final int CHARGES = 2;
     private static final int TARGETS = 3;

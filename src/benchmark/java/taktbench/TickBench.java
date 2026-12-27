@@ -10,16 +10,15 @@ import java.lang.management.GarbageCollectorMXBean;
 import java.lang.management.ManagementFactory;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import net.fabricmc.api.DedicatedServerModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Util;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import taktbench.pistons.FarmStats;
 
 /** Measures a fixed number of native tick samples in a disposable benchmark server */
 public final class TickBench implements DedicatedServerModInitializer {
@@ -62,14 +61,6 @@ public final class TickBench implements DedicatedServerModInitializer {
         return 1;
     }
 
-    public static void seedBlast(ServerLevel level) {
-        if (run != null && run.start != null) {
-            // Repeat the same ray lengths for each wave, independent of world RNG during startup
-            level.getRandom().setSeed(187234L + ++run.blastsThisTick);
-            run.explosions++;
-        }
-    }
-
     public static void recordTick(MinecraftServer server, long tickStart) {
         if (run == null) {
             Replay.tick(server);
@@ -82,8 +73,9 @@ public final class TickBench implements DedicatedServerModInitializer {
                 server.tickRateManager().requestGameToSprint(run.durations.length);
             }
             LOGGER.info("TAKT_BENCH_STARTED ticks={}", run.durations.length);
-            run.movement = MovementQueue.start(run.durations.length);
-            FarmStats.start();
+            for (var probe : run.probes) {
+                probe.start(run.durations.length);
+            }
             run.start = Counters.read();
             run.firstTick = server.getTickCount() + 1;
             return;
@@ -91,21 +83,26 @@ public final class TickBench implements DedicatedServerModInitializer {
         long[] ring = server.getTickTimesNanos();
         run.starts[run.count] = tickStart;
         run.durations[run.count++] = ring[server.getTickCount() % ring.length];
-        run.blastsThisTick = 0;
-        if (run.movement != null) {
-            run.movement.finishTick();
+        for (var probe : run.probes) {
+            probe.finishTick();
         }
         if (run.count == run.durations.length) {
             Counters end = Counters.read();
             Run finished = run;
             run = null;
+            for (var probe : finished.probes) {
+                probe.stop();
+            }
             try {
-                FarmStats.finish();
+                var totals = new HashMap<String, Long>();
+                for (var probe : finished.probes) {
+                    probe.write(totals);
+                }
                 finished.write(end);
                 LOGGER.info(
                         "TAKT_BENCH_DONE ticks={} explosions={}",
                         finished.count,
-                        finished.explosions);
+                        totals.getOrDefault("explosions", 0L));
             } catch (IOException failure) {
                 LOGGER.error("TAKT_BENCH_FAILED writing results", failure);
             }
@@ -117,11 +114,12 @@ public final class TickBench implements DedicatedServerModInitializer {
         private final long[] durations;
         private final long[] starts;
         private final boolean sprint;
-        private MovementQueue movement;
+        private final SampleProbe[] probes =
+                ProbeSelection.ACTIVE.samples().stream()
+                        .map(GeneratedProbes::sample)
+                        .toArray(SampleProbe[]::new);
         private Counters start;
         private int firstTick;
-        private int blastsThisTick;
-        private int explosions;
         private int count;
 
         private Run(int ticks, boolean sprint) {
@@ -134,8 +132,8 @@ public final class TickBench implements DedicatedServerModInitializer {
             // Write after the final sample so disk I/O and JSON formatting stay outside the run
             try (var writer = Files.newBufferedWriter(Path.of("taktbench-ticks.csv"))) {
                 writer.write("tick,nanos,startEpochNanos");
-                if (movement != null) {
-                    writer.write(",movementAdds,queuePeak,queueGrowths");
+                for (var probe : probes) {
+                    writer.write(probe.header());
                 }
                 writer.write('\n');
                 for (int i = 0; i < durations.length; i++) {
@@ -144,8 +142,8 @@ public final class TickBench implements DedicatedServerModInitializer {
                     writer.write(Long.toString(durations[i]));
                     writer.write(',');
                     writer.write(Long.toString(start.toEpochNanos(starts[i])));
-                    if (movement != null) {
-                        writer.write(movement.columns(i));
+                    for (var probe : probes) {
+                        writer.write(probe.columns(i));
                     }
                     writer.write('\n');
                 }

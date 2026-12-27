@@ -170,6 +170,11 @@ class BenchmarkTests(unittest.TestCase):
         with ZipFile(path, "w") as archive:
             archive.writestr("fabric.mod.json", '{"id":"' + mod + '"}')
             archive.writestr("build", name)
+            if mod == "takt_benchmark_probe":
+                archive.writestr(
+                    "taktbench-probes.json",
+                    '{"samples":["explosion-seed","movement-queue","piston-movement"],"replays":["tnt"]}',
+                )
             if mod == "takt":
                 archive.writestr("takt-features.json", '[{"id":"mixin.spawning"}]')
         return path
@@ -356,6 +361,12 @@ class BenchmarkTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "burst"):
             runner.run(self.args)
         self.assertIn("A: no complete runs", self.report(1))
+
+    def test_unavailable_probe_fails_before_launch(self) -> None:
+        with patch.object(runner.Launch, "probes", ("typo",)):
+            with self.assertRaisesRegex(ValueError, "Unknown benchmark samples.*typo"):
+                runner.run(self.args)
+        self.assertEqual(self.started, [])
 
     def test_invalid_piston_warmup_stops_before_measurement(self) -> None:
         self.args = replace(self.args, scenario="piston-farm")

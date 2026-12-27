@@ -1,4 +1,4 @@
-package taktbench.players.mixin;
+package taktbench.mixin;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
@@ -10,8 +10,10 @@ import net.minecraft.server.PlayerAdvancements;
 import net.minecraft.server.level.ServerPlayer;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
+import taktbench.ProbeMixin;
 import taktbench.players.InventoryScenario;
 
+@ProbeMixin("inventory")
 @Mixin(SimpleCriterionTrigger.class)
 abstract class SimpleCriterionTriggerMixin {
     @WrapOperation(

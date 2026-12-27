@@ -1,4 +1,4 @@
-package taktbench.pistons.mixin;
+package taktbench.mixin;
 
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
@@ -7,8 +7,10 @@ import net.minecraft.core.Direction;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.piston.PistonBaseBlock;
 import org.spongepowered.asm.mixin.Mixin;
+import taktbench.ProbeMixin;
 import taktbench.pistons.FarmStats;
 
+@ProbeMixin("piston-movement")
 @Mixin(PistonBaseBlock.class)
 abstract class MoveBlocksMixin {
     @WrapMethod(method = "moveBlocks")

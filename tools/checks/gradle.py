@@ -118,13 +118,20 @@ class GradleTests(unittest.TestCase):
                 jars[identifier] = set(entries)
                 if identifier == "takt_benchmark_probe":
                     self.assertNotIn("takt", metadata["depends"])
-                    for name in metadata["mixins"]:
-                        config = json.loads(archive.read(name))
-                        for mixin in config["mixins"]:
-                            symbol = config["package"] + "." + mixin
-                            self.assertIn(symbol.replace(".", "/") + ".class", entries)
-                        if plugin := config.get("plugin"):
-                            self.assertIn(plugin.replace(".", "/") + ".class", entries)
+                    self.assertIn("taktbench/GeneratedProbes.class", entries)
+                    self.assertEqual(metadata["mixins"], ["takt-benchmark.mixins.json"])
+                    config = json.loads(archive.read(metadata["mixins"][0]))
+                    registry = json.loads(archive.read("taktbench-probes.json"))
+                    self.assertEqual(config["plugin"], "taktbench.ReplayMixins")
+                    self.assertIn(
+                        config["plugin"].replace(".", "/") + ".class", entries
+                    )
+                    hooks = [
+                        config["package"] + "." + name for name in config["mixins"]
+                    ]
+                    self.assertEqual(hooks, sorted(registry["mixins"]))
+                    for hook in hooks:
+                        self.assertIn(hook.replace(".", "/") + ".class", entries)
 
         self.assertEqual(set(jars), {"takt", "takt_test", "takt_benchmark_probe"})
         self.assertIn("takt-features.json", jars["takt"])
@@ -148,6 +155,67 @@ class GradleTests(unittest.TestCase):
                     identifier == "takt_benchmark_probe",
                 )
                 self.assertFalse(any(f.startswith("benchmark-probe/") for f in files))
+
+    def test_incremental_probes(self) -> None:
+        task = "generateBenchmarkProbes"
+        output = self.root / "build/generated/takt-probes"
+
+        def snapshot() -> dict[str, bytes]:
+            return {
+                path.relative_to(output).as_posix(): path.read_bytes()
+                for path in output.rglob("*")
+                if path.is_file()
+            }
+
+        self.gradle("clean", task)
+        baseline = snapshot()
+        self.assertIn(f":{task} UP-TO-DATE", self.gradle(task))
+        package = self.root / "src/benchmark/java/taktbench"
+        probe = package / "DiscoveryProbe.java"
+        hook = package / "mixin/DiscoveryMixin.java"
+        declaration = """package taktbench;
+// @Probe("ignored")
+@Probe("discovery-test")
+public class DiscoveryProbe implements SampleProbe {
+    public void start(int ticks) {}
+    public void stop() {}
+}
+"""
+        probe.write_text(declaration, encoding="utf-8")
+        hook.write_text(
+            """package taktbench.mixin;
+@org.spongepowered.asm.mixin.Mixin(Object.class)
+@taktbench.ProbeMixin({"discovery-test", "pistons"})
+class DiscoveryMixin {}
+""",
+            encoding="utf-8",
+        )
+        self.gradle(task)
+        added = snapshot()
+        registry = json.loads(added["resources/taktbench-probes.json"])
+        self.assertIn("discovery-test", registry["samples"])
+        self.assertNotIn("ignored", registry["samples"])
+        self.assertIn("pistons", registry["replays"])
+        self.assertEqual(
+            registry["mixins"]["taktbench.mixin.DiscoveryMixin"],
+            ["discovery-test", "pistons"],
+        )
+        self.assertIn(
+            b'case "discovery-test" -> new taktbench.DiscoveryProbe();',
+            added["java/taktbench/GeneratedProbes.java"],
+        )
+        self.gradle("clean", task)
+        self.assertEqual(snapshot(), added)
+
+        probe.write_text(
+            declaration.replace("discovery-test", "pistons"), encoding="utf-8"
+        )
+        self.gradle(task, error="Duplicate probe ID pistons")
+        probe.unlink()
+        self.gradle(task, error="Unknown probe ID discovery-test")
+        hook.unlink()
+        self.gradle(task)
+        self.assertEqual(snapshot(), baseline)
 
     def test_feature_docs(self) -> None:
         page = self.root / "docs/features.md"

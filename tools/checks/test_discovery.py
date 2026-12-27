@@ -75,7 +75,7 @@ class Partial(Scenario):
         ("", "found 0"),
         (IMPLEMENTATION + "class Extra(Example): pass", "found 2"),
         (IMPLEMENTATION + "    def __init__(self, arg): pass", "no arguments"),
-        (IMPLEMENTATION + "    probes = ('typo',)", "unknown benchmark probe"),
+        (IMPLEMENTATION + "    probes = ('a','a')", "Duplicate probe ID"),
         (IMPLEMENTATION + "    mode = 'sprint'", "invalid tick mode"),
         (IMPLEMENTATION + "    metrics = ()", "at least one work metric"),
         (IMPLEMENTATION + "    metrics = metrics * 2", "Duplicate metric"),
@@ -125,6 +125,7 @@ class NewLane(Pistons):
     probe = root / "probe.jar"
     with ZipFile(probe, "w") as archive:
         archive.writestr("fabric.mod.json", '{"id":"takt_benchmark_probe"}')
+        archive.writestr("taktbench-probes.json", '{"samples":[],"replays":[]}')
     jar = build(root / "takt.jar", "mixin.pistonmovement")
     args = [
         "new-lane",

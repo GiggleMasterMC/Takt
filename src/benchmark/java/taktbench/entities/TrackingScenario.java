@@ -13,9 +13,11 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.item.PrimedTnt;
 import net.minecraft.world.phys.Vec3;
+import taktbench.Probe;
 import taktbench.Scenario;
 
 /** Follow a cohort from VMP staging through the player scan, removal and a new arrival */
+@Probe(value = "tracking", replay = true)
 public final class TrackingScenario implements Scenario {
     private static final int TNT = 3000;
     private static final int REMOVE = 500;

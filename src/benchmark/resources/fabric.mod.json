@@ -6,7 +6,7 @@
     "entrypoints": {
         "server": ["taktbench.TickBench"]
     },
-    "mixins": ["takt-benchmark.mixins.json", "takt-tnt.mixins.json", "takt-entities.mixins.json", "takt-players.mixins.json", "takt-pistons.mixins.json"],
+    "mixins": ["takt-benchmark.mixins.json"],
     "depends": {
         "minecraft": "26.3",
         "fabric-command-api-v2": "*"

@@ -13,9 +13,11 @@ import net.minecraft.server.PlayerAdvancements.TriggerInstanceKey;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import taktbench.Probe;
 import taktbench.Scenario;
 
 /** Rebuild the listener index between sword wear, tag matches and direct item matches */
+@Probe(value = "inventory", replay = true)
 public final class InventoryScenario implements Scenario {
     private static InventoryScenario active;
     private final List<String> events = new ArrayList<>();

@@ -1,4 +1,4 @@
-package taktbench.players.mixin;
+package taktbench.mixin;
 
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.storage.PlayerDataStorage;
@@ -7,9 +7,11 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import taktbench.ProbeMixin;
 import taktbench.players.SavePhaseScenario;
 import taktbench.players.SavePhaseScenario.Phase;
 
+@ProbeMixin("save-phase")
 @Mixin(PlayerDataStorage.class)
 abstract class PlayerDataStorageMixin {
     @Unique

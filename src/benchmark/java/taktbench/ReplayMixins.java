@@ -6,29 +6,14 @@ import org.objectweb.asm.tree.ClassNode;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 
-/** Load only the hooks that belong to this replay */
+/** Install only the hooks selected before Minecraft loads */
 public final class ReplayMixins implements IMixinConfigPlugin {
-    private String scope;
-
     @Override
-    public void onLoad(String mixinPackage) {
-        scope = mixinPackage;
-    }
+    public void onLoad(String mixinPackage) {}
 
     @Override
     public boolean shouldApplyMixin(String target, String mixin) {
-        String scenario = System.getProperty("taktbench.replay", "");
-        return switch (scope) {
-            case "taktbench.pistons.mixin" ->
-                    mixin.endsWith(".PistonTraceMixin")
-                            ? scenario.equals("pistons")
-                            : Boolean.getBoolean("taktbench.pistonFarm");
-            case "taktbench.tnt.mixin" -> scenario.equals("tnt");
-            case "taktbench.entities.mixin" -> scenario.equals("tracking");
-            case "taktbench.players.mixin" ->
-                    scenario.equals("inventory") || scenario.equals("save-phase");
-            default -> throw new IllegalStateException(scope);
-        };
+        return ProbeSelection.ACTIVE.mixins().contains(mixin);
     }
 
     @Override

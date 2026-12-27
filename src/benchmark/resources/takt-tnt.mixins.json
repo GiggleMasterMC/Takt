@@ -1,7 +1,0 @@
-{
-    "required": true,
-    "package": "taktbench.tnt.mixin",
-    "plugin": "taktbench.ReplayMixins",
-    "mixins": ["ExplosionTraceMixin", "DropTraceMixin"],
-    "injectors": { "defaultRequire": 1 }
-}

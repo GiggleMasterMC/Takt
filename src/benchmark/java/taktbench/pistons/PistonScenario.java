@@ -15,9 +15,11 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.piston.PistonBaseBlock;
 import net.minecraft.world.phys.Vec3;
+import taktbench.Probe;
 import taktbench.Scenario;
 
 /** Compare the ordered movements of a free stack and a stack backed against a wall */
+@Probe(value = "pistons", replay = true)
 public final class PistonScenario implements Scenario {
     private static final int STACK = 3000;
     private static final int ITEMS = 64;

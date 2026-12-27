@@ -11,9 +11,6 @@ from tools.fixtures.datapack import Datapack
 from tools.server import Console
 
 
-PROBE_FLAGS = {"piston-movement": "-Dtaktbench.pistonFarm=true"}
-
-
 class TickMode(Enum):
     SPRINT = "sprint"
     NORMAL = "normal"

@@ -10,7 +10,9 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import taktbench.MovementQueue;
+import taktbench.ProbeMixin;
 
+@ProbeMixin("movement-queue")
 @Mixin(Entity.class)
 abstract class MovementQueueMixin {
 
@@ -19,9 +21,6 @@ abstract class MovementQueueMixin {
 
     @Inject(method = "addMovementThisTick", at = @At("RETURN"))
     private void taktbench$recordMovement(CallbackInfo info) {
-        if (!MovementQueue.ENABLED) {
-            return;
-        }
         // Track the backing array across clears and warm-up. The first add establishes the baseline
         int capacity = MovementQueue.capacity(movementThisTick);
         boolean grew = taktbench$previousCapacity != 0 && capacity > taktbench$previousCapacity;

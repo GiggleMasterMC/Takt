@@ -1,6 +1,7 @@
 """Exercise replay selection and rejection of incomplete results without starting a JVM"""
 
 from contextlib import redirect_stdout
+import json
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -28,6 +29,10 @@ class ReplayTests(unittest.TestCase):
         self.probe = self.root / "probe.jar"
         with ZipFile(self.probe, "w") as archive:
             archive.writestr("fabric.mod.json", '{"id":"takt_benchmark_probe"}')
+            archive.writestr(
+                "taktbench-probes.json",
+                json.dumps({"samples": [], "replays": list(EXPECTED)}),
+            )
         self.enterContext(patch.object(replay, "BOXES", self.root / "donjon-boxes.csv"))
         replay.BOXES.touch()
         self.base = ModSelection.minimal("fabric-api", "carpet")

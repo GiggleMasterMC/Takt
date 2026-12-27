@@ -1,8 +1,0 @@
-{
-    "required": true,
-    "package": "taktbench.mixin",
-    "mixins": ["TickTimingMixin", "MovementQueueMixin", "ExplosionSeedMixin"],
-    "injectors": {
-        "defaultRequire": 1
-    }
-}

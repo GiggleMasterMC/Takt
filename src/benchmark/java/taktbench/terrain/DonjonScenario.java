@@ -22,8 +22,10 @@ import net.minecraft.world.level.levelgen.structure.StructureStart;
 import net.minecraft.world.level.levelgen.structure.pieces.PiecesContainer;
 import net.minecraft.world.level.levelgen.structure.pools.EmptyPoolElement;
 import net.minecraft.world.level.levelgen.structure.templatesystem.LiquidSettings;
+import taktbench.Probe;
 import taktbench.Scenario;
 
+@Probe(value = "donjon", replay = true)
 public final class DonjonScenario implements Scenario {
     private static final int PIECES = 14_867;
     private static final int QUERIES_PER_TICK = 1_000;

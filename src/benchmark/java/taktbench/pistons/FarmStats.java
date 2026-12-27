@@ -4,9 +4,13 @@ import com.google.gson.Gson;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
+import taktbench.Probe;
+import taktbench.SampleProbe;
 
 /** Server-thread counters for the piston farm. Moving a row includes one of its resolutions */
-public final class FarmStats {
+@Probe("piston-movement")
+public final class FarmStats implements SampleProbe {
     private static FarmStats current;
 
     private int resolutions;
@@ -15,12 +19,9 @@ public final class FarmStats {
     private long resolveNanos;
     private long moveNanos;
 
-    private FarmStats() {}
-
-    public static void start() {
-        if (Boolean.getBoolean("taktbench.pistonFarm")) {
-            current = new FarmStats();
-        }
+    @Override
+    public void start(int ticks) {
+        current = this;
     }
 
     public static void resolved(long nanos) {
@@ -43,11 +44,13 @@ public final class FarmStats {
         }
     }
 
-    public static void finish() throws IOException {
-        var sample = current;
+    @Override
+    public void stop() {
         current = null;
-        if (sample != null) {
-            Files.writeString(Path.of("taktbench-pistons.json"), new Gson().toJson(sample) + "\n");
-        }
+    }
+
+    @Override
+    public void write(Map<String, Long> totals) throws IOException {
+        Files.writeString(Path.of("taktbench-pistons.json"), new Gson().toJson(this) + "\n");
     }
 }

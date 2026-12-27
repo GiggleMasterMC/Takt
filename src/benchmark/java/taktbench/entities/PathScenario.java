@@ -11,9 +11,11 @@ import net.minecraft.world.entity.ai.navigation.PathNavigation;
 import net.minecraft.world.level.PathNavigationRegion;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.pathfinder.Path;
+import taktbench.Probe;
 import taktbench.Scenario;
 
 /** Retry a ground search as its target loads, a bridge is blocked and the route opens */
+@Probe(value = "path", replay = true)
 public final class PathScenario implements Scenario {
     private static final BlockPos START = new BlockPos(3000, 160, -3000);
     private static final int WALL = 30;

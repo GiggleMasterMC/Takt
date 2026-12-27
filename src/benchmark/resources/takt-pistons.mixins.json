@@ -1,7 +1,0 @@
-{
-    "required": true,
-    "package": "taktbench.pistons.mixin",
-    "plugin": "taktbench.ReplayMixins",
-    "mixins": ["PistonTraceMixin", "ResolveMixin", "MoveBlocksMixin"],
-    "injectors": { "defaultRequire": 1 }
-}

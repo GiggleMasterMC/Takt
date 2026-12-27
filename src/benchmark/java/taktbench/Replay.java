@@ -6,41 +6,22 @@ import java.nio.file.Path;
 import net.minecraft.server.MinecraftServer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import taktbench.entities.PathScenario;
-import taktbench.entities.TrackingScenario;
-import taktbench.pistons.PistonScenario;
-import taktbench.players.InventoryScenario;
-import taktbench.players.SavePhaseScenario;
-import taktbench.terrain.ColdAccessScenario;
-import taktbench.terrain.DonjonScenario;
-import taktbench.tnt.TntScenario;
 
 final class Replay {
     private static final Logger LOGGER = LoggerFactory.getLogger(Replay.class);
-    private static final String NAME = System.getProperty("taktbench.replay", "");
+    private static final String NAME = ProbeSelection.ACTIVE.replay();
     private static Scenario active;
     private static int ticks;
 
     private Replay() {}
 
     static int start() {
-        if (active != null || NAME.isEmpty()) {
+        if (active != null || NAME == null) {
             LOGGER.warn("TAKT_REPLAY_FAILED no replay configured or already running");
             return 0;
         }
         ticks = 0;
-        active =
-                switch (NAME) {
-                    case "cold-access" -> new ColdAccessScenario();
-                    case "donjon" -> new DonjonScenario();
-                    case "pistons" -> new PistonScenario();
-                    case "path" -> new PathScenario();
-                    case "tracking" -> new TrackingScenario();
-                    case "inventory" -> new InventoryScenario();
-                    case "save-phase" -> new SavePhaseScenario();
-                    case "tnt" -> new TntScenario();
-                    default -> throw new IllegalArgumentException(NAME);
-                };
+        active = GeneratedProbes.replay(NAME);
         return 1;
     }
 

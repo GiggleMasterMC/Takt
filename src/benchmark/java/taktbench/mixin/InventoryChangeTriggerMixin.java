@@ -1,4 +1,4 @@
-package taktbench.players.mixin;
+package taktbench.mixin;
 
 import net.minecraft.advancements.triggers.InventoryChangeTrigger;
 import net.minecraft.server.level.ServerPlayer;
@@ -8,8 +8,10 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import taktbench.ProbeMixin;
 import taktbench.players.InventoryScenario;
 
+@ProbeMixin("inventory")
 @Mixin(InventoryChangeTrigger.class)
 abstract class InventoryChangeTriggerMixin {
     @Inject(

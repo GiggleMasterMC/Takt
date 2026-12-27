@@ -10,6 +10,7 @@ from typing import cast
 from tools.analysis.parity import EXPECTED, compare_replay
 from tools.benchmark.inputs import FrozenInputs, digest, verify_activation, write_json
 from tools.benchmark.platform import configure_mods
+from tools.benchmark.probes import check_probes
 from tools.benchmark.schedule import Comparison
 from tools.matrix import Matrix, ModSet
 from tools.server import Fixture, Server, ServerConfig
@@ -44,6 +45,8 @@ def plan(scenario: str, matrix: Matrix, choices: tuple[ModSet, ...]) -> list[Job
         raise ValueError("Player replays require Carpet")
     if "donjon" in names and not BOXES.is_file():
         raise FileNotFoundError(f"Missing Donjon piece boxes: {BOXES}")
+    for probe in {dict(mods.jars)["takt_benchmark_probe"] for mods in choices}:
+        check_probes(probe, replays=names)
     jobs: list[Job] = []
     for name in names:
         for mods in choices:
@@ -119,7 +122,7 @@ def pair(
         memory=4096,
         view_distance=3,
         simulation_distance=3,
-        jvm=("-XX:ActiveProcessorCount=4", f"-Dtaktbench.replay={name}"),
+        jvm=("-XX:ActiveProcessorCount=4", f"-Dtaktbench.probes={name}"),
         startup_timeout=180,
     )
     files = (
