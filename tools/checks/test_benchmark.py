@@ -1,6 +1,6 @@
 """Exercise the local benchmark protocol without starting Minecraft"""
 
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 import shutil
@@ -14,6 +14,7 @@ from tools.analysis.parity import EXPECTED
 from tools.checks.test_parity import hit, push
 from tools.analysis import report as benchmark_report
 from tools.benchmark import runner
+from tools.benchmark.schedule import Order
 from tools.scenarios.moving_drops import validate_flow_clock
 from tools.scenarios.mixed import Mixed
 from tools.environment import Environment, ModSelection
@@ -23,13 +24,16 @@ from tools.scenarios import tnt
 from tools.server.config import LOCAL
 
 
-def write_probe(directory: Path, ticks: int) -> None:
+def write_probe(directory: Path, ticks: int, warmup: int = runner.WARMUP_TICKS) -> None:
+    start = 0 if ticks == warmup else warmup
     runner.write_json(
         directory / "taktbench-metrics.json",
         dict(
             ticks=ticks,
-            startEpochMillis=1000,
-            endEpochMillis=1000 + ticks,
+            startEpochMillis=1000 + start,
+            endEpochMillis=1000 + start + ticks,
+            jitIntervalTicks=600,
+            jitMillis=[25] * ((ticks + 599) // 600),
             wallNanos=ticks * 1_000_000,
             serverAllocatedBytes=1,
             processAllocatedBytes=2,
@@ -41,7 +45,7 @@ def write_probe(directory: Path, ticks: int) -> None:
     )
     with (directory / "taktbench-ticks.csv").open("w", encoding="utf-8") as output:
         output.write("tick,nanos,startEpochNanos\n")
-        for i in range(ticks):
+        for i in range(start, start + ticks):
             output.write(f"{i},1000000,{(1000 + i) * 1_000_000}\n")
 
 
@@ -90,6 +94,10 @@ class BenchmarkTests(unittest.TestCase):
             movement_queue=False,
         )
         self.enterContext(patch.object(runner.RuntimeState, "capture", self.state))
+        self.enterContext(
+            patch.object(runner, "background_load", return_value=nullcontext())
+        )
+        self.enterContext(patch.object(runner, "observe", return_value=nullcontext()))
         self.change_inputs = False
         self.initial = waves(0)
         self.before = waves(360)
@@ -219,9 +227,33 @@ class BenchmarkTests(unittest.TestCase):
                 (self.root / name).write_bytes(b"edited after launch")
         blasts = iter(self.blasts)
 
-        def probe(console: Mock, ticks: int, sprint: bool) -> int:
-            write_probe(directory, ticks)
-            return next(blasts)
+        def write_window(ticks: int, warmup: int) -> None:
+            write_probe(directory, ticks, warmup)
+            if "tnt-waves" in args.probes:
+                (directory / "taktbench-waves.csv").write_text(
+                    "index,spawned,blasts\n"
+                    + "".join(
+                        f"{i},{13 if i % 20 == 2 else 0},{13 if i % 20 == 9 else 0}\n"
+                        for i in range(ticks)
+                    )
+                )
+
+        def probe(console: Mock, ticks: int, sprint: bool, *, warmup: int = 0) -> int:
+            if not warmup:
+                write_window(ticks, runner.WARMUP_TICKS)
+                return next(blasts)
+            self.assertEqual((ticks, warmup, sprint), (52_800, 40_800, True))
+            write_window(warmup, warmup)
+            for suffix in ("ticks.csv", "metrics.json", "waves.csv"):
+                (directory / f"taktbench-{suffix}").rename(
+                    directory / f"taktbench-warmup-{suffix}"
+                )
+            runner.write_json(
+                directory / "taktbench-boundary.json",
+                {**self.before, "explosions": next(blasts)},
+            )
+            write_window(ticks - warmup, warmup)
+            return ticks // tnt.WAVE_TICKS * (tnt.WAVE_SIZE + 1)
 
         self.enterContext(
             patch.object(runner, "spawn_stress", return_value=self.initial)
@@ -229,7 +261,11 @@ class BenchmarkTests(unittest.TestCase):
         if args.workload == "stress":
             self.enterContext(
                 patch.object(
-                    runner, "read_counts", side_effect=[self.before, self.after]
+                    runner,
+                    "read_counts",
+                    side_effect=[self.after]
+                    if args.continuous
+                    else [self.before, self.after],
                 )
             )
         self.enterContext(patch.object(runner, "probe_ticks", probe))
@@ -311,6 +347,33 @@ class BenchmarkTests(unittest.TestCase):
         runner.run(self.args, other)
         self.assertEqual(self.started, ["01-01-A", "01-02-B", "02-01-B", "02-02-A"] * 2)
 
+    def test_baab_keeps_builds_configs_and_replay_labels(self) -> None:
+        pair = replace(self.args.comparison, order=Order.BAAB)
+        runner.run(replace(self.args, comparison=pair))
+        self.assertEqual(self.started, ["01-01-B", "01-02-A", "02-01-A", "02-02-B"])
+        output = self.report(0)
+        self.assertIn("benchmark (B A A B)", output)
+        self.assertIn("Repeat #1 01-01-B -> #4 02-02-B", output)
+        self.assertIn("Repeat #2 01-02-A -> #3 02-01-A", output)
+
+    def test_control_repeats_one_variant_with_separate_replays(self) -> None:
+        for order, label in ((Order.AAAA, "A"), (Order.BBBB, "B")):
+            with self.subTest(order=order):
+                self.results = self.root / str(order)
+                self.started.clear()
+                pair = replace(self.args.comparison, order=order)
+                runner.run(replace(self.args, comparison=pair, output=self.results))
+                self.assertEqual(
+                    self.started,
+                    [f"{i}-{label}" for i in ("01-01", "01-02", "02-01", "02-02")],
+                )
+                output = self.report(0)
+                self.assertIn("TNT parity passed", output)
+                self.assertIn("Single-variant control", output)
+                self.assertIn(f"{label}: 4 run(s)", output)
+                self.assertNotIn("2 run(s)", output)
+                self.assertNotIn("Repeat #", output)
+
     def test_wrong_activation_stops_before_warmup(self) -> None:
         wrong = RuntimeState(
             {"takt": "test", "takt_benchmark_probe": "test"},
@@ -343,6 +406,22 @@ class BenchmarkTests(unittest.TestCase):
             run = self.results / name
             for folder in ("mods", "config", runner.WORLD):
                 self.assertFalse((run / folder).exists())
+
+    def test_jit_windows_and_warmup_validation(self) -> None:
+        runner.run(self.args)
+        self.assertIn("warm-up 300 ms (last 25), measurement 100 ms", self.report(0))
+        path = self.last / "taktbench-warmup-metrics.json"
+        metrics = benchmark_report.read_json(path)
+        runner.write_json(path, {**metrics, "jitMillis": [-1] * 12})
+        self.assertIn("JIT time unavailable", self.report(0))
+        for update in (
+            {"jitMillis": [1]},
+            {"jitIntervalTicks": 0},
+            {"endEpochMillis": 9999},
+        ):
+            with self.subTest(update=update):
+                runner.write_json(path, {**metrics, **update})
+                self.assertNotIn("Per-variant medians", self.report(1))
 
     def test_keep_only_measurements_and_profiles(self) -> None:
         source = self.root / "run"
@@ -404,7 +483,40 @@ class BenchmarkTests(unittest.TestCase):
             runner.run(self.args)
             bursts.assert_not_called()
         self.assertTrue((self.results / "parity/A/taktbench-replay.json").is_file())
-        self.assertIn("B: 2 run(s)", self.report(0))
+        output = self.report(0)
+        self.assertIn("B: 2 run(s)", output)
+        self.assertIn("setup 1.000 -> 1.000 ms", output)
+        self.assertIn("blast p50 (warm tail / first half / last half)", output)
+        self.assertNotIn("WARNING", output)
+        (self.last / "taktbench-waves.csv").unlink()
+        self.assertNotIn("Per-variant medians", self.report(1))
+
+    def test_continuous_sprint_keeps_both_windows_and_checks_the_boundary(self) -> None:
+        self.args = replace(self.args, scenario="tnt-waves", continuous=True)
+        self.before, self.after = waves(2040), waves(2640)
+        self.blasts = [26_520]
+        runner.run(self.args)
+        output = self.report(0)
+        self.assertIn("12000 ticks", output)
+        self.assertEqual(output.count("Continuous sprint: 1.000 ms"), 4)
+        self.assertIn("waves=600 waves", output)
+        path = self.last / "taktbench-warmup-metrics.json"
+        metrics = benchmark_report.read_json(path)
+        end = benchmark_report.integer(metrics["endEpochMillis"], "endEpochMillis")
+        runner.write_json(path, {**metrics, "endEpochMillis": end - 1})
+        self.assertIn("Discontinuous sprint boundary", self.report(1))
+
+    def test_continuous_sprint_rejects_missing_pushes_before_measurement(self) -> None:
+        self.args = replace(self.args, scenario="tnt-waves", continuous=True)
+        self.before = waves(2040)
+        self.before["pushed"] -= 1
+        self.blasts = [26_520]
+        with self.assertRaisesRegex(ValueError, "2040 waves"):
+            runner.run(self.args)
+
+    def test_continuous_sprint_needs_a_boundary_probe(self) -> None:
+        with self.assertRaisesRegex(ValueError, "TNT wave probe"):
+            replace(self.args, continuous=True).validate()
 
     def test_drop_probe_changes_only_the_isolated_charge(self) -> None:
         def commands(scenario: str) -> list[str]:

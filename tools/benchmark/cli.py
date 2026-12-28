@@ -3,6 +3,7 @@
 import argparse
 from dataclasses import replace
 from pathlib import Path
+import random
 import sys
 
 from tools.analysis.cli import result_path
@@ -119,7 +120,7 @@ def plan(args: argparse.Namespace, java: Path) -> list[runner.Benchmark]:
     choices = environments(
         base.with_mods(*args.include).without(*args.exclude), args.matrix
     )
-    pair = comparison(args, feature)
+    pair = replace(comparison(args, feature), order=args.order)
     probe = None if generation else args.probe
     sprint = (
         args.sprint if args.sprint is not None else definition.mode is TickMode.SPRINT
@@ -140,6 +141,7 @@ def plan(args: argparse.Namespace, java: Path) -> list[runner.Benchmark]:
             probe=probe,
             scenario=scenario,
             sprint=sprint,
+            continuous=args.continuous,
             spark=args.spark,
             jfr=args.jfr,
             keep_server=args.keep_server,
@@ -162,10 +164,12 @@ def plan(args: argparse.Namespace, java: Path) -> list[runner.Benchmark]:
                 f"Lithium={'lithium' in mods.required}  VMP={'vmp' in mods.required}  {planned.output}"
             )
     order = " ".join(v.name for v in pair.schedule())
+    warmup, measured = schedule.tick_windows(args.continuous)
+    mode = "continuous sprint" if args.continuous else "sprint" if sprint else "paced"
     timing = (
         f"{schedule.WARMUP_TICKS / 20:g} s warm-up + Chunky completion, {jobs[0].dimension} center={jobs[0].center} radius={jobs[0].radius}"
         if generation
-        else f"{schedule.WARMUP_TICKS} + {schedule.MEASUREMENT_TICKS} ticks ({'sprint' if sprint else 'paced'})"
+        else f"{warmup} + {measured} ticks ({mode})"
     )
     if definition.parity:
         print(
@@ -247,7 +251,18 @@ def execute(command: str, argv: list[str]) -> int:
         action="store_true",
         help="Compare without Takt against the candidate",
     )
+    parser.add_argument(
+        "--order",
+        type=str.upper,
+        choices=list(schedule.Order),
+        help="ABBA or BAAB by result name, AAAA or BBBB for single-variant controls",
+    )
     parser.add_argument("--sprint", action=argparse.BooleanOptionalAction, default=None)
+    parser.add_argument(
+        "--continuous",
+        action="store_true",
+        help="Run TNT waves in one continuous sprint",
+    )
     for option in (
         "minimal",
         "jfr",
@@ -260,6 +275,14 @@ def execute(command: str, argv: list[str]) -> int:
     parser.add_argument("--radius", type=int)
     parser.add_argument("--load", action="append", default=[], metavar="NAME=N")
     args = parser.parse_args(argv)
+    # Keep --plan and execution in sync without saving state between invocations
+    args.order = (
+        schedule.Order(args.order)
+        if args.order
+        else random.Random(args.output or args.scenario).choice(
+            (schedule.Order.ABBA, schedule.Order.BAAB)
+        )
+    )
     java = args.java.resolve(strict=True) if args.java else java_executable()
     definition = catalog()[args.scenario]
     if issubclass(definition, PacedScan):
@@ -282,6 +305,7 @@ def execute(command: str, argv: list[str]) -> int:
                 args.jfr,
                 args.movement_queue,
                 args.keep_server,
+                args.continuous,
                 args.sprint,
                 args.probe != LIBS / "takt-benchmark-probe.jar",
             )
@@ -292,11 +316,14 @@ def execute(command: str, argv: list[str]) -> int:
         fixture = fixture_path(args.fixture)
         output = result_path(args.output or args.scenario)
         rate = 20 if args.sprint is False else definition.rate
+        sequence = " ".join(args.order.sequence("current", "setY"))
         print(
-            f"{fixture}  current setY setY current  {rate} TPS  {schedule.WARMUP_TICKS} + {schedule.MEASUREMENT_TICKS} ticks  4 JVMs"
+            f"{fixture}  {sequence}  {rate} TPS  {schedule.WARMUP_TICKS} + {schedule.MEASUREMENT_TICKS} ticks  4 JVMs"
         )
         if not args.plan:
-            definition.run(fixture, output, java, args.cpus, rate=rate)
+            definition.run(
+                fixture, output, java, args.cpus, rate=rate, order=args.order
+            )
         return 0
     jobs = plan(args, java)
     if args.plan:

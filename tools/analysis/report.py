@@ -19,7 +19,8 @@ from typing import cast
 
 from tools.analysis.parity import EXPECTED, compare_replay, interrupted_bursts
 from tools.analysis.jfr import jfr_summary
-from tools.benchmark.schedule import MEASUREMENT_TICKS, WARMUP_TICKS, orders
+from tools.analysis.repeats import print_repeats, wave_samples, window_summary
+from tools.benchmark.schedule import MEASUREMENT_TICKS, Order, tick_windows
 from tools.benchmark.metrics import Metric, Role, Source, parse_metrics, validate_counts
 from tools.variant import validate_name
 
@@ -74,6 +75,8 @@ class Measurement:
     movement: tuple[str, ...] = ()
     tick_starts: str = ""
     diagnostics: dict[str, int] = field(default_factory=dict[str, int])
+    timings: dict[str, float] = field(default_factory=dict[str, float])
+    conditions: tuple[str, ...] = ()
 
 
 def as_object(value: object, label: str) -> dict[str, object]:
@@ -124,18 +127,38 @@ def planned_runs(
             raise ValueError(f"Config without a Takt build: {name}")
         require_digest(digest, f"{name} config")
     same_config = configs.get(baseline) == configs.get(candidate)
-    if variants[baseline] == variants[candidate] and same_config:
+    for order in Order:
+        schedule = order.pairs(baseline, candidate)
+        if manifest.get("orders") == [list(pair) for pair in schedule]:
+            break
+    else:
+        raise ValueError("Expected ABBA, BAAB, AAAA or BBBB")
+    if not order.control and variants[baseline] == variants[candidate] and same_config:
         raise ValueError("Both variants have identical builds and configs")
-    schedule = orders(baseline, candidate)
-    if manifest.get("orders") != [list(pair) for pair in schedule]:
-        raise ValueError("Expected A/B then B/A in baseline and candidate order")
+    continuous = manifest.get("continuous") is True
+    if continuous and (
+        manifest.get("sprint") is not True
+        or manifest.get("workload") != "stress"
+        or "tnt-waves" not in as_list(manifest.get("probes"), "probes")
+    ):
+        raise ValueError("Expected continuous TNT wave sprint")
     if manifest.get("workload") != "worldgen":
         require_digest(manifest.get("probe"), "benchmark probe")
         warmup = integer(manifest.get("warmupTicks"), "warmupTicks")
         measured = integer(manifest.get("measureTicks"), "measureTicks")
-        if warmup != WARMUP_TICKS or measured != MEASUREMENT_TICKS:
+        expected = tick_windows(continuous)
+        if continuous:
+            # Saved sprints carry their own warm-up length. The probe splits on a JIT sample boundary
+            if (
+                not warmup
+                or warmup % 600
+                or measured != expected[1]
+                or warmup + measured > 100_000
+            ):
+                raise ValueError("Invalid continuous sprint windows")
+        elif (warmup, measured) != expected:
             raise ValueError(
-                f"Expected {WARMUP_TICKS} warm-up ticks and {MEASUREMENT_TICKS} measured ticks"
+                f"Expected {expected[0]} warm-up ticks and {expected[1]} measured ticks"
             )
     runs = [
         RunPath(results / f"{number:02d}-{position:02d}-{name}", name)
@@ -299,6 +322,8 @@ class ProbeMetrics:
     wall_nanos: int
     window: tuple[int, int]
     values: tuple[float | None, ...]
+    jit_interval: int = 0
+    jit_millis: tuple[int, ...] = ()
 
 
 def read_metrics(path: Path, expected_ticks: int) -> ProbeMetrics:
@@ -321,7 +346,50 @@ def read_metrics(path: Path, expected_ticks: int) -> ProbeMetrics:
     server_cpu = integer(metrics.get("serverCpuNanos"), "serverCpuNanos", minimum=-1)
     values.append(server_cpu / ticks / 1e6 if server_cpu >= 0 else None)
     wall = integer(metrics.get("wallNanos"), "wallNanos", minimum=1)
-    return ProbeMetrics(wall, sample_window(metrics), tuple(values))
+    interval = 0
+    jit: tuple[int, ...] = ()
+    if "jitMillis" in metrics or "jitIntervalTicks" in metrics:
+        interval = integer(
+            metrics.get("jitIntervalTicks"), "jitIntervalTicks", minimum=1
+        )
+        jit = tuple(
+            integer(ms, "jitMillis", -1)
+            for ms in as_list(metrics.get("jitMillis"), "jitMillis")
+        )
+        if len(jit) != ceil(ticks / interval):
+            raise ValueError("JIT sample count does not match ticks")
+    return ProbeMetrics(wall, sample_window(metrics), tuple(values), interval, jit)
+
+
+def compilation_summary(warm: ProbeMetrics, measured: ProbeMetrics) -> str:
+    if warm.jit_interval != measured.jit_interval or not measured.jit_interval:
+        raise ValueError("Inconsistent JIT sample intervals")
+    if -1 in warm.jit_millis or -1 in measured.jit_millis:
+        return "JIT time unavailable"
+    return (
+        f"JIT ms per {measured.jit_interval} ticks: warm-up {sum(warm.jit_millis)} ms "
+        f"(last {warm.jit_millis[-1]}), measurement {sum(measured.jit_millis)} ms "
+        f"{list(measured.jit_millis)}"
+    )
+
+
+def host_summary(path: Path) -> str:
+    data = read_json(path)
+    load = as_list(data.get("cpuPercent"), "cpuPercent")
+    performance = as_object(data.get("performancePercent"), "performancePercent")
+    if not load or not all(
+        type(v) in (float, int) for v in (*load, *performance.values())
+    ):
+        raise ValueError(f"Invalid CPU counters in {path.name}")
+    usage = sum(cast(list[float], load)) / len(load)
+    boost = ", ".join(f"{key}={value:.1f}%" for key, value in performance.items())
+    temp = data.get("cpuTemperatureC")
+    temperature = f"{temp:.1f} C" if isinstance(temp, (float, int)) else "n/a"
+    memory = integer(data.get("availableBytes"), "availableBytes") / 2**30
+    return (
+        f"host CPU {usage:.1f}%, relative to nominal [{boost or 'n/a'}], "
+        f"CPU temperature {temperature}, available RAM {memory:.1f} GiB"
+    )
 
 
 def tick_measurement(
@@ -352,19 +420,65 @@ def tick_measurement(
     metrics = read_metrics(run.path / "taktbench-metrics.json", ticks)
     wall = metrics.wall_nanos
     samples = read_tick_times(run.path / "taktbench-ticks.csv", ticks, movement_queue)
-    times = timing_stats([sample.nanos for sample in samples])
+    nanos = [sample.nanos for sample in samples]
+    times = timing_stats(nanos)
+    timings = {
+        "wall": wall / 1e6,
+        "p50": times[0] / 1e6,
+        "p99": times[2] / 1e6,
+        "max": times[3] / 1e6,
+    }
+    phases = {"tick": nanos}
+    if "tnt-waves" in as_list(manifest.get("probes", []), "probes"):
+        phases = wave_samples(run.path / "taktbench-waves.csv", nanos, work["waves"])
+        timings.update({key: median(data) / 1e6 for key, data in phases.items()})
     slow = tuple(sample for sample in samples if sample.nanos >= times[2])
     movement: tuple[str, ...] = ()
-    if movement_queue:
+    conditions: list[str] = []
+    continuous = manifest.get("continuous") is True
+    if continuous and not metrics.jit_interval:
+        raise ValueError("Missing continuous sprint JIT samples")
+    if movement_queue or metrics.jit_interval:
         warmup_samples = read_tick_times(
             run.path / "taktbench-warmup-ticks.csv",
             warmup,
-            movement_queue=True,
+            movement_queue,
         )
-        movement = (
-            movement_summary("warm-up", warmup_samples),
-            movement_summary("measurement", samples),
-        )
+        if movement_queue:
+            movement = (
+                movement_summary("warm-up", warmup_samples),
+                movement_summary("measurement", samples),
+            )
+        if metrics.jit_interval:
+            warm = read_metrics(run.path / "taktbench-warmup-metrics.json", warmup)
+            if continuous:
+                tail, first = warmup_samples[-1], samples[0]
+                if (
+                    warm.window[1] != metrics.window[0]
+                    or first.tick != tail.tick + 1
+                    or first.start_epoch_nanos <= tail.start_epoch_nanos
+                ):
+                    raise ValueError("Discontinuous sprint boundary")
+                gap = (first.start_epoch_nanos - tail.start_epoch_nanos) / 1e6
+                conditions.append(
+                    f"Continuous sprint: {gap:.3f} ms between tick starts at the boundary"
+                )
+            if (
+                warm.window[1] > metrics.window[0]
+                or warmup_samples[-1].tick >= samples[0].tick
+            ):
+                raise ValueError("Overlapping warm-up and measurement")
+            conditions.append(compilation_summary(warm, metrics))
+            warm_nanos = [sample.nanos for sample in warmup_samples]
+            warm_phases = {"tick": warm_nanos}
+            if "blast" in phases:
+                warm_phases = wave_samples(
+                    run.path / "taktbench-warmup-waves.csv",
+                    warm_nanos,
+                    work["waves"] * warmup // ticks,
+                )
+            for key, data in phases.items():
+                conditions.append(window_summary(key, warm_phases[key], data))
     return Measurement(
         run,
         tuple(time / 1e6 for time in times) + metrics.values + tuple(costs),
@@ -375,6 +489,8 @@ def tick_measurement(
         movement,
         tick_start_summary(samples),
         diagnostics,
+        timings,
+        tuple(conditions),
     )
 
 
@@ -398,7 +514,11 @@ def worldgen_measurement(run: RunPath, region: object) -> Measurement:
         )
     context = f"{dimension} center={center[0]},{center[1]} radius={radius}"
     return Measurement(
-        run, (float(chunks), wall, chunks / wall), {"processedChunks": chunks}, context
+        run,
+        (float(chunks), wall, chunks / wall),
+        {"processedChunks": chunks},
+        context,
+        timings={"wall": wall * 1000},
     )
 
 
@@ -475,7 +595,10 @@ def report(results: Path, tool: Path | None) -> int:
             print(f"Invalid parity probe: {parity!r}", file=sys.stderr)
             return 1
         try:
-            a, b = (results / "parity" / run.variant for run in runs[:2])
+            a, b = (
+                results / "parity" / name
+                for name in as_object(manifest["variants"], "variants")
+            )
             compare_replay(parity, a, b)
         except (ValueError, OSError) as error:
             print(f"{parity.upper()} parity failed: {error}", file=sys.stderr)
@@ -484,7 +607,8 @@ def report(results: Path, tool: Path | None) -> int:
     title = f"stress/{scenario}" if scenario else workload
     if manifest.get("sprint") is True:
         title += " sprint"
-    print(f"{title} benchmark (A/B then B/A)")
+    sequence = " ".join(run.variant for run in runs)
+    print(f"{title} benchmark ({sequence})")
     columns = tuple(cast(list[str], summary)) + tuple(
         f"{key} {metric.unit}"
         for metric in schema
@@ -498,6 +622,10 @@ def report(results: Path, tool: Path | None) -> int:
             if not (run.path / COMPLETE).is_file():
                 raise ValueError("Missing completion marker")
             measurement = read_measurement(run, manifest, schema)
+            host = run.path / "taktbench-host.json"
+            system = host_summary(host) if host.exists() else ""
+            if system and manifest.get("continuous"):
+                system = "Full sprint: " + system
             if (run.path / COMPLETE).read_text(encoding="utf-8") != completion(
                 run.path, manifest
             ):
@@ -517,13 +645,15 @@ def report(results: Path, tool: Path | None) -> int:
             continue
         measurements.append(measurement)
         print(f"{run.path.name} ({measurement.context})")
+        if system:
+            print("  " + system)
         print_values(columns, measurement.values)
         if measurement.slow_ticks:
             worst = max(measurement.slow_ticks, key=lambda tick: tick.nanos)
             print(f"  Worst tick: {worst.tick} ({worst.nanos / 1e6:.2f} ms)")
         if measurement.tick_starts:
             print(measurement.tick_starts)
-        for line in measurement.movement:
+        for line in (*measurement.movement, *measurement.conditions):
             print("  " + line)
         for title, numbers in (
             ("Work", measurement.workload),
@@ -557,6 +687,10 @@ def report(results: Path, tool: Path | None) -> int:
         for issue in issues:
             print(f"  {issue}", file=sys.stderr)
     else:
+        print_repeats(
+            [(entry.run.path.name, entry.timings) for entry in measurements],
+            control=runs[0].variant == runs[1].variant,
+        )
         print("\nPer-variant medians of complete runs")
     for variant in dict.fromkeys(run.variant for run in runs):
         matched = [entry for entry in measurements if entry.run.variant == variant]

@@ -9,11 +9,12 @@ from zipfile import ZipFile
 
 from tools.analysis.report import read_json
 from tools.analysis.vertical import report, summarize
+from tools.benchmark.host import background_load, observe
 from tools.benchmark.inputs import digest, world_digest, write_json
 from tools.benchmark.metrics import Metric, Role, Source, describe
 from tools.benchmark.platform import configure_mods, pinned_process
 from tools.benchmark.scenario import PacedScan
-from tools.benchmark.schedule import MEASUREMENT_TICKS, WARMUP_TICKS, orders
+from tools.benchmark.schedule import MEASUREMENT_TICKS, WARMUP_TICKS, Order
 from tools.server import Console, Fixture, Server, ServerConfig
 from tools.server.config import LOCAL
 from tools.server.mods import installed_mods
@@ -144,7 +145,13 @@ class Vertical(PacedScan):
 
     @classmethod
     def run(
-        cls, fixture: Path, output: Path, java: Path, cpus: tuple[int, ...], rate: int
+        cls,
+        fixture: Path,
+        output: Path,
+        java: Path,
+        cpus: tuple[int, ...],
+        rate: int,
+        order: Order,
     ) -> None:
         if rate not in (20, cls.rate):
             raise ValueError(f"Vertical scans require 20 or {cls.rate} TPS")
@@ -171,7 +178,7 @@ class Vertical(PacedScan):
                 ).resolve()
                 for name in ("current", "setY")
             ]
-            schedule = [v for pair in orders(*variants) for v in pair]
+            schedule = order.sequence(*variants)
             hashes = {str(p.relative_to(inputs)): value for p, value in frozen.items()}
             manifest = {
                 "metrics": describe(cls.metrics),
@@ -216,7 +223,11 @@ class Vertical(PacedScan):
                     if not state.features["mixin.environmentscan"].enabled:
                         raise ValueError("Vertical scan optimization is disabled")
                     try:
-                        measure(console, directory, rate)
+                        with (
+                            background_load(directory, console.process.pid),
+                            observe(directory / "taktbench-host.json", cpus),
+                        ):
+                            measure(console, directory, rate)
                         server.stop()
                     finally:
                         for name in (

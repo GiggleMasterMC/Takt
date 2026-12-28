@@ -1,11 +1,14 @@
 package taktbench;
 
+import com.google.gson.Gson;
 import com.sun.management.ThreadMXBean;
 import java.io.IOException;
 import java.lang.management.ManagementFactory;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.scores.ScoreHolder;
 
 @Probe("tnt-waves")
 public final class WaveStats implements SampleProbe {
@@ -15,6 +18,9 @@ public final class WaveStats implements SampleProbe {
     private static WaveStats active;
 
     private int index;
+    private int warmup;
+    private int waves;
+    private int pushed;
     private int[] spawns;
     private int[] blasts;
     private int[] targets;
@@ -70,21 +76,42 @@ public final class WaveStats implements SampleProbe {
     }
 
     @Override
+    public void markWarmup(MinecraftServer server) {
+        var board = server.getScoreboard();
+        var objective = board.getObjective("tbs_tnt");
+        waves = board.getPlayerScoreInfo(ScoreHolder.forNameOnly("#waves"), objective).value();
+        pushed = board.getPlayerScoreInfo(ScoreHolder.forNameOnly("#pushed"), objective).value();
+        warmup = index;
+    }
+
+    @Override
     public void stop() {
         active = null;
     }
 
     @Override
     public void write(Map<String, Long> totals) throws IOException {
-        try (var writer = Files.newBufferedWriter(Path.of("taktbench-waves.csv"))) {
+        if (warmup > 0) {
+            long explosions = writeWindow("taktbench-warmup-waves.csv", 0, warmup);
+            var snapshot = Map.of("waves", waves, "pushed", pushed, "explosions", explosions);
+            Files.writeString(
+                    Path.of("taktbench-boundary.json"), new Gson().toJson(snapshot) + "\n");
+        }
+        writeWindow("taktbench-waves.csv", warmup, index);
+    }
+
+    private long writeWindow(String name, int from, int to) throws IOException {
+        long explosions = 0;
+        try (var writer = Files.newBufferedWriter(Path.of(name))) {
             writer.write("index,spawned,blasts,tntTargets,tntTraces,");
             writer.write(WINDOWS ? "cycles,tickBytes\n" : "cpuNanos,tickBytes\n");
-            for (int i = 0; i < index; i++) {
+            for (int i = from; i < to; i++) {
+                explosions += blasts[i];
                 if (traces[i] > targets[i] || (blasts[i] > 0 && targets[i] == 0)) {
                     throw new IOException("Missing TNT visibility targets at tick " + i);
                 }
                 writer.write(
-                        i
+                        (i - from)
                                 + ","
                                 + spawns[i]
                                 + ","
@@ -100,5 +127,6 @@ public final class WaveStats implements SampleProbe {
                                 + "\n");
             }
         }
+        return explosions;
     }
 }

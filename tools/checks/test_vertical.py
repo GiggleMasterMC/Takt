@@ -142,7 +142,7 @@ class VerticalTests(unittest.TestCase):
                 validate_scans(self.root, reference)
 
     def test_saved_report_rechecks_raw_data_without_importing_scenarios(self) -> None:
-        schedule = ["current", "setY", "setY", "current"]
+        schedule = ["setY", "current", "current", "setY"]
         rows: list[dict[str, object]] = []
         reference = self.scans(self.root)
         write_json(
@@ -201,12 +201,12 @@ class VerticalTests(unittest.TestCase):
             text=True,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("4-current", result.stdout)
+        self.assertIn("Repeat #1 1-setY -> #4 4-setY", result.stdout)
         self.assertIn("9667 placements", result.stdout)
         rows[3]["wallMs"] = 0
         write_json(self.root / "vertical.json", rows)
         with self.assertRaisesRegex(ValueError, "metrics"):
             report(self.root)
-        (self.root / "4-current/states.txt").write_text("changed")
+        (self.root / "4-setY/states.txt").write_text("changed")
         with self.assertRaisesRegex(ValueError, "states.txt"):
             report(self.root)

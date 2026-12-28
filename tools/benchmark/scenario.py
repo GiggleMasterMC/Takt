@@ -8,6 +8,7 @@ from typing import ClassVar
 from pathlib import Path
 
 from tools.benchmark.metrics import Metric
+from tools.benchmark.schedule import Order
 from tools.fixtures.datapack import Datapack
 from tools.server import Console
 
@@ -56,7 +57,13 @@ class PacedScan(Definition):
     @classmethod
     @abstractmethod
     def run(
-        cls, fixture: Path, output: Path, java: Path, cpus: tuple[int, ...], rate: int
+        cls,
+        fixture: Path,
+        output: Path,
+        java: Path,
+        cpus: tuple[int, ...],
+        rate: int,
+        order: Order,
     ) -> None:
         """Run the fixed reference and candidate with the same tick pacing"""
 

@@ -11,6 +11,7 @@ from time import monotonic_ns, sleep
 from tools.analysis import report as results
 from tools.benchmark.metrics import describe, validate_counts
 from tools.benchmark import replay
+from tools.benchmark.host import background_load, observe
 from tools.benchmark.inputs import (
     FrozenInputs,
     digest,
@@ -19,7 +20,7 @@ from tools.benchmark.inputs import (
     verify_activation,
 )
 from tools.benchmark.platform import configure_mods, pinned_process
-from tools.benchmark.schedule import Comparison, WARMUP_TICKS, MEASUREMENT_TICKS, orders
+from tools.benchmark.schedule import Comparison, WARMUP_TICKS, tick_windows
 from tools.benchmark.probes import check_probes
 from tools.benchmark.scenario import (
     Generation,
@@ -71,6 +72,7 @@ class Benchmark(Launch):
     probe: Path | None
     sprint: bool
     scenario: str
+    continuous: bool = False
     movement_queue: bool = False
     load: int | None = None
     spark: bool = False
@@ -110,6 +112,8 @@ class Benchmark(Launch):
 
     def validate(self) -> None:
         self.definition.validate_mode(self.sprint)
+        if self.continuous and ("tnt-waves" not in self.probes or not self.sprint):
+            raise ValueError("Continuous sprint requires the TNT wave probe")
         if issubclass(self.definition, Generation):
             if self.probe or self.sprint or self.movement_queue:
                 raise ValueError(
@@ -259,9 +263,12 @@ def spawn_stress(
     return read_counts(console, case.namespace, case.storage)
 
 
-def probe_ticks(console: Console, ticks: int, sprint: bool) -> int:
+def probe_ticks(console: Console, ticks: int, sprint: bool, *, warmup: int = 0) -> int:
     mode = "sprint" if sprint else "start"
-    console.query(f"taktbench {mode} {ticks}", r"TAKT_BENCH_STARTED", 15)
+    command = f"taktbench {mode} {ticks}"
+    if warmup:
+        command += f" {warmup}"
+    console.query(command, r"TAKT_BENCH_STARTED", 15)
     outcome = console.expect(
         r"TAKT_BENCH_(DONE|FAILED)(?: ticks=\d+ explosions=(\d+))?",
         max(60, ticks / 8 + 30),
@@ -327,21 +334,34 @@ def execute_workload(args: Benchmark, directory: Path, console: Console) -> None
         initial = spawn_stress(console, case, freeze_flow=freeze)
         validate_counts(case.metrics, initial)
         case.validate(Snapshot(0, initial))
-    warm_blasts = probe_ticks(console, WARMUP_TICKS, args.sprint)
-    if "movement-queue" in args.probes:
-        (directory / "taktbench-ticks.csv").rename(
-            directory / "taktbench-warmup-ticks.csv"
+    warm_ticks, measured = tick_windows(args.continuous)
+    blasts = None
+    if args.continuous:
+        start_profiles(args, directory, console)
+        with observe(directory / "taktbench-host.json", args.cpus):
+            total = probe_ticks(console, warm_ticks + measured, True, warmup=warm_ticks)
+        before = results.action_counts(
+            results.read_json(directory / "taktbench-boundary.json"), "boundary"
         )
-    start_profiles(args, directory, console)
-    before = read_counts(console, case.namespace, case.storage)
-    warmup = Snapshot(WARMUP_TICKS, before, warm_blasts, WARMUP_TICKS)
+        warm_blasts = before.pop("explosions")
+        blasts = total - warm_blasts
+    else:
+        with observe(directory / "taktbench-warmup-host.json", args.cpus):
+            warm_blasts = probe_ticks(console, warm_ticks, args.sprint)
+        for suffix in ("ticks.csv", "metrics.json", "waves.csv"):
+            sample = directory / f"taktbench-{suffix}"
+            if sample.is_file():
+                sample.rename(directory / f"taktbench-warmup-{suffix}")
+        start_profiles(args, directory, console)
+        before = read_counts(console, case.namespace, case.storage)
+    warmup = Snapshot(warm_ticks, before, warm_blasts, warm_ticks)
     validate_counts(case.metrics, before, initial)
     case.validate(warmup)
-    blasts = probe_ticks(console, MEASUREMENT_TICKS, args.sprint)
+    if blasts is None:
+        with observe(directory / "taktbench-host.json", args.cpus):
+            blasts = probe_ticks(console, measured, args.sprint)
     after = read_counts(console, case.namespace, case.storage)
-    measurement = Snapshot(
-        WARMUP_TICKS + MEASUREMENT_TICKS, after, blasts, MEASUREMENT_TICKS
-    )
+    measurement = Snapshot(warm_ticks + measured, after, blasts, measured)
     validate_counts(case.metrics, after, before)
     case.validate(measurement)
     counts = {key: after[key] - before[key] for key in before}
@@ -373,9 +393,10 @@ def measure_worldgen(args: Benchmark, directory: Path, console: Console) -> None
     case.setup(console, region)
     sleep(WARMUP_TICKS / 20)
     start_profiles(args, directory, console)
-    start = monotonic_ns()
-    chunks = case.generate(console, region)
-    elapsed = monotonic_ns() - start
+    with observe(directory / "taktbench-host.json", args.cpus):
+        start = monotonic_ns()
+        chunks = case.generate(console, region)
+        elapsed = monotonic_ns() - start
     stop_profiles(args, directory, console)
     write_json(
         directory / "taktbench-worldgen.json",
@@ -473,7 +494,7 @@ def run_environment(
     config = benchmark_config(args)
     output = args.output.resolve()
     output.mkdir(parents=True)
-    baseline, candidate = inputs.variants
+    pairs = args.comparison.order.pairs(*inputs.variants)
     definition = args.definition
     generation = issubclass(definition, Generation)
     metrics = definition.metrics
@@ -490,17 +511,20 @@ def run_environment(
         "variants": inputs.builds(),
         "variantConfigs": inputs.configs(),
         "mods": {key: inputs.hashes["mod:" + key] for key in inputs.mods.required},
-        "orders": [list(pair) for pair in orders(baseline.name, candidate.name)],
+        "orders": [[variant.name for variant in pair] for pair in pairs],
         "feature": args.feature,
         "probe": inputs.hashes.get("mod:takt_benchmark_probe"),
         "spark": args.spark,
         "sprint": args.sprint,
         "movementQueue": "movement-queue" in args.probes,
-        "probes": args.probes,
+        "probes": list(args.probes),
         "jfr": args.jfr,
     }
     if not generation:
-        manifest.update(warmupTicks=WARMUP_TICKS, measureTicks=MEASUREMENT_TICKS)
+        warmup, measured = tick_windows(args.continuous)
+        manifest.update(warmupTicks=warmup, measureTicks=measured)
+        if args.continuous:
+            manifest["continuous"] = True
     bursts = definition.bursts
     parity = definition.parity
     manifest.update(bursts=list(bursts), parity=parity)
@@ -544,7 +568,7 @@ def run_environment(
             args.keep_server,
         )
     previous: dict[str, RuntimeState] = {}
-    for repeat, pair in enumerate(orders(*inputs.variants), 1):
+    for repeat, pair in enumerate(pairs, 1):
         for index, variant in enumerate(pair, 1):
             target = output / f"{repeat:02d}-{index:02d}-{variant.name}"
             with Server(
@@ -571,10 +595,11 @@ def run_environment(
                 state = RuntimeState.capture(instance, variant)
                 write_json(target / "runtime.json", state.as_dict())
                 verify_activation(state, variant, inputs, previous, args.feature)
-                if generation:
-                    measure_worldgen(args, directory, console)
-                else:
-                    execute_workload(args, directory, console)
+                with background_load(directory, console.process.pid):
+                    if generation:
+                        measure_worldgen(args, directory, console)
+                    else:
+                        execute_workload(args, directory, console)
                 instance.stop()
                 collect_results(directory, target, bursts)
             results.read_measurement(

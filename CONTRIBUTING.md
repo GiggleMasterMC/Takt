@@ -54,8 +54,9 @@ Pick one workload and one call site. Start with any profiles we already have
    Use [shared fixtures](docs/development.md#run-gametests) for setup. Keep the expected result in the test
 7. **Check the workload.** Change one thing. Run the scenario checks and use `--plan` to inspect the mod set,
    variants and JVM count. Identify the counters that must match before interpreting timing data
-8. **Compare both orders.** Run [A/B then B/A](docs/benchmarks/README.md#compare-builds-under-load) from the
-   same world. Give each fresh JVM 7,200 warm-up ticks and 2,400 measured ticks. Check equivalent work first.
+8. **Compare both orders.** Run [ABBA or BAAB](docs/benchmarks/README.md#compare-builds-under-load) from the
+   same world. Each fresh JVM defaults to 7,200 warm-up and 2,400 measured ticks. For continuous TNT
+   waves, use the [longer windows](docs/benchmarks/README.md#check-warm-up). Check equivalent work first.
    Report each pair, CPU time, allocations, p99 and the worst tick
 
 ## Preserve game behavior

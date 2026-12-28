@@ -156,6 +156,14 @@ class NewLane(Pistons):
             assert "mixin.pistonmovement=True" in plan
             assert "Lithium=True" in plan
             assert "7200 + 2400 ticks (sprint)" in plan
+            assert cli.execute("bench", args) == 0
+            assert capsys.readouterr().out == plan
+            assert "A B B A" in plan or "B A A B" in plan
+            for order in ("ABBA", "BAAB", "AAAA", "BBBB"):
+                assert cli.execute("bench", [*args, "--order", order]) == 0
+                assert " ".join(order) in capsys.readouterr().out
+            with pytest.raises(SystemExit):
+                cli.execute("bench", [*args, "--order", "ABAB"])
             assert cli.execute("bench", [*args, "--no-feature"]) == 0
             assert "without Takt" in capsys.readouterr().out
             with pytest.raises(ValueError, match="lithium"):

@@ -36,22 +36,61 @@ Use `--keep-server` only for debugging. Use a fresh output name under `.local/re
   `--matrix` runs the four Lithium/VMP combinations. Keep the full pack for a world built with modded blocks
   and points of interest. Removing their mods can invalidate the saved world
 - `--load sticky-blocks=2` sets the number of sticky blocks per piston row (0 to 10). Repeat the option to
-  compare specific loads. Each selected load gets its own A/B and B/A runs in every selected mod environment.
+  compare specific loads. Each selected load gets four runs in every selected mod environment.
   Use `python -m tools bench pistons --load sticky-blocks=2 --load sticky-blocks=6 --plan` to preview eight JVMs
 - `--sprint` runs uncapped. At 20 TPS each JVM takes six minutes to warm up and two minutes to measure.
   TNT and piston scenarios require sprint
+- `--order ABBA` starts with the baseline. `--order BAAB` starts with the candidate. A and B keep their
+  builds and settings. By default the runner uses the result name as a random seed to choose one order
+  for the whole matrix. Use the same `--output` for preview and execution
+- `--order AAAA` or `--order BBBB` measures one variant in four fresh JVMs. The runner still checks both
+  variants in untimed replays where required. Controls are opt-in. The report shows all four measurements
+  and their spread (highest divided by lowest, minus one)
 - `vertical` needs the local fixed-order probes and candidate in `.local/experiments/vertical/`. It targets
   200 TPS so C2ME can activate the trigger chunk inside the measurement. Use `--no-sprint` for 20 TPS.
   The runner writes `vertical.json` only after all four placement, RNG and block-state checks pass
 - `worldgen` uses Chunky completion time. Choose `--dimension`, `--center X Z` and `--radius` outside the prepared
   workload. Compare the same number of chunks. This measurement has no fixed tick window
 
-Each tick comparison starts four JVMs in A/B then B/A order. Each warms up for 7,200 ticks and measures 2,400.
+Each tick comparison starts four JVMs. By default each warms up for 7,200 ticks and measures 2,400.
 The runner freezes the builds and probe, records the effective mod and feature states and checks the requested
 settings before warm-up. It marks a run complete with `taktbench-complete` after shutdown and validation.
 The report withholds medians for incomplete runs, wrong order or unequal work. It reads the saved metrics and
 units from the manifest, so you can remove or change a scenario and still inspect its runs. Results predating
 the metric schema need a new run
+
+For ABBA and BAAB the report compares runs 1 and 4, then 2 and 3. A warning marks the slower run
+when its time is at least 20% higher than the faster one. For the worst tick the threshold is 2x.
+These are review thresholds. Both samples stay in the report. If the controls move with the target,
+check the other starting order before attributing the difference to the patch
+
+### Check warm-up
+
+```sh
+python -m tools bench tnt-waves --baseline .local/reference.jar --order AAAA --output waves-reference
+python -m tools bench tnt-waves --baseline .local/reference.jar --order BBBB --output waves-candidate
+python -m tools bench tnt-waves --baseline .local/reference.jar --order AAAA --continuous --output waves-long
+```
+
+`--continuous` runs `tnt-waves` in one sprint. At tick 40,800 the probe reads the scoreboard and JVM counters.
+The next 12,000 ticks count towards the result. The probe writes both windows after tick 52,800.
+Host load and optional profiles cover the whole sprint. The report checks that the two windows share a
+boundary and prints the time between the last warm-up tick start and the first measured tick start
+
+Compare the end of warm-up with each half of the measurement (1,200 ticks by default, 6,000 with
+`--continuous`). For TNT waves the report splits each window into setup, blast and remaining ticks.
+Check for the same trend across fresh JVMs.
+`jitMillis` records aggregate JVM compiler time per 600 ticks. Concurrent compiler threads can exceed
+elapsed time. The counter covers every method in the JVM. A value of -1 means the counter was unavailable
+
+The tick runner saves warm-up and measurement counters separately. The host samples bracket the probe commands,
+so they include console latency. `taktbench-host.json` records CPU load by logical processor, available memory
+and CPU temperature when a supported Linux sensor is present. On Windows, processor performance is relative to
+nominal frequency on each selected core. Missing counters appear as `n/a`. `taktbench-background.json` lists up
+to five other processes by CPU time over the full workload. It covers processes present at both boundaries.
+Vertical scans use one host sample across both phases. Chunky has no tick probe or JIT windows
+
+### Read the results
 
 The mixed workload uses five Carpet players. Two walk separate routes, one fights husks, one harvests wheat and
 one places blocks. Check both waypoint counts, kills, harvests and placements before comparing tick times
@@ -204,7 +243,8 @@ python -m tools bench tnt-waves --baseline .local/reference.jar --output floor
 
 `tnt-waves` runs the same parity check and waves. It toggles `mixin.tnt.visibility` unless you supply a
 baseline or another feature. Match the zero-based `index` in `taktbench-waves.csv` to rows in `taktbench-ticks.csv`.
-`spawned` marks setup and `blasts` marks detonations. Group the remaining ticks separately
+`spawned` marks setup and `blasts` marks detonations. The report compares median tick times for these two
+groups and the remaining ticks separately. Use setup as a control when changing explosion rays
 
 Compare TNT targets with calls to `getSeenPercent` (`tntTraces`). Each skipped call avoids a grid of rays.
 `tickBytes` measures server thread allocations. Windows reports thread time in coarse steps, so the probe reads

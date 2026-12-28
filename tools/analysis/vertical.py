@@ -8,15 +8,18 @@ from tools.analysis.report import (
     MIXED_COLUMNS,
     as_list,
     as_object,
+    compilation_summary,
+    host_summary,
     read_json,
     read_metrics,
     read_tick_times,
     tick_start_summary,
     timing_stats,
 )
+from tools.analysis.repeats import print_repeats
 from tools.benchmark.inputs import digest
 from tools.benchmark.metrics import Role, parse_metrics
-from tools.benchmark.schedule import MEASUREMENT_TICKS, WARMUP_TICKS, orders
+from tools.benchmark.schedule import MEASUREMENT_TICKS, WARMUP_TICKS, Order
 
 
 EXPECTED_SCANS = 1_565_912
@@ -94,9 +97,9 @@ def summarize(run: Path, reference: Mapping[str, object]) -> dict[str, object]:
 
 def report(output: Path) -> None:
     manifest = read_json(output / "manifest.json")
-    schedule = [name for pair in orders("current", "setY") for name in pair]
+    schedule = as_list(manifest.get("schedule"), "schedule")
     if (
-        manifest.get("schedule") != schedule
+        schedule not in [list(order.sequence("current", "setY")) for order in Order]
         or manifest.get("warmupTicks") != WARMUP_TICKS
         or manifest.get("measureTicks") != MEASUREMENT_TICKS
     ):
@@ -130,3 +133,25 @@ def report(output: Path) -> None:
             f"{row['run']}  worker ms={row['workerMs']}  wall ms={row['wallMs']}  worst tick={row['worstTick']}"
         )
         print("  " + " | ".join(f"{key}={row[key]}" for key in MIXED_COLUMNS))
+        directory = output / str(row["run"])
+        host = directory / "taktbench-host.json"
+        if host.is_file():
+            print("  " + host_summary(host))
+        measured = read_metrics(directory / "taktbench-metrics.json", MEASUREMENT_TICKS)
+        if measured.jit_interval:
+            warm = read_metrics(
+                directory / "taktbench-warmup-metrics.json", WARMUP_TICKS
+            )
+            print("  " + compilation_summary(warm, measured))
+    print_repeats(
+        [(str(row["run"]), repeat_times(row)) for row in rows],
+        control=schedule[0] == schedule[1],
+    )
+
+
+def repeat_times(row: dict[str, object]) -> dict[str, float]:
+    return {
+        key.removesuffix(" ms").removesuffix("Ms"): value
+        for key in ("wallMs", "workerMs", "p50 ms", "p99 ms", "max ms")
+        if isinstance(value := row[key], (float, int))
+    }
