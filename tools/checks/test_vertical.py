@@ -97,6 +97,7 @@ class VerticalTests(unittest.TestCase):
             report(self.root)
 
     def scans(self, directory: Path) -> dict[str, str]:
+        (directory / "bench-console.log").write_text("SCAN_END 72\n")
         ordered = ["18 -1 1565912 9667 123 6673506 456"]
         ordered.extend(f"{i} 0 0 0 0 0 0" for i in range(71))
         states = [f"{i} 0 789" for i in range(44)]
@@ -106,6 +107,14 @@ class VerticalTests(unittest.TestCase):
         return {
             name: digest(directory / name) for name in ("ordered.txt", "states.txt")
         }
+
+    def test_failed_template_rejects_matching_scan_hashes(self) -> None:
+        reference = self.scans(self.root)
+        (self.root / "bench-console.log").write_text(
+            "[c2me-worker-0/ERROR]: Couldn't load structure test:tower\nSCAN_END 72\n"
+        )
+        with self.assertRaisesRegex(ValueError, "test:tower"):
+            validate_scans(self.root, reference)
 
     def test_worker_time_requires_identical_order_rng_and_blocks(self) -> None:
         reference = self.scans(self.root)

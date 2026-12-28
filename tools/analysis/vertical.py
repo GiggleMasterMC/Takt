@@ -27,7 +27,12 @@ EXPECTED_DRAWS = 6_673_506
 def validate_scans(
     run: Path, reference: Mapping[str, object]
 ) -> dict[str, int | float]:
-    """Check every placement, RNG and block hash before reading worker time"""
+    """Check structure loads, placements, RNG and block hashes before reading worker time"""
+    # A failed template outside the hashed region can leave every scan unchanged
+    with (run / "bench-console.log").open(encoding="utf-8", errors="replace") as log:
+        for line in log:
+            if "Couldn't load structure " in line:
+                raise ValueError(f"{run.name}: {line.strip()}")
     for name in ("ordered.txt", "states.txt"):
         if digest(run / name) != reference.get(name):
             raise ValueError(f"Different vertical scan results in {run / name}")

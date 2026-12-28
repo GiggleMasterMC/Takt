@@ -2,18 +2,16 @@
 
 [Experiments](docs/README.md#experiments) | [Contributing](CONTRIBUTING.md) | [Benchmarks](docs/benchmarks/README.md)
 
-## Current work
+## World generation
 
-Trace the [first explosion ray](#tnt-explosions) into each missing chunk
+- [ ] Verify the [Piglin Camp pool](docs/experiments/worldgen.md#piglin-camp-junction) in an isolated pack.
+      Check both camps and the hoglin jockey attachment separately from timing runs
+- [ ] Check VMP and ModernFix spawn fallbacks and template overrides after a full modpack reload
 
 ## TNT explosions
 
-- [ ] Trace the [first ray](docs/experiments/explosions.md#block-rays-and-chunk-reads) into each missing chunk.
-      Check which [blocking reads](docs/experiments/explosions.md#damage-with-visibility-enabled) can be skipped
-      before requesting a chunk. Match block damage and the next random draw with and without Lithium
 - [ ] Verify pressure plate rearming in a block-ticking chunk without a manual reset. Match activation ticks
       and pre-blast positions. Separate initial drop velocity from knockback
-- [ ] Verify the Incendium blacksmith's TNT, special drops and follow-up functions under burst load
 
 ## Entity tracking
 
@@ -26,14 +24,21 @@ Trace the [first explosion ray](#tnt-explosions) into each missing chunk
 - [ ] Measure retained heap and movement queue growth before changing capacity
 - [ ] Trace repeated reads in a long water sorter across chunk boundaries. Check changing currents, pickup delay,
       item age, merges, pickup order, hopper timing, observer pulses and lighting after reload
-- [ ] Count Incendium clock and score lookups across dimensions. Check re-hits, expiry, unloaded holders and reloads
-- [ ] Separate storage, template conversion and C2ME handoff on [cold loads](docs/experiments/worldgen.md#chunk-access).
-      Trace dependencies by chunk and status. Compare saved and new chunks with one to three workers.
-      Check generation, lighting, delivery, VMP and ModernFix spawn fallbacks and template overrides after reload
 - [ ] Time player writes, flushes and backup rotation separately. Test interrupted saves and recovery per filesystem
 - [ ] Compare parallel dimensions under split load and a single farm. Check transfers and save ownership
 - [ ] Count identical broadcasts after client transforms. Check Polymer, packet order, protocol state,
       XMMP traffic, ACKs, compression CPU and fair delivery during dimension changes
+
+## Deferred Incendium work
+
+The [castle floors](docs/experiments/worldgen.md#remaining-templates) at (-4096, -4096) have one A/B pair.
+The fixer got cheaper but the region loaded more slowly. We stopped before B/A. The upstream
+`castle/house_2x1` pool references a missing `incendium:castle/boom_room` in both builds
+
+- [ ] Find a route that loads `sanctum/bottom` before adding it
+- [ ] Check whether the [delayed burst](docs/experiments/worldgen.md#reactor-arena-and-lab) repeats
+- [ ] Verify the Incendium blacksmith's TNT, special drops and follow-up functions under burst load
+- [ ] Count Incendium clock and score lookups across dimensions. Check re-hits, expiry, unloaded holders and reloads
 
 ## Stress tests and benchmarks
 

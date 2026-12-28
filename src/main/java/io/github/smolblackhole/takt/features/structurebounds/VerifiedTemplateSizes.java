@@ -11,6 +11,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.Map;
+import java.util.Set;
 import net.minecraft.core.Vec3i;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.resources.ResourceManager;
@@ -27,13 +28,17 @@ public final class VerifiedTemplateSizes {
         return ENTRIES.get(id);
     }
 
-    public record Entry(String sha256, Vec3i size) {
+    public record Entry(Set<String> hashes, Vec3i size) {
+        public Entry {
+            hashes = Set.copyOf(hashes);
+        }
+
         public boolean matches(ResourceManager resources, Identifier resource) {
             try (var input =
                     new DigestInputStream(
                             resources.open(resource), MessageDigest.getInstance("SHA-256"))) {
                 input.transferTo(OutputStream.nullOutputStream());
-                return sha256.equals(HexFormat.of().formatHex(input.getMessageDigest().digest()));
+                return hashes.contains(HexFormat.of().formatHex(input.getMessageDigest().digest()));
             } catch (IOException failure) {
                 return false;
             } catch (NoSuchAlgorithmException impossible) {
@@ -60,7 +65,11 @@ public final class VerifiedTemplateSizes {
                                 Integer.parseInt(fields[2]),
                                 Integer.parseInt(fields[3]),
                                 Integer.parseInt(fields[4]));
-                entries.put(Identifier.parse(fields[0]), new Entry(fields[1], size));
+                var id = Identifier.parse(fields[0]);
+                var entry = new Entry(Set.of(fields[1].split(",")), size);
+                if (entries.putIfAbsent(id, entry) != null) {
+                    throw new IllegalStateException("Duplicate template dimensions for " + id);
+                }
             }
         } catch (IOException failure) {
             throw new IllegalStateException(

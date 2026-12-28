@@ -238,6 +238,32 @@ Ordered positions, damage, pushes, velocities and the next RNG draw matched with
 or VMP the 1,000 TNT test matched all 761,092 positions. GameTests cover shield gaps, a breakable wall,
 fluid, a custom calculator and section crossings
 
+### First ray into a cold chunk
+
+Lithium checks bounds and remaining strength before visiting a new cell. It reuses block resistance and the
+last chunk. On a miss, the server thread requests `FULL`. C2ME's off-thread shortcut doesn't apply here.
+We traced the first `getChunk` per chunk and checked C2ME's status future before wrapping it, as in the
+[chunk promotion trace](worldgen.md#cold-chunk-requests)
+
+With the full pack and 10,000 TNT, 44,758 ray reads touched 117 chunks. The first request had a pending
+future in 99 chunks. All 99 rays crossed a chunk boundary and sampled air. We only knew that after loading.
+Those calls took 5.78 s of the 7.56 s burst and 21 ms on repeat. Both bursts had the same 99 pending futures
+
+For ordinary TNT, even a solid block with zero resistance costs `(0 + 0.3) * 0.3` in strength.
+We checked what skipping reads at or below that threshold could save when Lithium discards air hits
+
+| First stronger read in the chunk | Chunks |
+| -------------------------------- | -----: |
+| First request                    |     58 |
+| Later ray in the same explosion   |     20 |
+| Later explosion                   |     19 |
+| None observed                    |      2 |
+
+Keep the loading call. The last two reads together cost 15.3 ms, about 0.2% of the burst. A hit in Lithium's
+block cache can hide another ray, so even those two reads may still be necessary. Vanilla also records air
+positions, and custom damage calculators can change resistance. Treating a missing chunk as air would skip
+real blocks. For the longer waits, see [generation and structure loading](worldgen.md#work-behind-the-waits)
+
 ## Block drops
 
 Explosion stacks fill at 16. The normal merge check can still accept the stack up to 64 and copy it to

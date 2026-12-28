@@ -74,6 +74,33 @@ public final class EnvironmentScanGameTests {
         helper.succeed();
     }
 
+    @GameTest
+    public void recheckSideBlocksAfterRepeatedPairs(GameTestHelper helper) {
+        var base = new BlockPos(2, 1, 2);
+        for (var direction : List.of(Direction.UP, Direction.DOWN)) {
+            var start = direction == Direction.UP ? base : base.above(3);
+            for (int step = 0; step < 4; step++) {
+                helper.setBlock(
+                        start.relative(direction, step),
+                        step % 2 == 0 ? Blocks.STONE : Blocks.DIRT);
+            }
+            var target =
+                    BlockPredicate.allOf(
+                            BlockPredicate.matchesBlocks(Blocks.STONE),
+                            BlockPredicate.matchesBlocks(direction, Blocks.DIRT),
+                            BlockPredicate.matchesBlocks(Direction.EAST, Blocks.GOLD_BLOCK));
+            var scan = EnvironmentScanPlacement.scanningFor(direction, target, 2);
+            var pos = helper.absolutePos(start);
+            helper.setBlock(start.east(), Blocks.AIR);
+            helper.setBlock(start.relative(direction, 2).east(), Blocks.GOLD_BLOCK);
+            check(helper, pos, scan, List.of(pos.relative(direction, 2)));
+
+            helper.setBlock(start.east(), Blocks.GOLD_BLOCK);
+            check(helper, pos, scan, List.of(pos));
+        }
+        helper.succeed();
+    }
+
     private static void check(
             GameTestHelper helper,
             BlockPos start,

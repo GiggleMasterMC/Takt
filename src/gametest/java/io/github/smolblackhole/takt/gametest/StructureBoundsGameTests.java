@@ -6,6 +6,7 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.List;
+import java.util.Set;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.Vec3i;
@@ -21,10 +22,12 @@ import net.minecraft.world.level.storage.LevelStorageSource.LevelStorageAccess;
 
 public final class StructureBoundsGameTests {
     public static final Identifier ID = Identifier.fromNamespaceAndPath("takt_gametest", "bounds");
-    // The test resource is an empty byte stream
+    // The two known resources contain zero bytes and a single 0x01 byte
     public static final VerifiedTemplateSizes.Entry ENTRY =
             new VerifiedTemplateSizes.Entry(
-                    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                    Set.of(
+                            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                            "4bf5122f344554c53bde2ebb8cd2b7e3d1600ad631c385a5d7cce23c7785459a"),
                     new Vec3i(3, 5, 7));
 
     @GameTest
@@ -57,6 +60,21 @@ public final class StructureBoundsGameTests {
             sources.set(manager, List.of(all.getFirst(), resources));
             test.assertTrue(
                     ENTRY.size().equals(lookup.takt$verifiedSize(ID)), "Use the known resource");
+            pack.bytes = new byte[] {1};
+            manager.onResourceManagerReload(pack);
+            test.assertTrue(
+                    ENTRY.size().equals(lookup.takt$verifiedSize(ID)),
+                    "Accept the second resource");
+            test.assertValueEqual(pack.reads, 2, "Read each resource once across both hashes");
+            pack.bytes = new byte[] {2};
+            manager.onResourceManagerReload(pack);
+            test.assertTrue(
+                    lookup.takt$verifiedSize(ID) == null, "Unknown bytes require the full loader");
+            pack.bytes = new byte[0];
+            manager.onResourceManagerReload(pack);
+            test.assertTrue(
+                    ENTRY.size().equals(lookup.takt$verifiedSize(ID)),
+                    "Restore the original resource");
             try (var files = new TemplateFiles(server)) {
                 files.write(ID, SharedConstants.getCurrentVersion().dataVersion().version());
                 test.assertTrue(
@@ -80,6 +98,7 @@ public final class StructureBoundsGameTests {
     }
 
     private static final class TemplatePack extends MultiPackResourceManager {
+        private byte[] bytes = new byte[0];
         private int reads;
         private boolean fail;
         private Runnable duringRead;
@@ -97,7 +116,7 @@ public final class StructureBoundsGameTests {
             if (duringRead != null) {
                 duringRead.run();
             }
-            return new ByteArrayInputStream(new byte[0]);
+            return new ByteArrayInputStream(bytes);
         }
     }
 }

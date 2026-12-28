@@ -57,22 +57,35 @@ public final class VerticalScan {
         }
         var cursor = start.mutable();
         var state = column.getBlockState(cursor);
+        boolean matchesHere = here.takt$matches(state);
+        BlockState rejectedAhead = null;
         for (int step = 0; ; step++) {
-            BlockState ahead = null;
-            if (here.takt$matches(state)) {
-                ahead = column.getBlockState(cursor.move(direction));
-                cursor.move(direction.getOpposite());
-                if (next.takt$matches(ahead) && matchesRest(tests, level, cursor)) {
-                    output.accept(cursor);
-                    return true;
-                }
-            }
-            // Minecraft tests the target once more after the last move
-            if (step >= scan.maxSteps()
-                    || level.isOutsideBuildHeight(cursor.move(direction).getY())) {
+            // The final target may inspect one block beyond the search range
+            cursor.move(direction);
+            boolean last = step >= scan.maxSteps() || level.isOutsideBuildHeight(cursor.getY());
+            if (last && !matchesHere) {
                 return true;
             }
-            state = ahead != null ? ahead : column.getBlockState(cursor);
+            var ahead = column.getBlockState(cursor);
+            if (matchesHere && ahead != rejectedAhead) {
+                if (next.takt$matches(ahead)) {
+                    cursor.move(direction.getOpposite());
+                    if (matchesRest(tests, level, cursor)) {
+                        output.accept(cursor);
+                        return true;
+                    }
+                    cursor.move(direction);
+                } else {
+                    rejectedAhead = ahead;
+                }
+            }
+            if (last) {
+                return true;
+            }
+            if (ahead != state) {
+                state = ahead;
+                matchesHere = here.takt$matches(state);
+            }
         }
     }
 

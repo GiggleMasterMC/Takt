@@ -67,6 +67,306 @@ The worker trace had a different blast spread (73 chunks, 54 waits, 373,630 push
 Use it to locate work only. Of 553 C2ME worker samples in JFR, 234 included feature generation and
 175 included `EnvironmentScanPlacement`. The stacks also showed template conversion during structure loading
 
+### Restoring saved structures
+
+C2ME reads chunk NBT asynchronously and combines it with POI data. On a hit, Minecraft restores the saved
+structure starts in `SerializableChunkData.read` before C2ME hands the chunk back to the server thread.
+Timing the later `STRUCTURE_STARTS` step misses this work
+
+In the first trace, C2ME returned chunk (36, 0) at `INITIALIZE_LIGHT` 35 ms after the read started.
+The `FULL` request took 3,883 ms.
+While it waited, workers spent 2,820 ms restoring (39, -11) and 3,120 ms restoring (35, 4). Those intervals
+overlapped. The chunks contained 4,803 fortress pieces and 604 tower pieces respectively
+
+We dropped the extra `FULL` request from the comparison. It let C2ME decorate (35, 0) and (35, -1) in either
+order. The order flipped between runs, changing both RNG sequences and six block hashes. We requested
+`FEATURES` in order instead (X 41 down to 18, Z -2 through 1), then `FULL` for the inner 44 chunks
+
+B adds verified dimensions for six Nether Fortress Overhaul halls and three Dungeons and Taverns tower
+templates. We checked 48 IDs against 52 distinct resources, including the converted halls. Only the
+`mixin.structurebounds` table changed. Unknown resources still use Minecraft's loader
+
+Each run used a fresh JVM, the same full pack and world, two C2ME workers and a 200 TPS target.
+After 7,200 warm-up ticks we measured 2,400 ticks with the route in a single tick. Wait is the server
+thread's `getChunk(35, -2, FEATURES)` call. CPU and allocations cover the whole process
+
+| Run | Wait ms | Route s | Wall s |   TPS | p95 ms | p99 ms | Max ms | CPU ms/tick | KiB/tick |
+| --- | ------: | ------: | -----: | ----: | -----: | -----: | -----: | ----------: | -------: |
+| 1 A |   3,250 |   14.72 |  26.79 |  89.6 |  0.356 |  0.746 | 14,783 |       12.58 |    7,718 |
+| 1 B |   1,726 |   13.44 |  25.49 |  94.1 |  0.415 |  1.229 | 13,502 |       11.84 |    6,076 |
+| 2 B |   1,206 |    9.60 |  21.65 | 110.9 |  0.258 |  0.525 |  9,652 |       11.39 |    5,780 |
+| 2 A |   2,884 |   11.18 |  23.22 | 103.3 |  0.266 |  0.518 | 11,228 |       12.01 |    7,618 |
+
+Keep the nine entries. Restoring 426 saved chunks loaded 30 templates instead of 39. None of the nine
+loaded later on this route. The wait fell 46.9% and 58.2%, saving 8.7% and 14.2% on the route. Generating
+432 new chunks still included the expensive [Sanctum conversion](#structure-template-conversion)
+
+The p99 rose in both pairs. In the first pair, 18 and 21 of the 24 slowest ticks fell in the first 300 ticks,
+including the route. Over the remaining 2,100 ticks p99 was 0.467 vs 0.473 ms and 0.293 vs 0.319 ms (A vs B).
+The first B run had a 114 ms tick after the route and the second had a 113 ms tick before it.
+We haven't isolated their cause
+
+All four runs matched on the saved piece bounds and ordered junctions, 44 block hashes, 9,667 placements
+and 6,673,506 RNG draws across 72 decorated chunks. Each logged the existing [missing pool](#piglin-camp-junction)
+
+### Lighting and FULL promotion
+
+Keep the existing light engine and ticket path. In one two-worker replay of the fixed route above, C2ME
+scheduled ScalableLux tasks with a two-chunk lock radius. Each of 63 chunks ran one light task and one
+`ServerAccessible.upgrade0`. The latter runs load callbacks on the server thread. This trace stops at
+server availability and excludes packet delivery to players
+
+| Light path        | Chunks | Median before task | Median in task | Task time during route |
+| ----------------- | -----: | -----------------: | -------------: | ---------------------: |
+| Saved light       |     27 |           25.41 ms |        0.95 ms |                1.84 ms |
+| First lighting    |     36 |            0.22 ms |        2.38 ms |              209.10 ms |
+
+ScalableLux restored section occupancy and checked edges for the 27 saved `FULL` chunks. It skipped missing
+neighbors and pairs with no initialized light arrays. Each check can change light on both sides. Adjacent
+tasks can see different neighbors. Of the 27 tasks, 25 finished before the fixed route started
+
+The route took 13.17 s. The 38 `FULL` calls over 100 µs took 439 ms combined. First lighting accounted for
+318 ms including scheduling. The longest delay before a task was 51 ms at (36, 0), with no other measured
+chunk light task running. Conversion and promotion overlapped the calls for 12 and 13 ms respectively
+
+ScalableLux skips empty sections and palettes without emitters. Finding 27,021 sources took 31.7 ms.
+Propagation reads their states again from local sections. Even removing the whole scan would save only
+0.24% of this route. All 44 chunks reported valid light. Block hashes, saved geometry and decoration RNG
+matched the earlier run. The light samples are a baseline only
+
+#### C2ME worker count
+
+We replayed the same route once each with two, one and three regular workers, in that order. Each fresh JVM
+used CPUs 0, 2 and 4, the same full pack, 7,200 warm-up ticks and 2,400 measured ticks at a 200 TPS target.
+The extra urgent worker only takes priority 0. ScalableLux submits at priority 17
+
+| Workers | Route s | Wall s |   TPS | p95 ms | p99 ms | Max ms | CPU ms/tick | KiB/tick |
+| ------: | ------: | -----: | ----: | -----: | -----: | -----: | ----------: | -------: |
+|       1 |   11.61 |  23.93 | 100.3 |  0.336 |  1.099 | 11,816 |       11.82 |    5,980 |
+|       2 |   10.25 |  22.49 | 106.7 |  0.355 |  0.795 | 10,482 |       11.94 |    6,098 |
+|       3 |    9.29 |  21.44 | 111.9 |  0.278 |  0.470 |  9,443 |       10.38 |    6,044 |
+
+Wait covers the start of the light step through entry into the ScalableLux task. Of 36 chunks needing
+first lighting, 22 came from disk and 14 were new. All 108 tasks acquired their locks on the first attempt.
+The other 27 chunks per run had saved light. Their edge checks account for every failed lock attempt
+
+| Workers | Wait at (36, 0) | Max first light | Max edge check wait | Failed locks |
+| ------: | --------------: | --------------: | ------------------: | -----------: |
+|       1 |        0.073 ms |         0.92 ms |           312.87 ms |            0 |
+|       2 |        0.070 ms |         5.62 ms |            31.02 ms |           35 |
+|       3 |        0.066 ms |         0.87 ms |            53.22 ms |            3 |
+
+The original 51 ms at (36, 0) predates the queue probe. We couldn't reproduce it. With three workers an
+edge check at (41, -1) spent 51.09 ms between submission to C2ME and execution. No lock retry or JVM
+safepoint overlapped that wait. Two workers ran other jobs. The trace doesn't explain the third worker's gap
+
+With one worker, the edge check at (39, 0) queued for 311.58 ms. Other tasks occupied 311.50 ms, including
+274.60 ms loading `mns:1_21_0/ruins/medium_blackstone` in (39, 3). This happened before the fixed route.
+Moog's Structure Lib 4.1.1 resolves the template in `VersionAwareSinglePoolElement` and inherits
+`SinglePoolElement.getBoundingBox`. Takt's exact class check excludes it. Adding a fingerprint alone won't help
+
+Keep the scheduler unchanged. Three workers finished fastest here, but the earlier two-worker runs varied
+by more than the gap. All runs matched the reference on 426 saved and 432 new chunks, saved geometry,
+placement and RNG sequences, and block and light hashes for 44 chunks. Spark timed out reading world stats
+once per run during the single long route tick. Timings came from the server probe
+
+### Structure template conversion
+
+On the fixed-order Nether route below, one of 869 C2ME worker samples included `getStartForStructure`.
+Nine ended in `ArrayList.indexOfRange` while Structure Layout Optimizer built block palettes.
+Many stacks ended inside DataFixerUpper before reaching the caller. We timed `updateToCurrentVersion`
+directly in a separate run and read the calling thread's allocated bytes around each call
+
+| Namespace         | Templates | Worker ms | GiB allocated |
+| ----------------- | --------: | --------: | ------------: |
+| `incendium`       |         9 |     3,506 |          9.58 |
+| `nova_structures` |        50 |     2,611 |          5.23 |
+| `mns`             |        11 |       473 |          0.68 |
+| `minecraft`       |        50 |       0.1 |         <0.01 |
+
+All 120 IDs were distinct. Another cache would miss every time. The 6.59 s total sums elapsed time across
+threads and includes first-use setup and pauses. The 15.49 GiB measures cumulative allocation
+
+`incendium:sanctum/top` alone took 2.33 s and allocated 6.67 GiB. Its NBT has data version 3578.
+Keep Minecraft's data fixes for old inputs and pack overrides
+
+The block hashes cover 44 inner chunks. A faulty diagnostic hook failed to load 59 structures and still
+matched those hashes and the placement and RNG sequences. We discarded that run. The report now rejects
+template load errors in the server log. All four timing runs and the corrected diagnostic passed.
+The existing missing pool warning for `nova_structures:hamlet/jockey` occurred with both builds
+
+#### Preconverted Sanctum template
+
+The Incendium fork ran Minecraft's structure data fixes once on `sanctum/top.nbt`, then wrote data version
+5023. The converted NBT matched the old template after migration, including list order, 815,936 blocks,
+912 palette entries, 25 entities and 162 jigsaws. No other entry changed in the server JAR
+
+We kept the new vertical scan and the template timer enabled for both variants on the same fixed-order
+route. A used the original template and B used the converted one. Each run started from the same world
+in a fresh JVM. All 120 template IDs, block hashes, placement sequences and RNG checks matched
+
+| Run | Fix ms | Wall s | p95 ms | p99 ms | Max ms | CPU ms/tick | KiB/tick |
+| --- | -----: | -----: | -----: | -----: | -----: | ----------: | -------: |
+| 1 A | 2425.8 |  22.57 |  0.195 |  0.318 | 10,581 |       12.19 |    7,777 |
+| 1 B | <0.015 |  20.56 |  0.169 |  0.289 |  8,568 |       10.11 |    4,720 |
+| 2 B | <0.015 |  19.72 |  0.197 |  0.311 |  7,726 |        9.77 |    4,804 |
+| 2 A | 2187.6 |  22.25 |  0.222 |  0.341 | 10,243 |       10.86 |    7,739 |
+
+Fix time covers only the Sanctum data fix call. Its allocation fell from 6.80 and 6.77 GiB to 72 bytes
+in both runs. CPU and KiB per tick cover the process. The tick requesting the entire region took 19.0%
+and 24.6% less time. This measures a cold load of this particular template, once per JVM
+
+#### Remaining templates
+
+We timed Minecraft 26.3's structure data fixer after decompression. MiB counts bytes allocated on the calling
+thread during one conversion. The numbers exclude reading, placement and chunk generation
+
+| Incendium template             | Median ms | MiB |
+| ------------------------------ | --------: | --: |
+| `sanctum/bottom`               |       294 | 834 |
+| `reactor/bottom_1`             |       209 | 653 |
+| `castle/rooms/2x2/throne_room` |       200 | 554 |
+| `arena`                        |       148 | 476 |
+| `the_lab`                      |       157 | 439 |
+
+Of the other 380 Incendium templates, 376 needed conversion. We warmed the entire set twice, shuffled it for
+three passes and checked the 20 largest allocators seven more times against their preconverted copies
+
+| Nova Structures template                         | Median ms |   MiB |
+| ------------------------------------------------ | --------: | ----: |
+| `donjon/frame/donjon_frame_3x3_foundation_1`      |     1,233 | 3,732 |
+| `jungle_ruin/jungle_ruins_temple_main_bottom`     |     1,062 | 3,448 |
+| `lone_citadel/frame/lone_citadel_frame_lower_1`   |       885 | 2,883 |
+| `remnant/desert_remnant_basement`                 |       649 | 2,312 |
+| `lone_citadel/frame/lone_citadel_frame_lower_7`   |       538 | 1,625 |
+
+Nine Dungeons and Taverns JARs supplied 6,204 distinct templates. We warmed one small template per data
+version, shuffled the full set with seed 42 and repeated the eight largest allocators twice. Of these templates,
+6,096 predate version 5023, 34 match it and 74 are newer. Leave the newer versions intact
+
+All 20 Incendium and 12 Nova samples matched the runtime conversion after serialization and reload, including
+the current data version. Nova covered the eight largest allocators plus four templates from the fixed route.
+The timing of a first load can mislead. One skeleton tower unit allocated 597 MiB on the original route
+and only 9 MiB in the warmed scan
+
+The rebuilt Sanctum JAR matched all 120 reference IDs, block hashes, placements and RNG draws. We then loaded
+two 3x3 chunk squares per dimension in the same JVM. Each coordinate below is the first block on both axes.
+Counts include dependencies and only show first loads. The two Overworld squares added no IDs from either pack
+
+| Nether route | Incendium | Nova | Largest allocation per namespace       |
+| ------------ | --------: | ---: | -------------------------------------- |
+| Fixed        |         9 |   50 | Reactor bottom, fortress T-junction    |
+| 4096         |        61 |   75 | Pipeline elbow, fortress crossing      |
+| -4096        |       117 |   25 | Castle floor, piglin camp              |
+
+Incendium loaded `reactor/bottom_1`, `arena` and `the_lab` on the fixed route. The large halls
+come from Nether Fortress Overhaul 3.2.1. Its `nether_fortress_big_cross` alone took 390 ms and allocated
+1,336 MiB in the warmed scan. Neither the Donjon foundation nor `sanctum/bottom` loaded on these routes
+
+At (-4096, -4096) all 117 Incendium conversions came from the castle. Six floors accounted for 1,402 of
+5,945 MiB allocated and 402 of 2,307 ms across workers. Start with `castle/floors/2x2_l3` and `2x2_l3_alt`.
+Together they allocated 787 MiB and spent 225 ms in the fixer on that run. Worker calls can overlap
+
+#### Reactor, Arena and Lab
+
+The Incendium baseline already upgrades Sanctum. The candidate also upgrades the three templates above to
+data version 5023. Only those entries changed among 3,642 files. Minecraft produced the same NBT in both
+cases, including the order of 271,066 blocks, 12 entities and 16 jigsaws
+
+Each pair used a fresh JVM per run, the same modpack world, 7,200 warm-up ticks and 2,400 measured ticks
+at a target of 200 TPS. Fix ms sums the calls on worker threads. CPU and allocations cover the whole process
+
+| Run | Fix ms | Wall s | p95 ms | p99 ms | Max ms | CPU ms/tick | KiB/tick |
+| --- | -----: | -----: | -----: | -----: | -----: | ----------: | -------: |
+| 1 A | 922.33 |  19.81 |  0.207 |  0.345 |  7,810 |        9.72 |    4,773 |
+| 1 B |  0.015 |  19.23 |  0.248 |  1.872 |  7,237 |        9.14 |    4,001 |
+| 2 B |  0.020 |  19.63 |  0.208 |  0.472 |  7,637 |        9.34 |    3,990 |
+| 2 A | 817.76 |  19.97 |  0.187 |  0.329 |  7,973 |        9.69 |    4,802 |
+
+All four runs loaded the same 120 IDs and matched the reference block hashes, placement order and RNG.
+The three calls allocated 1.88 and 1.83 GiB on A and 216 bytes on B. The longest tick fell by 7.3% and 4.2%.
+Both B runs had higher p99. In the first B run a 120 ms tick landed 408 ticks after the region load.
+The second B run had no tick above 8 ms after the load. The logs do not identify the cause of the later spike
+
+#### Nether Fortress Overhaul halls
+
+The local candidate upgrades five `nether_fortress/halls/nether_fortress_big_*` templates in 3.2.1.
+The T-junction and crossing used data version 4325. The straight and both turns used 4540. After the
+upgrade to 5023 and a reload, all five matched Minecraft's runtime conversion, including 47,109 blocks
+in order. The other 126 JAR entries kept their contents. Both builds use the same resource paths and
+pack priority
+
+Both variants ran with the three Incendium upgrades. The fixed route loads the T-junction and right turn.
+100 ticks later the probe requests FEATURES for a 5x5 square around chunk (257, 257), then loads its inner
+3x3 square in full. This reaches the crossing and left turn
+
+The first B run loaded the straight on the first route. The check expected it on the second and stopped
+before saving the block hashes. We repeated B and compared the full set of template IDs across both routes.
+We still checked placements, RNG and block hashes separately for each route. Load time sums the two synchronous
+chunk requests, excluding the gap between them
+
+| Run | Load s | Fix ms | Wall s | p95 ms | p99 ms | Max ms | CPU ms/tick | KiB/tick |
+| --- | -----: | -----: | -----: | -----: | -----: | -----: | ----------: | -------: |
+| 1 A |  11.03 |  2,448 |  19.27 |  0.210 |  0.514 |  7,275 |       12.23 |    7,664 |
+| 1 B |   9.06 |  0.026 |  18.60 |  0.212 |  0.540 |  6,602 |       10.75 |    5,098 |
+| 2 B |   9.18 |  0.021 |  18.65 |  0.218 |  0.855 |  6,649 |       11.20 |    5,057 |
+| 2 A |  11.00 |  2,489 |  19.45 |  0.202 |  0.835 |  7,458 |       12.21 |    7,565 |
+
+Both A runs loaded the straight on the second route. Both complete B runs loaded it on the first.
+All four loaded the same 263 distinct IDs overall. The 44 first-route and nine second-route block hashes
+matched. The second route added 25 decoration sequences, 207 placements and 406,984 RNG draws, all identical
+across runs. The checks do not cover the order of template requests outside those chunks
+
+The five calls allocated 5.95 and 5.87 GiB on A and 360 bytes on B. Combined load time fell by 17.9% and
+16.6%. Process allocations fell by about a third. The p99 rose by 0.026 and 0.020 ms
+
+#### First request for the straight hall
+
+The saved fortress in chunk (39, -11) already contains the straight at index 3,247 of 4,803 pieces.
+When C2ME reads that chunk, `PoolElementStructurePiece` needs the bounding box. Takt checks the compressed
+template against `takt-structure-template-sizes.tsv`. Only the original matched during the first comparison.
+The upgraded NBT kept the same 25 x 15 x 40 dimensions but changed the bytes. That sent the request through
+`SinglePoolElement.getBoundingBox` and the full template loader
+
+With the original template the first load comes from Lithostitched's `findValidChildPiece` at (256, 260).
+It calls `getShuffledJigsawBlocks` while testing a candidate. The saved start and the new start sit outside
+the 53 chunks checked by the block hashes
+
+We replayed the original once, then held the upgraded JAR fixed and varied only the SHA-256 for the
+straight in a test copy of Takt. The crossing kept its original fingerprint throughout this check
+
+| Hash for straight | First load | Wall s | p95 ms | p99 ms | Max ms | CPU ms/tick | MiB/tick |
+| ----------------- | ---------- | -----: | -----: | -----: | -----: | ----------: | -------: |
+| Original          | Saved      |  22.53 |  0.322 |  1.752 | 10,537 |       13.39 |     4.97 |
+| Updated           | New        |  20.04 |  0.196 |  0.335 |  8,048 |       12.02 |     5.01 |
+| Updated           | New        |  19.17 |  0.227 |  1.055 |  7,169 |       12.02 |     4.98 |
+| Original          | Saved      |  18.70 |  0.196 |  0.480 |  6,707 |       11.56 |     4.76 |
+
+Across all five runs, 8,273 calls to shuffle jigsaw connectors and 211 selected single-pool pieces matched
+in order for starts (256, 260) and (261, 245). The straight appeared in 12 candidate calls and no selected
+single-pool piece in either new start. Block hashes and decoration RNG matched on both routes
+
+The fingerprint moved the first load in both pairs. The p99 change reversed with run order. Removing both
+region-load ticks from each sample gave 1.619 vs 0.314 ms and 0.726 vs 0.463 ms in run order.
+The early request does not consistently predict slower ticks. The source of the remaining variation is open
+
+Takt now accepts both verified hashes for the straight and the 43 x 15 x 42 crossing. We checked all 39 IDs
+against both JARs, covering 41 distinct resources. Takt checks both hashes in one pass over the resource.
+The GameTest switches between both known versions and an unknown one, then restores the original. Unknown
+bytes, failed reads and world overrides still take the full loader
+
+We replayed both routes once per JAR with the updated manifest and the four Incendium upgrades. Both runs
+first loaded the straight and crossing while generating the fortress at (256, 260). All 53 chunk hashes,
+97 decoration sequences (9,874 placements and 7,080,490 RNG draws) and both fortress traces matched the
+reference. These runs checked load order and generation. The p99 comparison above used the earlier test builds
+
+#### Piglin Camp junction
+
+In Dungeons and Taverns 6.2.0, `piglin_camp/piglin_camp_1` and `piglin_camp/piglin_camp_2` each reference
+the missing pool `nova_structures:hamlet/jockey` once. The existing `nova_structures:piglin_camp/jockey` pool
+selects `jockeys/hoglin_jockey`, whose connector name matches both targets. Changing that link can place a new
+piece and change later RNG draws. Keep it separate from conversion tests
+
 ### Vertical scans
 
 `mixin.environmentscan` carries one block state into the next step. In an Incendium tree scan, for example,
@@ -124,6 +424,29 @@ The probe requests the full region from the server thread in one tick. In each r
 | Current |   996.5 |  22.53 |   0.34 |      7,324 | 10,539 |       12.10 |    7,693 |
 
 Scan time sums worker measurements. CPU and allocated bytes cover the process
+
+#### Repeated block states
+
+Of 144 C2ME worker samples in biome decoration, 80 included `VerticalScan`. In 41 of those the top frame
+was a tag or set membership test. Keep the first predicate's result while its block state stays the same.
+Remember the last state rejected by the second predicate for this scan only. Move the cursor back only
+when both match. A third test can still fail at one position and succeed at the next identical pair
+
+We compared the previous scan (A) with this loop (B) on the same fixed-order region. Each fresh JVM used
+the full pack, three logical CPUs, a 4 GiB heap and 7,200 + 2,400 ticks at 200 TPS. The two JARs differed
+only in `VerticalScan.class`. All 44 block hashes and the per-chunk placement and RNG sequences matched
+the reference across 1,565,912 scans, 9,667 placements and 6,673,506 draws
+
+| Run | Scan ms | Wall s | p95 ms | p99 ms | Max ms | CPU ms/tick | KiB/tick |
+| --- | ------: | -----: | -----: | -----: | -----: | ----------: | -------: |
+| 1 A |   830.3 |  22.01 |  0.198 |  0.303 | 10,010 |       11.84 |    7,727 |
+| 1 B |   679.3 |  21.59 |  0.171 |  0.313 |  9,592 |       11.48 |    7,806 |
+| 2 B |   727.4 |  21.86 |  0.175 |  0.258 |  9,866 |       10.93 |    7,662 |
+| 2 A | 1,059.6 |  23.03 |  0.208 |  0.374 | 11,028 |       12.60 |    7,819 |
+
+Scan time fell by 18.2% and 31.4% across workers. The server requested the entire region in one tick.
+That tick includes other generation work and accounts for most of the wall time difference. Process CPU
+fell in both pairs. Allocation and p99 moved in opposite directions between pairs
 
 ## Saved Nether fortress chunks
 
