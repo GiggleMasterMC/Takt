@@ -1,5 +1,7 @@
 """Check variant inputs and recorded startup state without launching Minecraft"""
 
+from contextlib import redirect_stdout
+from io import StringIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -8,18 +10,25 @@ import unittest
 from unittest.mock import Mock
 from zipfile import ZipFile
 
+from tools.benchmark.cli import show_comparison
+from tools.benchmark.inputs import FrozenInputs, verify_activation
+from tools.benchmark.schedule import Comparison
+from tools.environment import Environment, ModSelection
+from tools.matrix import ModSet
 from tools.server import Console, Server
 from tools.server.config import LOCAL
 from tools.takt import FeatureStatus, RuntimeState, Takt, loaded_mods
 from tools.variant import FeatureOverride, Variant
 
 
-def build(path: Path, *features: str) -> Path:
+def build(path: Path, *features: str | dict[str, object]) -> Path:
+    specs = [
+        {"id": item, "enabledByDefault": True} if isinstance(item, str) else item
+        for item in features
+    ]
     with ZipFile(path, "w") as archive:
         archive.writestr("fabric.mod.json", '{"id":"takt"}')
-        archive.writestr(
-            "takt-features.json", json.dumps([{"id": key} for key in features])
-        )
+        archive.writestr("takt-features.json", json.dumps(specs))
     return path
 
 
@@ -85,6 +94,138 @@ class VariantTests(unittest.TestCase):
             config.write_text(data, encoding="utf-8")
             with self.subTest(data=data), self.assertRaises(ValueError):
                 Variant("custom", self.jar, config=config).resolve()
+
+
+class GroupTests(unittest.TestCase):
+    GROUP = "mixin.sample"
+    ON = "mixin.sample.fast"
+    OFF = "mixin.sample.experimental"
+    OTHER = "mixin.sample.unrelated"
+
+    def setUp(self) -> None:
+        LOCAL.mkdir(exist_ok=True)
+        self.root = Path(self.enterContext(TemporaryDirectory(dir=LOCAL)))
+        # A shared prefix is not a parent declaration
+        jar = build(
+            self.root / "group.jar",
+            {"id": self.ON, "parent": self.GROUP, "enabledByDefault": True},
+            self.GROUP,
+            self.OTHER,
+            {"id": self.OFF, "parent": self.GROUP, "enabledByDefault": False},
+        )
+        self.a = Variant.from_jar(jar, "A")
+        self.b = Variant.from_jar(jar, "B")
+        self.mods = ModSet(Environment("test", ModSelection.minimal()), ())
+
+    def test_bad_group_metadata(self) -> None:
+        for parent in ("unknown", "self", 42):
+            jar = build(
+                self.root / "bad.jar",
+                {"id": "self", "enabledByDefault": True, "parent": parent},
+            )
+            with (
+                self.subTest(parent=parent),
+                self.assertRaisesRegex(ValueError, "parent"),
+            ):
+                Variant.from_jar(jar).resolve()
+        jar = build(self.root / "bad.jar", {"id": "x", "enabledByDefault": "false"})
+        with self.assertRaisesRegex(ValueError, "default"):
+            Variant.from_jar(jar).resolve()
+
+    def test_no_effective_change(self) -> None:
+        for a, b in (
+            (self.a, self.b.enable(self.ON).disable(self.OFF)),
+            (self.a.disable(self.GROUP), self.b.disable(self.GROUP).enable(self.OFF)),
+            (self.a.disable(self.GROUP), self.b.disable(self.ON)),
+            (self.a, self.b.enable(self.OTHER)),
+        ):
+            with self.subTest(a=a, b=b), self.assertRaisesRegex(ValueError, "No build"):
+                Comparison(a, b).resolve()
+
+    def switch(self, key: str) -> FrozenInputs:
+        pair = Comparison(self.a.disable(key), self.b.enable(key))
+        return FrozenInputs(pair.resolve(), self.mods, {})
+
+    def test_preview_expands_only_declared_children(self) -> None:
+        pair = Comparison(self.a.disable(self.GROUP), self.b.enable(self.GROUP))
+        with redirect_stdout(StringIO()) as output:
+            show_comparison(pair)
+        lines = output.getvalue().splitlines()
+        self.assertIn(f"  {self.ON}=False", lines)
+        self.assertIn(f"  {self.ON}=True", lines)
+        self.assertEqual(lines.count(f"  {self.OFF}=False"), 2)
+        self.assertNotIn(self.OTHER, output.getvalue())
+
+    def test_disabled_group_blocks_a_child_comparison(self) -> None:
+        jar = build(
+            self.root / "disabled.jar",
+            {"id": self.GROUP, "enabledByDefault": False},
+            {"id": self.ON, "parent": self.GROUP, "enabledByDefault": True},
+        )
+        a = Variant.from_jar(jar, "A").disable(self.ON)
+        b = Variant.from_jar(jar, "B").enable(self.ON)
+        with self.assertRaisesRegex(ValueError, "group switches"):
+            Comparison(a, b).resolve()
+        left, right = Comparison(a.enable(self.GROUP), b.enable(self.GROUP)).resolve()
+        self.assertEqual(right.enabled - left.enabled, {self.ON})
+
+    def test_group_status_in_both_orders(self) -> None:
+        inputs = self.switch(self.GROUP)
+        a, b = inputs.variants
+        self.assertEqual(a.enabled, {self.OTHER})
+        self.assertEqual(b.enabled, {self.GROUP, self.ON, self.OTHER})
+        blocked = FeatureStatus(False, self.GROUP + " disabled")
+        default = FeatureStatus(True, "default")
+        off = RuntimeState(
+            {"takt": "1"},
+            {
+                self.GROUP: FeatureStatus(False, "config"),
+                self.ON: blocked,
+                self.OFF: blocked,
+                self.OTHER: default,
+            },
+        )
+        on = RuntimeState(
+            {"takt": "1"},
+            {
+                self.GROUP: FeatureStatus(True, "config"),
+                self.ON: default,
+                self.OFF: FeatureStatus(False, "default"),
+                self.OTHER: default,
+            },
+        )
+        previous: dict[str, RuntimeState] = {}
+        for variant, state in ((a, off), (b, on), (b, on), (a, off)):
+            verify_activation(state, variant, inputs, previous, self.GROUP)
+        wrong = RuntimeState(on.mods, {**on.features, self.OFF: default})
+        with self.assertRaisesRegex(ValueError, self.OFF):
+            verify_activation(wrong, b, inputs, {}, self.GROUP)
+        drift = RuntimeState(
+            on.mods, {**on.features, self.OTHER: FeatureStatus(False, "default")}
+        )
+        with self.assertRaisesRegex(ValueError, self.OTHER):
+            verify_activation(drift, b, inputs, {"A": off}, self.GROUP)
+        with self.assertRaisesRegex(ValueError, "Runtime changed"):
+            verify_activation(drift, b, inputs, previous, self.GROUP)
+
+    def test_child_switch_preserves_sibling_and_parent(self) -> None:
+        inputs = self.switch(self.OFF)
+        previous: dict[str, RuntimeState] = {}
+        for variant, enabled in zip(inputs.variants, (False, True), strict=True):
+            default = FeatureStatus(True, "default")
+            states: dict[str, FeatureStatus] = {
+                self.GROUP: default,
+                self.ON: default,
+                self.OFF: FeatureStatus(enabled, "config"),
+                self.OTHER: default,
+            }
+            state = RuntimeState({"takt": "1"}, states)
+            verify_activation(state, variant, inputs, previous, self.OFF)
+            wrong = RuntimeState(
+                state.mods, {**states, self.ON: FeatureStatus(False, "default")}
+            )
+            with self.assertRaisesRegex(ValueError, self.ON):
+                verify_activation(wrong, variant, inputs, {}, self.OFF)
 
 
 MODS = r"""[main/INFO]: Loading 4 mods:

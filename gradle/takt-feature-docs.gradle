@@ -18,18 +18,20 @@ def generateFeatureDocs = tasks.register('generateFeatureDocs') {
             '',
             'Parent: [Documentation index](README.md)',
             '',
-            'Gradle generates this list from the package annotations. ' +
-                'Run `./gradlew updateFeatureDocs` after changing a feature',
-            '',
             'Set the feature ID in `config/takt.properties` and restart. ' +
                 'Use `/takt status` to check what loaded',
+            '',
+            'Indented options require their group. Each keeps its own default unless you override it',
+            '',
+            'Gradle reads package and mixin annotations. Run `./gradlew updateFeatureDocs` after changing a feature',
         ]
         features.each { feature ->
             def description = feature.description.readLines().join(' ')
             def state = feature.enabledByDefault ? 'On' : 'Off'
+            def indent = feature.parent ? '  ' : ''
             lines.add('')
-            lines.add("- `${feature.id}` (${state} by default)")
-            lines.add("  ${description}")
+            lines.add("${indent}- `${feature.id}` (${state} by default)")
+            lines.add("${indent}  ${description}")
             if (feature.requiredMods) {
                 def targets = feature.mixins*.feature.findAll { it != feature.id }.unique().sort()
                 if (targets) {

@@ -56,6 +56,25 @@ def comparison(args: argparse.Namespace, feature: str | None) -> schedule.Compar
     return schedule.Comparison(baseline, current)
 
 
+def show_comparison(pair: schedule.Comparison) -> None:
+    for variant in pair.resolve():
+        settings = " ".join(
+            f"{entry.id}={entry.enabled}" for entry in variant.overrides
+        )
+        print(f"{variant.name}  {variant.build or 'without Takt'}  {settings}")
+        if not variant.overrides:
+            continue
+        selected = {entry.id for entry in variant.overrides}
+        enabled = variant.enabled
+        for key, spec in variant.features.items():
+            if spec.parent is None:
+                continue
+            if key in selected and spec.parent not in enabled:
+                print(f"  {key} blocked by {spec.parent}")
+            elif spec.parent in selected:
+                print(f"  {key}={key in enabled}")
+
+
 def loads(definition: type[Definition], options: list[str]) -> tuple[int | None, ...]:
     if not options:
         return (None,)
@@ -105,11 +124,7 @@ def plan(args: argparse.Namespace, java: Path) -> list[runner.Benchmark]:
     sprint = (
         args.sprint if args.sprint is not None else definition.mode is TickMode.SPRINT
     )
-    for resolved in pair.resolve():
-        settings = " ".join(
-            f"{change.id}={change.enabled}" for change in resolved.overrides
-        )
-        print(f"{resolved.name}  {resolved.build or 'without Takt'}  {settings}")
+    show_comparison(pair)
     jobs: list[runner.Benchmark] = []
     for env in choices:
         mods = matrix.resolve(env, probe=probe)
@@ -218,7 +233,7 @@ def execute(command: str, argv: list[str]) -> int:
             tuple(matrix.resolve(env, probe=args.probe) for env in choices),
         )
         pair = comparison(args, args.feature)
-        pair.resolve()
+        show_comparison(pair)
         output = result_path(args.output or "replay-" + args.scenario)
         for job in jobs:
             print(f"{job.path}  {len(job.mods.jars)} JARs  A B")

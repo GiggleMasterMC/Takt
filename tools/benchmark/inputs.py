@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import shutil
 
-from tools.takt import RuntimeState
+from tools.takt import FeatureStatus, RuntimeState
 from tools.matrix import ModSet
 from tools.variant import ResolvedVariant
 
@@ -107,6 +107,21 @@ class FrozenInputs:
             raise ValueError("Installed config differs from the requested variant")
 
 
+def group_status(variant: ResolvedVariant) -> dict[str, FeatureStatus]:
+    groups = variant.groups
+    enabled = variant.enabled
+    configured = {entry.id for entry in variant.overrides}
+    expected: dict[str, FeatureStatus] = {}
+    for key, spec in variant.features.items():
+        if spec.parent is None and key not in groups:
+            continue
+        reason = "config" if key in configured else "default"
+        if spec.parent is not None and spec.parent not in enabled:
+            reason = f"{spec.parent} disabled"
+        expected[key] = FeatureStatus(key in enabled, reason)
+    return expected
+
+
 def verify_activation(
     state: RuntimeState,
     variant: ResolvedVariant,
@@ -114,9 +129,16 @@ def verify_activation(
     previous: dict[str, RuntimeState],
     feature: str | None,
 ) -> None:
-    state.validate(variant, inputs.mods.required, inputs.mods.environment.mods.exclude)
-    if variant.name in previous and state != previous[variant.name]:
-        raise ValueError(f"Runtime changed between runs of {variant.name}")
+    state.validate(
+        variant,
+        inputs.mods.required,
+        inputs.mods.environment.mods.exclude,
+        group_status(variant),
+    )
+    if variant.name in previous:
+        if state != previous[variant.name]:
+            raise ValueError(f"Runtime changed between runs of {variant.name}")
+        return
     if previous and feature:
         other = next(iter(previous.values()))
         if other.mods != state.mods:
@@ -126,6 +148,12 @@ def verify_activation(
             for key, value in state.features.items()
             if other.features.get(key) != value
         }
-        if changed != (set() if variant == inputs.variants[0] else {feature}):
-            raise ValueError(f"Unexpected feature changes: {changed}")
+        # Even opt-ins that stay off change reason when their parent switches
+        expected = {feature} | {
+            key for key, spec in variant.features.items() if spec.parent == feature
+        }
+        if changed != expected:
+            raise ValueError(
+                f"Unexpected feature changes: {sorted(changed ^ expected)}"
+            )
     previous[variant.name] = state

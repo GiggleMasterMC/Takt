@@ -1,6 +1,6 @@
 package io.github.smolblackhole.takt.gametest.explosion;
 
-import io.github.smolblackhole.takt.features.explosiondrops.DropList;
+import io.github.smolblackhole.takt.features.tnt.DropList;
 import io.github.smolblackhole.takt.gametest.fixtures.ExplosionFixture;
 import java.util.List;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;

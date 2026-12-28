@@ -1,8 +1,8 @@
 package io.github.smolblackhole.takt.gametest.explosion;
 
-import io.github.smolblackhole.takt.explosion.BlastGeometry;
-import io.github.smolblackhole.takt.features.explosionrays.TntRays;
-import io.github.smolblackhole.takt.features.explosionvisibility.ExplosionVisibility;
+import io.github.smolblackhole.takt.features.tnt.BlastGeometry;
+import io.github.smolblackhole.takt.features.tnt.ExplosionVisibility;
+import io.github.smolblackhole.takt.features.tnt.TntRays;
 import io.github.smolblackhole.takt.gametest.GameTestPaths;
 import io.github.smolblackhole.takt.gametest.fixtures.ExplosionFixture;
 import java.util.ArrayList;

@@ -54,7 +54,8 @@ The default server runs without Lithium or VMP. CI also runs these four combinat
 `-PtestOptIns` enables every off-by-default `mixin.*` and the farm rule. Before each run Gradle writes
 `takt.properties` and the [test station](../src/gametest/fixtures/nether.properties) under
 `build/run/gameTestOptIns/config`. The default server keeps its own config.
-Both mod flags also work on the default server and accept `true` or `false`. For a local VMP build, replace
+Omit `-PtestOptIns` to test the same four combinations with the default settings.
+Both mod flags accept `true` or `false`. For a local VMP build, replace
 `-PwithVmp` with `-PvmpJar=/path/to/vmp.jar`. Gradle checks the mod ID before launch
 
 The tests check the loaded mods and adapters, then exercise inventory selection, item currents, TNT damage,
@@ -169,7 +170,11 @@ probe instances. Keep file writes in `write` so they stay outside the measured t
 
 ## Feature ownership
 
-Give each Vanilla patch a package under `features.<name>` and each mod adapter a package under `integrations.<name>`.
+Gradle uses the last package name for the config key. The `@MixinOption` in `features/tnt/package-info.java`
+owns `mixin.tnt`. Rays and visibility share `features/tnt/BlastGeometry.java`. Their hooks live side by side
+in `features/tnt/mixins/`
+
+Put each mod adapter under `integrations.<name>`.
 Put opt-in gameplay rules under `rules.<name>`. Keep the annotation in the root `package-info.java` and put Minecraft
 patches in its `mixins` subpackage. State, commands and status providers live outside that subpackage
 
@@ -196,10 +201,20 @@ import io.github.smolblackhole.takt.config.MixinOption;
 The package name gives the patch its config key `mixin.portals`. Gradle generates `takt.mixin.portals.mixins.json` for
 its mixin package. To turn the patch off, set `mixin.portals=false` in `config/takt.properties` and restart
 
+### Grouped optimizations
+
+Give each optimization a local ID. One mixin defines it with a description and an optional default.
+All other mixins for that switch reference the ID alone. For example, `ExplosionRaysMixin` declares
+`@Optimization(value = "rays", description = "...")` and `ExplosionSourceAccessor` uses `@Optimization("rays")`
+
+Gradle generates one Fabric config for the group and a setting for each child, such as `mixin.tnt.rays`.
+Every mixin in a group needs an assignment. A disabled group blocks all its children at startup
+
 ### Integration mixins
 
-Put each adapter in `integrations/<mod>/mixins/<feature>`. For example, `lithium/mixins/explosionrays` needs
-both `integration.lithium` and `mixin.explosionrays`. Gradle checks the package against the declared features.
+Put each adapter in `integrations/<mod>/mixins/<feature>`. Use the full path for a grouped target.
+The adapter in `lithium/mixins/tnt/rays` requires Lithium, `integration.lithium`, `mixin.tnt` and
+`mixin.tnt.rays`. Gradle checks the package against the declared features.
 Use `mixins/standalone` for a mod-specific fix with no vanilla feature, such as Carpet's fake player login
 
 ### Integration with status only
@@ -241,15 +256,17 @@ for the file format and roof lookup behavior
 
 ### From package to server
 
-Gradle scans compiled classes, assigns each `@Mixin` and `TaktExtension` to its declared package and writes
-`takt-features.json`, Fabric entrypoints and one Mixin config per feature with patches. It also generates the
-[feature list](features.md) from that index. The build rejects duplicate IDs, conflicting declarations, unassigned
-mixins and extensions without a public concrete class and public no-argument constructor
+Gradle scans compiled classes and writes `takt-features.json`, Fabric entrypoints and Mixin configs.
+Each group owns one Mixin config. Its children carry a `parent` ID in the index. The [feature list](features.md)
+and the [benchmark runner](benchmarks/README.md) read that ID to identify groups.
+The build rejects duplicate IDs, conflicting declarations, unassigned mixins and extensions without a public
+concrete class and public no-argument constructor
 
 The Mixin plugin needs the activation decision before server initialization. `TaktConfig` loads the feature index once
 and keeps an immutable list of decisions for the server lifetime. `ConfigFile` reads `config/takt.properties` and
-appends missing options as comments. `FeatureResolver` checks the override first, then the default and required mods. An
-explicit `false` skips dependency checks. Invalid values disable the feature and appear in the log
+appends missing options as comments. `FeatureResolver` validates each override and logs invalid values.
+It resolves the group before its children. Only children with an active parent can reach the checks for
+their own switch and required mods
 
 `/takt status` reads the startup decisions. `/takt config check` reads the file again and runs the same resolver without
 writing options. It reports changes in activation and invalid values. Restart to apply changes to mixins and built-in

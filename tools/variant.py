@@ -1,10 +1,12 @@
 """Choose one Takt build and its startup configuration"""
 
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 import json
 from pathlib import Path
 import re
 import shutil
+from types import MappingProxyType
 from typing import cast
 from zipfile import ZipFile
 
@@ -17,7 +19,13 @@ def validate_name(name: str) -> None:
         raise ValueError(f"Invalid or reserved variant name: {name!r}")
 
 
-def discover_features(build: Path) -> frozenset[str]:
+@dataclass(frozen=True, slots=True)
+class FeatureSpec:
+    enabled_by_default: bool
+    parent: str | None
+
+
+def discover_features(build: Path) -> Mapping[str, FeatureSpec]:
     if mod_id(build) != "takt":
         raise ValueError(f"Expected a Takt JAR: {build}")
     with ZipFile(build) as archive:
@@ -27,17 +35,31 @@ def discover_features(build: Path) -> frozenset[str]:
             raise ValueError(f"Missing takt-features.json in {build}") from error
     if not isinstance(data, list) or not data:
         raise ValueError(f"Invalid takt-features.json in {build}")
-    features: set[str] = set()
+    features: dict[str, FeatureSpec] = {}
     for spec in cast(list[object], data):
         if not isinstance(spec, dict):
             raise ValueError(f"Invalid feature in {build}: {spec!r}")
-        key = cast(dict[str, object], spec).get("id")
+        entry = cast(dict[str, object], spec)
+        key = entry.get("id")
         if not isinstance(key, str) or not re.fullmatch(r"[\w.-]+", key):
             raise ValueError(f"Invalid feature ID in {build}: {key!r}")
         if key in features:
             raise ValueError(f"Duplicate feature {key} in {build}")
-        features.add(key)
-    return frozenset(features)
+        default = entry.get("enabledByDefault")
+        parent = entry.get("parent")
+        if not isinstance(default, bool):
+            raise ValueError(f"Invalid default for {key} in {build}")
+        if parent is not None and not isinstance(parent, str):
+            raise ValueError(f"Invalid parent for {key} in {build}")
+        features[key] = FeatureSpec(default, parent)
+
+    for key, feature in features.items():
+        if feature.parent is None:
+            continue
+        owner = features.get(feature.parent)
+        if owner is None or owner.parent is not None:
+            raise ValueError(f"Invalid parent {feature.parent} for {key} in {build}")
+    return MappingProxyType(features)
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,7 +124,9 @@ class Variant:
 
     def resolve(self) -> "ResolvedVariant":
         build = self.build.resolve(strict=True) if self.build is not None else None
-        features = discover_features(build) if build is not None else frozenset[str]()
+        features: Mapping[str, FeatureSpec] = (
+            discover_features(build) if build is not None else MappingProxyType({})
+        )
         config = self.config.read_bytes() if self.config is not None else None
         overrides = _read_overrides(config) if config is not None else self.overrides
         values: dict[str, bool] = {}
@@ -124,8 +148,25 @@ class ResolvedVariant:
     name: str
     build: Path | None
     config: bytes | None
-    features: frozenset[str]
+    features: Mapping[str, FeatureSpec]
     overrides: tuple[FeatureOverride, ...]
+
+    @property
+    def groups(self) -> frozenset[str]:
+        return frozenset(
+            f.parent for f in self.features.values() if f.parent is not None
+        )
+
+    @property
+    def enabled(self) -> frozenset[str]:
+        """Apply group switches before Fabric checks mods and rule settings"""
+        settings = {key: spec.enabled_by_default for key, spec in self.features.items()}
+        settings.update((entry.id, entry.enabled) for entry in self.overrides)
+        return frozenset(
+            key
+            for key, spec in self.features.items()
+            if settings[key] and (spec.parent is None or settings[spec.parent])
+        )
 
     def install(self, directory: Path) -> None:
         """Install once into the private working copy before the first start"""

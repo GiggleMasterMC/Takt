@@ -8,10 +8,12 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.stream.Collectors;
 import net.fabricmc.loader.api.FabricLoader;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -24,23 +26,29 @@ public final class TaktConfig {
     private final List<FeatureSpec> specs;
     private final List<Feature> startup;
     private final Set<String> activeExtensions;
-    private final Set<String> enabledFeatures;
+    private final Map<String, List<String>> activeMixins;
 
-    private TaktConfig(Path path, List<FeatureSpec> specs) throws IOException {
+    TaktConfig(Path path, List<FeatureSpec> specs) throws IOException {
         this.path = path;
-        this.specs = specs;
-        startup = resolve(true);
-        startup.forEach(TaktConfig::warnIfInvalid);
-        enabledFeatures =
-                startup.stream()
-                        .filter(Feature::enabled)
-                        .map(Feature::id)
-                        .collect(Collectors.toUnmodifiableSet());
-        activeExtensions =
-                startup.stream()
-                        .filter(Feature::enabled)
-                        .flatMap(feature -> feature.spec.extensions().stream())
-                        .collect(Collectors.toUnmodifiableSet());
+        this.specs = List.copyOf(specs);
+        var selection = resolve(true);
+        startup = selection.features();
+        var extensions = new HashSet<String>();
+        var mixins = new HashMap<String, List<String>>();
+        for (var feature : startup) {
+            if (!feature.enabled()) {
+                warnIfInvalid(feature);
+                continue;
+            }
+            var spec = feature.spec;
+            extensions.addAll(spec.extensions());
+            // Only the owner lists mixins. Children share its package
+            if (!spec.mixins().isEmpty()) {
+                mixins.put(spec.mixinPackage(), spec.activeMixins(selection.enabled()));
+            }
+        }
+        activeExtensions = Set.copyOf(extensions);
+        activeMixins = Map.copyOf(mixins);
     }
 
     private static void warnIfInvalid(Feature feature) {
@@ -67,12 +75,7 @@ public final class TaktConfig {
     }
 
     List<String> mixinsIn(String mixinPackage) {
-        for (var spec : specs) {
-            if (spec.mixinPackage().equals(mixinPackage)) {
-                return spec.activeMixins(enabledFeatures);
-            }
-        }
-        return List.of();
+        return activeMixins.getOrDefault(mixinPackage, List.of());
     }
 
     public List<Feature> features() {
@@ -90,20 +93,28 @@ public final class TaktConfig {
     }
 
     public List<Feature> preview() throws IOException {
-        return resolve(false);
+        return resolve(false).features();
     }
 
-    private List<Feature> resolve(boolean appendOptions) throws IOException {
+    private record Selection(List<Feature> features, Set<String> enabled) {}
+
+    private Selection resolve(boolean appendOptions) throws IOException {
         var overrides = ConfigFile.read(path, specs, appendOptions);
         var loader = FabricLoader.getInstance();
         var resolved = new ArrayList<Feature>(specs.size());
+        var enabled = new HashSet<String>();
+        // Gradle sorts by full ID, so a group always precedes its children
         for (var spec : specs) {
             var value = overrides.getProperty(spec.id());
             var activation =
-                    FeatureResolver.resolve(spec, value, loader::isModLoaded, path.getParent());
+                    FeatureResolver.resolve(
+                            spec, value, enabled, loader::isModLoaded, path.getParent());
             resolved.add(new Feature(spec, activation));
+            if (activation.enabled()) {
+                enabled.add(spec.id());
+            }
         }
-        return List.copyOf(resolved);
+        return new Selection(List.copyOf(resolved), enabled);
     }
 
     private static TaktConfig load() {
@@ -134,6 +145,10 @@ public final class TaktConfig {
             return spec.id();
         }
 
+        public String parent() {
+            return spec.parent();
+        }
+
         public String description() {
             return spec.description();
         }
@@ -155,7 +170,10 @@ public final class TaktConfig {
         }
 
         public boolean blocked() {
-            return activation.state() == State.MISSING_MOD || activation.state() == State.INVALID;
+            return switch (activation.state()) {
+                case PARENT_DISABLED, MISSING_MOD, INVALID -> true;
+                case ENABLED, DISABLED -> false;
+            };
         }
     }
 }

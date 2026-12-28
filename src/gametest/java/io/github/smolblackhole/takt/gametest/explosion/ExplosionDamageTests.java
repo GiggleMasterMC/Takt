@@ -192,11 +192,11 @@ public final class ExplosionDamageTests {
         fixture.explode(fixture.charge(x, 0, 0), Explosion.BlockInteraction.KEEP);
         helper.assertValueEqual(
                 GameTestPaths.damageCalls - damage,
-                GameTestPaths.enabled("mixin.explosiondamage") ? 0 : 1,
+                GameTestPaths.enabled("mixin.tnt.damage") ? 0 : 1,
                 "TNT damage calculations");
         helper.assertValueEqual(
                 GameTestPaths.sightChecks - sight,
-                GameTestPaths.enabled("mixin.explosionvisibility") ? 0 : 1,
+                GameTestPaths.enabled("mixin.tnt.visibility") ? 0 : 1,
                 "TNT sight checks");
         // Full exposure at distance two and radius four gives 1 - 2/8
         helper.assertValueEqual(target.getDeltaMovement(), new Vec3(0.75, 0, 0), "TNT push");

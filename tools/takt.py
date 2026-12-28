@@ -1,6 +1,6 @@
 """Observe Fabric and Takt after startup, before running a scenario"""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import asdict, dataclass
 import re
 from types import MappingProxyType
@@ -60,7 +60,7 @@ class Takt:
         )
         return header[0]
 
-    def features(self, ids: frozenset[str]) -> dict[str, FeatureStatus]:
+    def features(self, ids: Collection[str]) -> dict[str, FeatureStatus]:
         console = self.server.console
         header = console.query(
             "takt status", r"Takt features \| (\d+) active, (\d+) inactive$"
@@ -115,7 +115,7 @@ class RuntimeState:
         forbidden = set(excluded) | (ROLE_MODS - wanted_mods)
         if present := forbidden & self.mods.keys():
             raise ValueError(f"Loaded excluded mods: {sorted(present)}")
-        if frozenset(self.features) != variant.features:
+        if self.features.keys() != variant.features.keys():
             raise ValueError(f"Feature list differs from the JAR for {variant.name}")
 
         requested = {

@@ -2,6 +2,7 @@ package io.github.smolblackhole.takt.config;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Set;
 import java.util.function.Predicate;
 
 final class FeatureResolver {
@@ -15,10 +16,17 @@ final class FeatureResolver {
     private FeatureResolver() {}
 
     static Activation resolve(
-            FeatureSpec feature, String value, Predicate<String> loaded, Path configDir) {
+            FeatureSpec feature,
+            String value,
+            Set<String> enabled,
+            Predicate<String> loaded,
+            Path configDir) {
         var override = parseOverride(value);
         if (override == FeatureOverride.INVALID) {
             return new Activation(State.INVALID, "invalid value", value, null);
+        }
+        if (feature.parent() != null && !enabled.contains(feature.parent())) {
+            return new Activation(State.PARENT_DISABLED, feature.parent() + " disabled");
         }
         if (override == FeatureOverride.DISABLED) {
             return new Activation(State.DISABLED, "config");
@@ -61,6 +69,7 @@ final class FeatureResolver {
     enum State {
         ENABLED,
         DISABLED,
+        PARENT_DISABLED,
         MISSING_MOD,
         INVALID
     }

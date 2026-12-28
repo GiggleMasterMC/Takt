@@ -8,6 +8,7 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import io.github.smolblackhole.takt.config.TaktConfig;
 import io.github.smolblackhole.takt.config.TaktConfig.Feature;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
@@ -41,37 +42,50 @@ public final class TaktConfigCommand {
 
     private static int showChanges(
             CommandSourceStack source, List<Feature> running, List<Feature> preview) {
+        var changes = new ArrayList<Component>();
         // Both lists follow the same immutable feature index
-        boolean changed = false;
-        for (int i = 0; i < preview.size(); i++) {
-            var current = running.get(i);
-            var next = preview.get(i);
-            boolean settingsChanged = current.settingsChanged(next);
-            if (current.enabled() == next.enabled()
-                    && next.invalidValue() == null
-                    && current.reason().equals(next.reason())
-                    && !settingsChanged) {
-                continue;
+        int index = 0;
+        for (var group : FeatureGroup.from(preview)) {
+            var current = running.get(index++);
+            int start = changes.size();
+            if (changed(current, group.root())) {
+                changes.add(transition(group.label(), current, group.root()));
             }
-            if (!changed) {
-                send(source, Component.literal("Takt next restart").withStyle(ChatFormatting.AQUA));
-                changed = true;
+            for (var child : group.children()) {
+                var previous = running.get(index++);
+                if (!changed(previous, child)) {
+                    continue;
+                }
+                if (changes.size() == start) {
+                    changes.add(Component.literal(group.label()).withStyle(ChatFormatting.AQUA));
+                }
+                changes.add(transition("  " + child.id(), previous, child));
             }
-            var change = stateLabel(current) + " -> " + stateLabel(next);
-            var transition = next.id() + " " + change;
-            var reason = next.reason();
-            if (current.enabled() && next.enabled() && settingsChanged) {
-                reason = "settings changed";
-            }
-            if (next.invalidValue() != null) {
-                reason = "Invalid value \"" + next.invalidValue() + "\"";
-            }
-            var line = Component.literal(transition).withStyle(stateColor(next));
-            send(source, line.append(" (" + reason + ")"));
         }
-        if (!changed) {
+        if (changes.isEmpty()) {
             send(source, Component.literal("No pending changes"));
+            return 1;
         }
+        send(source, Component.literal("Takt next restart").withStyle(ChatFormatting.AQUA));
+        changes.forEach(line -> send(source, line));
         return 1;
+    }
+
+    private static boolean changed(Feature current, Feature next) {
+        return current.enabled() != next.enabled()
+                || next.invalidValue() != null
+                || !current.reason().equals(next.reason())
+                || current.settingsChanged(next);
+    }
+
+    private static Component transition(String label, Feature current, Feature next) {
+        var change = label + " " + stateLabel(current) + " -> " + stateLabel(next);
+        var reason = next.reason();
+        if (next.invalidValue() != null) {
+            reason = "Invalid value \"" + next.invalidValue() + "\"";
+        } else if (current.enabled() && next.enabled() && current.settingsChanged(next)) {
+            reason = "settings changed";
+        }
+        return Component.literal(change).withStyle(stateColor(next)).append(" (" + reason + ")");
     }
 }

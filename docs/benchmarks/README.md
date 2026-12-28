@@ -26,9 +26,12 @@ Use `--keep-server` only for debugging. Use a fresh output name under `.local/re
 - `pistons`, `piston-farm` and `piston-single` toggle `mixin.pistonmovement` by default. Use `--no-feature` to compare
   A without Takt against B with the current build. Other scenarios default to that comparison
 - `--feature mixin.pistonmovement` disables the feature on A and enables it on B using the same build.
-  The runner discovers feature IDs from each JAR. It clears inherited Takt overrides in the working copy
+  The runner reads IDs, groups and defaults from each JAR. It clears inherited Takt overrides in the working copy
+- `--feature mixin.tnt` compares the disabled group with its defaults. Use `--feature mixin.tnt.damage` to
+  change only damage. Add `--plan` to inspect the effective switches before starting a server
 - `--baseline .local/reference.jar` compares a reference with the current build. Select another candidate with
-  `--build PATH`. For two complete boolean configs use `--config A.properties B.properties` on a shared build
+  `--build PATH`. For two complete boolean configs use `--config A.properties B.properties` on a shared build.
+  The runner rejects pairs that leave every optimization unchanged, such as toggling damage under a disabled group
 - `--minimal` selects Carpet and Fabric API. Use `--with ID` and `--without ID` to adjust the selection.
   `--matrix` runs the four Lithium/VMP combinations. Keep the full pack for a world built with modded blocks
   and points of interest. Removing their mods can invalidate the saved world
@@ -74,6 +77,7 @@ python -m tools replay all --plan
 python -m tools replay all --output behavior
 python -m tools report behavior
 python -m tools replay pistons --matrix --feature mixin.pistonmovement
+python -m tools replay tnt --matrix --feature mixin.tnt
 python -m tools replay cold-access --with c2me
 ```
 
@@ -93,7 +97,8 @@ the runner adds it for that case and skips the two matrix entries without VMP
   59,734 positions against linear search and records box checks for both lookup paths
 - `cold-access` requests structure references twice for six fresh Nether chunks, then requests full chunks.
   The CSV includes status, tickets, elapsed time, CPU time and server thread waits. Waits include nested work
-- `tnt` runs the [TNT parity check](#tnt-explosions) without the timed waves
+- `tnt` runs the [TNT parity check](#tnt-explosions) without the timed waves. Compare A and B within each
+  mod combination. With Lithium the block and drop hashes and the next RNG draw can differ from a run without it
 
 The report reads the recorded results again. A missing trace or changed observation fails the comparison.
 Keep CSV diagnostics separate from the deterministic results in `taktbench-replay.json`
@@ -176,7 +181,7 @@ Each 20-tick wave pushes 12 TNT with a piston. A separate charge breaks netherra
 before cleanup. The runner checks pushes, drops and explosions in both intervals. The measured window contains 120 waves
 
 ```sh
-python -m tools bench tnt --feature mixin.explosiondamage
+python -m tools bench tnt --feature mixin.tnt.damage
 ```
 
 Before warm-up, two separate JVMs run a controlled pair of explosions with drops enabled. The runner compares
@@ -197,7 +202,7 @@ python -m tools bench tnt-waves --output visibility
 python -m tools bench tnt-waves --baseline .local/reference.jar --output floor
 ```
 
-`tnt-waves` runs the same parity check and waves. It toggles `mixin.explosionvisibility` unless you supply a
+`tnt-waves` runs the same parity check and waves. It toggles `mixin.tnt.visibility` unless you supply a
 baseline or another feature. Match the zero-based `index` in `taktbench-waves.csv` to rows in `taktbench-ticks.csv`.
 `spawned` marks setup and `blasts` marks detonations. Group the remaining ticks separately
 
@@ -213,7 +218,7 @@ python -m tools bench tnt-drops --output drops
 python -m tools bench tnt-drops --baseline .local/reference.jar --output iterator
 ```
 
-`tnt-drops` toggles `mixin.explosiondrops`. Supply a baseline to compare two builds at their defaults.
+`tnt-drops` toggles `mixin.tnt.drops`. Supply a baseline to compare two builds at their defaults.
 The isolated charge breaks one Netherrack block. The other twelve charges give empty and multi-stack cases
 
 Compare rows in `taktbench-drops.csv` in file order. Each explosion records its tick index, affected block

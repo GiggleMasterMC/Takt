@@ -15,8 +15,12 @@ class PistonFarm(Pistons):
         Metric("resolutions", "calls", Role.DIAGNOSTIC, Source.PROBE, OUTPUT),
         Metric("airNeighbors", "blocks", Role.DIAGNOSTIC, Source.PROBE, OUTPUT),
         Metric("pistonTicks", "ticks", Role.WORK, Source.PROBE, OUTPUT),
-        Metric("pistonListeners", "registrations", Role.DIAGNOSTIC, Source.PROBE, OUTPUT),
-        Metric("otherListeners", "registrations", Role.DIAGNOSTIC, Source.PROBE, OUTPUT),
+        Metric(
+            "pistonListeners", "registrations", Role.DIAGNOSTIC, Source.PROBE, OUTPUT
+        ),
+        Metric(
+            "otherListeners", "registrations", Role.DIAGNOSTIC, Source.PROBE, OUTPUT
+        ),
         Metric("resolveNanos", "ns", Role.PERFORMANCE, Source.PROBE, OUTPUT),
         Metric("moveNanos", "ns", Role.PERFORMANCE, Source.PROBE, OUTPUT),
     )

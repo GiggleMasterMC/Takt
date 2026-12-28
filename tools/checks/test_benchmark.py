@@ -177,7 +177,10 @@ class BenchmarkTests(unittest.TestCase):
                     '{"samples":["explosion-seed","movement-queue","piston-movement","tnt-waves"],"replays":["tnt"]}',
                 )
             if mod == "takt":
-                archive.writestr("takt-features.json", '[{"id":"mixin.spawning"}]')
+                archive.writestr(
+                    "takt-features.json",
+                    '[{"id":"mixin.spawning","enabledByDefault":true}]',
+                )
         return path
 
     def variants(self, a: str, b: str) -> runner.Comparison:
@@ -332,6 +335,8 @@ class BenchmarkTests(unittest.TestCase):
     def test_complete_comparison(self) -> None:
         runner.run(self.args)
         self.assertEqual(self.started, ["01-01-A", "01-02-B", "02-01-B", "02-02-A"])
+        for jar in self.root.glob("*.jar"):
+            jar.unlink()
         self.assertEqual(self.report(0).count("2 run(s)"), 2)
         self.assertFalse(any(d.exists() for d in self.workspaces))
         for name in self.started:

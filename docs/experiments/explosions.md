@@ -2,17 +2,19 @@
 
 [Experiments](../README.md#experiments) | [TNT test setup](../benchmarks/README.md#tnt-explosions)
 
+The measurements below use the current [TNT keys](../server.md#tnt-settings) for earlier builds too
+
 ## Visibility between charges
 
-`mixin.explosionvisibility` defaults to on. For each TNT target, check the live sections from the center to the
+`mixin.tnt.visibility` defaults to on. For each TNT target, check the live sections from the center to the
 target box, including both endpoints. In nonempty sections, inspect only the intersecting cells. Missing chunks
 and obstacles require the original raycast. [Stacked TNT](#stacked-tnt-on-a-full-block) can touch the top of
 a full block. Read the floor again for each target because a hit callback can change it
 
 ### Allocation profiles
 
-In four saved full-pack JFRs, `mixin.explosionvisibility` was off. The server thread allocated 14.19 GB twice
-and 18.56 GB twice on the second 10,000 TNT burst. Both groups included a run with `mixin.explosiondamage`
+In four saved full-pack JFRs, `mixin.tnt.visibility` was off. The server thread allocated 14.19 GB twice
+and 18.56 GB twice on the second 10,000 TNT burst. Both groups included a run with `mixin.tnt.damage`
 enabled and one with it disabled
 
 Lithium 0.26.6 reuses the clip context in `getSeenPercent`. Each ray still visits blocks in `traverseBlocks`.
@@ -69,7 +71,7 @@ Outside setup and blast ticks, B spent another 32 and 67 ms per window. B2's wor
 One server sample caught `ServerChunkCache.addEntity` during tracking. A2's worst tick overlapped an
 18.81 ms GC pause. Two extra windows per JVM reversed the p99 result in the first extra window of both
 pairs. Server CPU and p99 rose in both main comparisons. The default favors the allocation savings
-in large bursts. Set `mixin.explosionvisibility=false` to skip the scan
+in large bursts. Set `mixin.tnt.visibility=false` to skip the scan
 
 ### CPU cost of 13 TNT
 
@@ -144,7 +146,7 @@ from 100,606 to 2,289 in a separate repeat with 10,000 TNT. Hit order, block ord
 
 ## Damage and knockback
 
-Keep `mixin.explosiondamage` opt-in. Every one of 7,383,887 primed TNT damage calls returned false.
+Keep `mixin.tnt.damage` opt-in. Every one of 7,383,887 primed TNT damage calls returned false.
 With the standard entity-based calculator Takt skips this work and still applies knockback. Other mods may
 rely on damage callbacks. The 2,289 golem calls stayed in place. Push hashes and golem records matched
 
@@ -180,14 +182,14 @@ Enabling the shortcut removed those lookups for TNT pairs. Neither repeat used l
 ### Team lookups and visibility
 
 In the transformed `Entity.doTeamsAllowDamage`, Minecraft reads both teams before returning true
-for an unteamed source. With `mixin.explosionteams`, skip only the second read for two plain primed
+for an unteamed source. With `mixin.tnt.teams`, skip only the second read for two plain primed
 TNT entities. Check the source again on each hit. A GameTest joins the source to the targets' team
 on the first hit. The second charge keeps its knockback and friendly fire rules prevent the damage
 
 Each 10,000 TNT burst made 7,383,887 team checks. All 7,381,598 TNT pairs had an unteamed source
 on a scoreboard with teams. That leaves 7,386,176 reads instead of 14,767,774. The 2,289 other checks
 still read both teams. Leave damage callbacks enabled when measuring this change. The separate
-`mixin.explosiondamage` option already skips the whole check for standard TNT pairs
+`mixin.tnt.damage` option already skips the whole check for standard TNT pairs
 
 Takt proved full exposure for all 7,381,598 TNT targets without a raycast. Of 7,469,916 section visits,
 only 9,999 reached the block scan, with 79,992 block reads. Keep the live air check. An earlier push
@@ -212,10 +214,10 @@ The controlled replay matched hits, pushes, blocks, drops and RNG. Each sample h
 | B2  |            0.241 |   126.8 |  1.41 / 8.50 |           1.19 / 4.76 |
 | A2  |            0.313 |   131.0 |  1.41 / 2.40 |           1.31 / 2.40 |
 
-`mixin.explosionteams` defaults to on. First-burst server CPU fell by 24% and 26%. Repeat CPU fell
+`mixin.tnt.teams` defaults to on. First-burst server CPU fell by 24% and 26%. Repeat CPU fell
 by 18% and 4%, though both repeats allocated more. The client shared the machine. By wave offset
 the two B maxima fell on setup, outside the team check. Blast maxima also rose in both pairs.
-Set `mixin.explosionteams=false` to restore both team reads
+Set `mixin.tnt.teams=false` to restore both team reads
 
 ### Team checks in 13-TNT waves
 
@@ -273,7 +275,7 @@ the box, we reserved up to 16,384 slots in the empty result list. Minecraft stil
 The query probe recorded 140 MB vs 45 MB allocated on the server thread in both bursts. Ordered hashes
 matched for targets, 7,383,887 damage calls and 7,383,887 pushes, including the resulting velocities
 
-We toggled only `mixin.explosiontargets` in the full pack (153 JARs, Lithium and VMP). Each fresh JVM
+We toggled only `mixin.tnt.targets` in the full pack (153 JARs, Lithium and VMP). Each fresh JVM
 ran 7,200 warm-up and 2,400 measured sprint ticks on three pinned cores, then two 10,000 TNT bursts.
 The timed runs omitted the query probe. The separate replay matched hits, pushes, blocks, drops and RNG
 
@@ -314,7 +316,7 @@ checked 3,330 boxes instead of 8,648,923 for those queries. Across the whole bur
 instead of 18,293,094. Building the bounds read another 9,999 TNT boxes once. Both bursts returned
 9,244,599 targets. Ordered hashes matched for targets, damage amounts and outcomes, impulses and velocities
 
-We toggled only `mixin.explosionstacks` in the same 153-JAR setup, with target reservation off.
+We toggled only `mixin.tnt.stacks` in the same 153-JAR setup, with target reservation off.
 Each fresh JVM ran 7,200 warm-up ticks, 2,400 measured sprint ticks and two 10,000 TNT bursts.
 The separate replay matched hits, pushes, blocks, drops and RNG. CPU and allocations cover the server thread
 
@@ -430,7 +432,7 @@ process CPU against 24.02 s in A2. We cannot attribute that outlier to the stack
 
 ### Single vs split stack loop
 
-We kept `mixin.explosionstacks` and `mixin.explosionteams` on in both builds. A reconstructs the single
+We kept `mixin.tnt.stacks` and `mixin.tnt.teams` on in both builds. A reconstructs the single
 loop by testing the entry type throughout a full hit. B stops testing it after the last non-TNT entry.
 Only `TntStack.class` differed. We pinned the same pack and tick counts to logical CPUs 8, 12 and 14.
 The two-explosion replay matched, including the order of hits and pushes. The 10,000 TNT bursts
@@ -451,7 +453,7 @@ counted explosions without recording target order
 | A2  |            0.267 |   130.8 |  1.29 / 2.68 |
 
 The split loop saved 25 and 49 MB on repeat. Server CPU fell in A/B and rose in B/A on both bursts.
-Keep the split loop and leave `mixin.explosionstacks` opt-in
+Keep the split loop and leave `mixin.tnt.stacks` opt-in
 
 ## Block rays and chunk reads
 
@@ -470,7 +472,7 @@ The adapter must follow both setters. When counting is off it only needs to reje
 Only the standalone tracer reads the 512-byte shield mask
 
 Lithium can skip traversal when it explicitly discards air positions and their count. Both paths draw one
-strength per ray. With visibility enabled, we toggled `mixin.explosionrays` and the adapter together.
+strength per ray. With visibility enabled, we toggled `mixin.tnt.rays` and the adapter together.
 After 20 and 1,000 warm-up TNT, we reset the glass, golems and seeds between bursts.
 Each cell gives ms per tick with the patch off / on. The probe timed each Lithium chunk read, adding
 more overhead to the build that did more reads
@@ -542,7 +544,7 @@ The [drop probe](../benchmarks/README.md#explosion-drops) ran 120 waves of 13 TN
 used 7,200 warm-up ticks and 2,400 measured ticks. Of 1,560 explosions, 1,200 had no blocks to process,
 240 spawned one stack and 120 spawned three. The empty case says nothing about blocks that roll no loot
 
-Toggling `mixin.explosiondrops` raised allocation from 88 to 96 B per empty interaction and from 112 to 136 B
+Toggling `mixin.tnt.drops` raised allocation from 88 to 96 B per empty interaction and from 112 to 136 B
 when collecting the first stack. There is nothing to merge yet. We tried sharing an empty iterator and calling
 the list directly for Takt's own short lists. A used the existing cursor and B added both shortcuts
 

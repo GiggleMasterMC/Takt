@@ -4,7 +4,7 @@ from tools.scenarios.tnt import Tnt, create_tnt_pack
 
 class TntDrops(Tnt):
     description = "Compare empty, single and multi-stack blasts in the same wave"
-    feature = "mixin.explosiondrops"
+    feature = "mixin.tnt.drops"
     probes = (*Tnt.probes, "explosion-drops")
     bursts = ()
 

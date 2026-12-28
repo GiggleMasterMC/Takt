@@ -1,6 +1,6 @@
 package io.github.smolblackhole.takt.gametest.explosion;
 
-import io.github.smolblackhole.takt.features.explosionvisibility.ExplosionVisibility;
+import io.github.smolblackhole.takt.features.tnt.ExplosionVisibility;
 import io.github.smolblackhole.takt.gametest.GameTestPaths;
 import io.github.smolblackhole.takt.gametest.fixtures.ExplosionFixture;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
@@ -29,7 +29,7 @@ public final class ExplosionVisibilityTests {
             fixture.explode(source, Explosion.BlockInteraction.KEEP);
             helper.assertValueEqual(
                     GameTestPaths.sightChecks - before,
-                    GameTestPaths.enabled("mixin.explosionvisibility") ? 0 : 1,
+                    GameTestPaths.enabled("mixin.tnt.visibility") ? 0 : 1,
                     "Stacked TNT sight checks");
             helper.assertValueEqual(
                     target.getDeltaMovement(), new Vec3(0, -0.9921875, 0), "Downward impulse");

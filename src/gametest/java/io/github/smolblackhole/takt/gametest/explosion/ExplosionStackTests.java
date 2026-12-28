@@ -1,7 +1,7 @@
 package io.github.smolblackhole.takt.gametest.explosion;
 
-import io.github.smolblackhole.takt.features.explosionstacks.TntBlastBox;
-import io.github.smolblackhole.takt.features.explosionstacks.TntStack;
+import io.github.smolblackhole.takt.features.tnt.TntBlastBox;
+import io.github.smolblackhole.takt.features.tnt.TntStack;
 import io.github.smolblackhole.takt.gametest.fixtures.ExplosionFixture;
 import java.util.ArrayList;
 import java.util.List;

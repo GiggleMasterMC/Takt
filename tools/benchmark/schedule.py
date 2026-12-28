@@ -27,8 +27,12 @@ class Comparison:
 
     def resolve(self) -> tuple[ResolvedVariant, ResolvedVariant]:
         left, right = self.baseline.resolve(), self.candidate.resolve()
-        if left.build == right.build and set(left.overrides) == set(right.overrides):
-            raise ValueError("No build or feature changes between variants")
+        if left.build == right.build:
+            # A group owns switches but does no work of its own
+            if left.enabled - left.groups == right.enabled - right.groups:
+                raise ValueError(
+                    "No build or feature changes after applying defaults and group switches"
+                )
         return left, right
 
     def schedule(self) -> tuple[Variant, ...]:

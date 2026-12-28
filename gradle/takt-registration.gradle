@@ -91,14 +91,11 @@ def discoverFeatures = { classes ->
         def kind = declarations.first()
         def declaration = info.annotations[annotationPrefix + kind + ';']
         def root = featureKinds[kind].root
-        def name = namespace.startsWith(root + '.')
-            ? namespace.substring(root.length() + 1)
-            : ''
-        if (name.isEmpty() || name.contains('.')) {
-            throw new GradleException(
-                "@${kind} belongs on an immediate package under ${root}: ${namespace}"
-            )
+        int separator = namespace.lastIndexOf('.')
+        if (!namespace.startsWith(root + '.') || (kind != 'MixinOption' && separator != root.length())) {
+            throw new GradleException("@${kind} belongs under ${root}: ${namespace}")
         }
+        def name = namespace.substring(separator + 1)
         def id = featureKinds[kind].prefix + name
         if (owners.containsKey(id)) {
             throw new GradleException(
@@ -133,35 +130,84 @@ def discoverFeatures = { classes ->
     return groups
 }
 
-def mixinEntry = { groups, group, className ->
-    def name = className.substring(group.mixinPackage.length() + 1)
-    if (!group.id.startsWith('integration.')) {
-        return [name: name, feature: group.id]
+def registerOptimization = { group, candidate, declaration, defaultEnabled, optimizations ->
+    if (!group.id.startsWith('mixin.')) {
+        throw new GradleException("@Optimization requires a @MixinOption package on ${candidate.name}")
+    }
+    def key = declaration.value.stringValue()
+    if (!(key ==~ /[a-z][a-z0-9]*(?:-[a-z0-9]+)*/)) {
+        throw new GradleException("Invalid optimization ID '${key}' on ${candidate.name}")
+    }
+    def id = group.id + '.' + key
+    if (declaration.description == null) {
+        if (declaration.enabledByDefault != null) {
+            throw new GradleException("Only the definition of ${id} can set enabledByDefault: ${candidate.name}")
+        }
+        return id
     }
 
-    int separator = name.indexOf('.')
+    def description = declaration.description.stringValue()
+    if (description.isBlank()) {
+        throw new GradleException("Empty description for ${id} on ${candidate.name}")
+    }
+    if (optimizations.containsKey(id)) {
+        throw new GradleException("Duplicate optimization ${id} on ${candidate.name}")
+    }
+    optimizations[id] = [
+        id: id,
+        parent: group.id,
+        description: description,
+        enabledByDefault: (declaration.enabledByDefault ?: defaultEnabled).booleanValue(),
+        settingsLoader: null,
+        requiredMods: [],
+        mixinPackage: group.mixinPackage,
+        mixins: [],
+        extensions: [],
+    ]
+    return id
+}
+
+def integrationTarget = { group, name, className ->
+    int separator = name.lastIndexOf('.')
     if (separator <= 0) {
         throw new GradleException("Missing feature package for integration mixin ${className}")
     }
     def feature = name.substring(0, separator)
-    if (feature == 'standalone') {
-        return [name: name, feature: group.id]
+    return feature == 'standalone' ? group.id : 'mixin.' + feature
+}
+
+// References and integration mixins can sort before their target definitions
+def validateMixinTargets = { groups, optimizations ->
+    def ids = groups*.id.toSet()
+    ids.addAll(optimizations.keySet())
+    def parents = optimizations.values()*.parent.toSet()
+    groups.each { group ->
+        group.mixins.each { mixin ->
+            if (mixin.feature == group.id && parents.contains(group.id)) {
+                throw new GradleException("Missing @Optimization on ${group.mixinPackage}.${mixin.name}")
+            }
+            if (!ids.contains(mixin.feature)) {
+                throw new GradleException("Unknown mixin target ${mixin.feature} on ${group.mixinPackage}.${mixin.name}")
+            }
+        }
     }
-    def target = groups["${basePackage}.features.${feature}".toString()]
-    if (target == null) {
-        throw new GradleException("Unknown feature '${feature}' for integration mixin ${className}")
-    }
-    return [name: name, feature: target.id]
 }
 
 def mixinAnnotation = 'Lorg/spongepowered/asm/mixin/Mixin;'
+def optimizationAnnotation = annotationPrefix + 'Optimization;'
 def assignClasses = { classes, groups ->
+    def defaultEnabled = annotationDefault(classes, 'Optimization', 'enabledByDefault')
+    def optimizations = [:]
     classes.each { candidate ->
         def isMixin = candidate.annotations.containsKey(mixinAnnotation)
+        def declaration = candidate.annotations[optimizationAnnotation]
+        if (declaration != null && !isMixin) {
+            throw new GradleException("@Optimization requires @Mixin on ${candidate.name}")
+        }
         if (!isMixin && !candidate.extension) {
             return
         }
-        def owner = groups.keySet().find { candidate.name.startsWith(it + '.') }
+        def owner = groups.keySet().findAll { candidate.name.startsWith(it + '.') }.max { it.length() }
         def group = groups[owner]
         if (isMixin) {
             if (group == null || !candidate.name.startsWith(group.mixinPackage + '.')) {
@@ -170,7 +216,14 @@ def assignClasses = { classes, groups ->
                         "Place it in the mixins package of a declared feature, integration or rule"
                 )
             }
-            group.mixins.add(mixinEntry(groups, group, candidate.name))
+            def name = candidate.name.substring(group.mixinPackage.length() + 1)
+            def feature = group.id
+            if (declaration != null) {
+                feature = registerOptimization(group, candidate, declaration, defaultEnabled, optimizations)
+            } else if (group.id.startsWith('integration.')) {
+                feature = integrationTarget(group, name, candidate.name)
+            }
+            group.mixins.add([name: name, feature: feature])
         }
         if (candidate.extension) {
             if (group == null) {
@@ -186,6 +239,9 @@ def assignClasses = { classes, groups ->
             group.extensions.add(candidate.name)
         }
     }
+
+    validateMixinTargets(groups.values(), optimizations)
+    return optimizations.values()
 }
 
 def resources = layout.buildDirectory.dir('generated/takt-registration')
@@ -200,8 +256,8 @@ def generateTaktRegistration = tasks.register('generateTaktRegistration') {
     doLast {
         def candidates = readClasses(classes.files)
         def groups = discoverFeatures(candidates)
-        assignClasses(candidates, groups)
-        def features = groups.values().sort { it.id }
+        def optimizations = assignClasses(candidates, groups)
+        def features = (groups.values() + optimizations).sort { it.id }
         def configurations = [:]
         features.findAll { !it.mixins.isEmpty() }.each { group ->
             def name = "takt.${group.id}.mixins.json".toString()

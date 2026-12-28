@@ -2,9 +2,11 @@
 
 Parent: [Documentation index](README.md)
 
-Gradle generates this list from the package annotations. Run `./gradlew updateFeatureDocs` after changing a feature
-
 Set the feature ID in `config/takt.properties` and restart. Use `/takt status` to check what loaded
+
+Indented options require their group. Each keeps its own default unless you override it
+
+Gradle reads package and mixin annotations. Run `./gradlew updateFeatureDocs` after changing a feature
 
 - `integration.carpet` (On by default)
   Initialize the Fabric packet context for Carpet players
@@ -12,7 +14,7 @@ Set the feature ID in `config/takt.properties` and restart. Use `/takt status` t
 
 - `integration.lithium` (On by default)
   Use section counts, skip TNT air rays, stream axis collisions and check moving pistons against the live border
-  Adapts `mixin.blockcontacts`, `mixin.explosionrays`, `mixin.pistonmovement`
+  Adapts `mixin.blockcontacts`, `mixin.pistonmovement`, `mixin.tnt.rays`
   Requires `lithium`
 
 - `integration.spark` (On by default)
@@ -42,27 +44,6 @@ Set the feature ID in `config/takt.properties` and restart. Use `/takt status` t
 - `mixin.environmentscan` (On by default)
   Reuse the chunk and next block state in vertical world generation scans with adjacent block tests
 
-- `mixin.explosiondamage` (Off by default)
-  Skip damage calls between primed TNT with the standard calculator. Keep knockback
-
-- `mixin.explosiondrops` (On by default)
-  Skip merge attempts against full explosion drop stacks
-
-- `mixin.explosionrays` (On by default)
-  Trace TNT through verified air with precomputed steps and preserve vanilla block order
-
-- `mixin.explosionstacks` (Off by default)
-  Skip per-charge box checks on full hits and misses in dense TNT stacks
-
-- `mixin.explosiontargets` (Off by default)
-  Reserve space for TNT explosion targets in dense sections
-
-- `mixin.explosionteams` (On by default)
-  Skip the target team lookup between primed TNT when the source has no team
-
-- `mixin.explosionvisibility` (On by default)
-  Skip visibility rays between primed TNT when the entire path is air
-
 - `mixin.inventory` (Off by default)
   Skip unrelated single-item advancement checks on inventory changes
 
@@ -77,6 +58,30 @@ Set the feature ID in `config/takt.properties` and restart. Use `/takt status` t
 
 - `mixin.structurebounds` (On by default)
   Use verified template dimensions when loading saved jigsaw pieces
+
+- `mixin.tnt` (On by default)
+  Control TNT explosion optimizations and their mod adapters
+
+  - `mixin.tnt.damage` (Off by default)
+    Skip damage calls between primed TNT with the standard calculator. Keep knockback
+
+  - `mixin.tnt.drops` (On by default)
+    Skip merge attempts against full explosion drop stacks
+
+  - `mixin.tnt.rays` (On by default)
+    Trace TNT through verified air with precomputed steps and preserve vanilla block order
+
+  - `mixin.tnt.stacks` (Off by default)
+    Skip per-charge box checks on full hits and misses in dense TNT stacks
+
+  - `mixin.tnt.targets` (Off by default)
+    Reserve space for TNT explosion targets in dense sections
+
+  - `mixin.tnt.teams` (On by default)
+    Skip the target team lookup between primed TNT when the source has no team
+
+  - `mixin.tnt.visibility` (On by default)
+    Skip visibility rays between primed TNT when the entire path is air
 
 - `mixin.watercurrent` (Off by default)
   Read straight water currents for dropped items from one loaded section

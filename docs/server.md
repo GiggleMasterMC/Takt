@@ -24,6 +24,20 @@ mixin.autosave=false
 Run `/takt config check` to preview the next startup. Restart to apply the change. Invalid values disable the affected
 feature and appear in the server log
 
+## TNT settings
+
+Run `/takt status mixin.tnt` to see the seven switches and why each one is active or inactive.
+The default is `[4/7]`. Rays, visibility, team checks and drops are on. Damage, stacks and targets are opt-in
+
+Set `mixin.tnt=false` to disable the whole group, including Lithium's TNT adapter. A child set to `true`
+cannot override a disabled group. To disable only the block rays, leave the group on and set
+`mixin.tnt.rays=false`. Lithium's other adapters keep their own settings
+
+When upgrading from the separate explosion settings, replace the `mixin.explosion` prefix with `mixin.tnt.`
+on each override in `config/takt.properties`. Keep the suffix and value. For example, a custom damage setting
+becomes `mixin.tnt.damage=true`. Takt ignores old keys and leaves the file entries in place.
+After the upgrade, run `/takt status mixin.tnt` to verify the active settings
+
 ## Measure tick time
 
 Run `/takt sample start 1200` during the workload you want to measure. Use `/takt sample status` to see progress and

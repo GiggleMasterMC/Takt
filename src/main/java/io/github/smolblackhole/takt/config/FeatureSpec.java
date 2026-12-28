@@ -5,6 +5,7 @@ import java.util.Set;
 
 record FeatureSpec(
         String id,
+        String parent,
         String description,
         boolean enabledByDefault,
         List<String> requiredMods,

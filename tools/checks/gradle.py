@@ -225,6 +225,137 @@ class DiscoveryMixin {}
         self.gradle("updateFeatureDocs", "checkFeatureDocs")
         self.assertEqual(page.read_bytes(), original.replace(b"\r\n", b"\n"))
 
+    def test_optimization_group(self) -> None:
+        self.gradle(*GENERATE)
+        baseline = self.snapshot()
+        main = self.root / "src/main/java" / PACKAGE.replace(".", "/")
+        group = main / "features/discoverygroup"
+        mixins = group / "mixins"
+        mixins.mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, group)
+        namespace = f"{PACKAGE}.features.discoverygroup"
+        (group / "package-info.java").write_text(
+            f'@{PACKAGE}.config.MixinOption(description = "Test group")\n'
+            f"package {namespace};\n",
+            encoding="utf-8",
+        )
+        source = mixins / "GroupMixins.java"
+        header = (
+            f"package {namespace}.mixins;\n"
+            f"import {PACKAGE}.config.Optimization;\n"
+            "import org.spongepowered.asm.mixin.Mixin;\n"
+        )
+        reference = '@Optimization("bounds") @Mixin(Object.class) class AReference {}\n'
+        definition = (
+            '@Optimization(value = "bounds", description = "Check bounds", enabledByDefault = false)\n'
+            "@Mixin(Object.class) class ZDefinition {}\n"
+        )
+        other = (
+            '@Optimization(value = "rays", description = "Trace rays")\n'
+            "@Mixin(Object.class) class Rays {}\n"
+        )
+        source.write_text(header + definition + reference + other, encoding="utf-8")
+        self.gradle(*GENERATE)
+        added = self.snapshot()
+        features = {
+            entry["id"]: entry
+            for entry in json.loads(added["resources/main/takt-features.json"])
+        }
+        parent = "mixin.discoverygroup"
+        bounds = f"{parent}.bounds"
+        rays = f"{parent}.rays"
+        self.assertEqual(
+            [key for key in features if key.startswith(parent)], [parent, bounds, rays]
+        )
+        self.assertEqual(
+            features[parent]["mixins"],
+            [
+                {"name": "AReference", "feature": bounds},
+                {"name": "Rays", "feature": rays},
+                {"name": "ZDefinition", "feature": bounds},
+            ],
+        )
+        for key in (bounds, rays):
+            self.assertEqual(features[key]["parent"], parent)
+            self.assertEqual(features[key]["mixins"], [])
+        self.assertFalse(features[bounds]["enabledByDefault"])
+        self.assertTrue(features[rays]["enabledByDefault"])
+        configs = json.loads(added["resources/main/fabric.mod.json"])["mixins"]
+        self.assertEqual(
+            [name for name in configs if name.startswith(f"takt.{parent}.")],
+            [f"takt.{parent}.mixins.json"],
+        )
+        docs = added["generated/feature-docs/features.md"].decode()
+        self.assertIn(
+            f"- `{parent}` (On by default)\n  Test group\n\n"
+            f"  - `{bounds}` (Off by default)\n    Check bounds\n\n"
+            f"  - `{rays}` (On by default)\n    Trace rays",
+            docs,
+        )
+        self.gradle("clean", *GENERATE)
+        self.assertEqual(self.snapshot(), added)
+
+        adapter = main / "integrations/lithium/mixins/discoverygroup"
+        adapter.mkdir()
+        self.addCleanup(shutil.rmtree, adapter)
+        hook = adapter / "Adapter.java"
+        hook.write_text(
+            f"package {PACKAGE}.integrations.lithium.mixins.discoverygroup.bounds;\n"
+            "@org.spongepowered.asm.mixin.Mixin(Object.class) class Adapter {}\n",
+            encoding="utf-8",
+        )
+        self.gradle(*GENERATE)
+        index = json.loads(self.snapshot()["resources/main/takt-features.json"])
+        lithium = next(f for f in index if f["id"] == "integration.lithium")
+        self.assertIn(
+            {"name": "discoverygroup.bounds.Adapter", "feature": bounds},
+            lithium["mixins"],
+        )
+        source.write_text(header + other, encoding="utf-8")
+        self.gradle("generateTaktRegistration", error=f"Unknown mixin target {bounds}")
+        hook.unlink()
+
+        invalid = (
+            (reference, f"Unknown mixin target {bounds}"),
+            (
+                definition + definition.replace("ZDefinition", "Duplicate"),
+                f"Duplicate optimization {bounds}",
+            ),
+            (definition.replace("bounds", "bad.key"), "Invalid optimization ID"),
+            (definition.replace("Check bounds", " "), "Empty description"),
+            (
+                definition
+                + reference.replace(
+                    '("bounds")', '(value = "bounds", enabledByDefault = true)'
+                ),
+                "can set enabledByDefault",
+            ),
+            (
+                definition + "@Mixin(Object.class) class Unassigned {}",
+                "Missing @Optimization",
+            ),
+            (
+                reference.replace("@Mixin(Object.class)", ""),
+                "@Optimization requires @Mixin",
+            ),
+        )
+        for body, error in invalid:
+            with self.subTest(error=error):
+                source.write_text(header + body, encoding="utf-8")
+                self.gradle("generateTaktRegistration", error=error)
+
+        source.write_text(header + other, encoding="utf-8")
+        self.gradle(*GENERATE)
+        remaining = self.snapshot()
+        self.assertNotIn(
+            bounds.encode(), remaining["resources/main/takt-features.json"]
+        )
+        self.assertIn(rays.encode(), remaining["resources/main/takt-features.json"])
+        source.unlink()
+        (group / "package-info.java").unlink()
+        self.gradle(*GENERATE, "checkFeatureDocs")
+        self.assertEqual(self.snapshot(), baseline)
+
     def test_incremental_registration(self) -> None:
         self.gradle("clean", *GENERATE, "checkFeatureDocs")
         baseline = self.snapshot()
@@ -237,7 +368,7 @@ class DiscoveryMixin {}
             self.assertIn(f":{task} UP-TO-DATE", unchanged)
         self.assertEqual(self.snapshot(), baseline)
         main = self.root / "src/main/java" / PACKAGE.replace(".", "/")
-        feature = main / "features/discoverytest"
+        feature = main / "features/group/discoverytest"
         mixins = feature / "mixins"
         mixins.mkdir(parents=True)
         declaration = feature / "package-info.java"
@@ -251,11 +382,12 @@ class DiscoveryMixin {}
             encoding="utf-8",
         )
         declaration.write_text(
-            f'@{PACKAGE}.config.MixinOption(description = "Probe")\npackage {PACKAGE}.features.discoverytest;\n',
+            f'@{PACKAGE}.config.MixinOption(description = "Probe")\n'
+            f"package {PACKAGE}.features.group.discoverytest;\n",
             encoding="utf-8",
         )
         mixin.write_text(
-            f"package {PACKAGE}.features.discoverytest.mixins;\n"
+            f"package {PACKAGE}.features.group.discoverytest.mixins;\n"
             "@org.spongepowered.asm.mixin.Mixin(Object.class) class ProbeMixin {}\n",
             encoding="utf-8",
         )
@@ -275,7 +407,12 @@ public class ProbeTests implements TaktExtension {{
         )
         self.gradle(*GENERATE)
         added = self.snapshot()
-        self.assertIn("resources/main/takt.mixin.discoverytest.mixins.json", added)
+        config = json.loads(
+            added["resources/main/takt.mixin.discoverytest.mixins.json"]
+        )
+        self.assertEqual(
+            config["package"], f"{PACKAGE}.features.group.discoverytest.mixins"
+        )
         self.assertIn(
             b"mixin.discoverytest` (On by default)",
             added["generated/feature-docs/features.md"],

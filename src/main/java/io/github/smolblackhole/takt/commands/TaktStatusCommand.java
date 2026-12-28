@@ -9,6 +9,7 @@ import io.github.smolblackhole.takt.config.TaktConfig;
 import io.github.smolblackhole.takt.config.TaktConfig.Feature;
 import java.util.List;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -21,57 +22,80 @@ public final class TaktStatusCommand {
 
     public static LiteralArgumentBuilder<CommandSourceStack> create(
             TaktConfig config, List<Function<MinecraftServer, Component>> status) {
-        var features = config.features();
-        long active = features.stream().filter(Feature::enabled).count();
+        var groups = FeatureGroup.from(config.features());
+        long active = config.features().stream().filter(Feature::enabled).count();
+        long inactive = config.features().size() - active;
         var command = Commands.literal("status");
-        command.executes(ctx -> showOverview(ctx.getSource(), features, active, status));
-        command.then(createFilter("active", features, true));
-        command.then(createFilter("inactive", features, false));
-        for (var feature : features) {
-            var detail = Commands.literal(feature.id());
-            detail.executes(ctx -> showFeatureDetails(ctx.getSource(), feature));
-            command.then(detail);
+        command.executes(
+                ctx -> {
+                    showList(
+                            ctx.getSource(), "features", groups, active, inactive, feature -> true);
+                    return CommandOutput.showContributions(ctx.getSource(), status);
+                });
+        var enabled = Commands.literal("active");
+        enabled.executes(
+                ctx -> showList(ctx.getSource(), "active", groups, active, 0, Feature::enabled));
+        var disabled = Commands.literal("inactive");
+        disabled.executes(
+                ctx ->
+                        showList(
+                                ctx.getSource(),
+                                "inactive",
+                                groups,
+                                0,
+                                inactive,
+                                feature -> !feature.enabled()));
+        command.then(enabled).then(disabled);
+        for (var group : groups) {
+            command.then(createDetail(group));
+            for (var child : group.children()) {
+                command.then(createDetail(new FeatureGroup(child, List.of())));
+            }
         }
         return command;
     }
 
-    private static LiteralArgumentBuilder<CommandSourceStack> createFilter(
-            String name, List<Feature> features, boolean active) {
-        var selected = features.stream().filter(feature -> feature.enabled() == active).toList();
-        var title = "Takt " + name;
-        var filter = Commands.literal(name);
-        int activeCount = active ? selected.size() : 0;
-        filter.executes(ctx -> showFeatureList(ctx.getSource(), title, selected, activeCount));
-        return filter;
+    private static LiteralArgumentBuilder<CommandSourceStack> createDetail(FeatureGroup group) {
+        var detail = Commands.literal(group.root().id());
+        return detail.executes(ctx -> showDetails(ctx.getSource(), group));
     }
 
-    private static int showOverview(
+    private static int showList(
             CommandSourceStack source,
-            List<Feature> features,
+            String title,
+            List<FeatureGroup> groups,
             long active,
-            List<Function<MinecraftServer, Component>> status) {
-        showFeatureList(source, "Takt features", features, active);
-        return CommandOutput.showContributions(source, status);
-    }
-
-    private static int showFeatureList(
-            CommandSourceStack source, String title, List<Feature> features, long active) {
-        var counts = active + " active, " + (features.size() - active) + " inactive";
-        send(source, Component.literal(title + " | " + counts).withStyle(ChatFormatting.AQUA));
-        for (var feature : features) {
-            showFeatureState(source, feature);
+            long inactive,
+            Predicate<Feature> include) {
+        var counts = active + " active, " + inactive + " inactive";
+        send(
+                source,
+                Component.literal("Takt " + title + " | " + counts).withStyle(ChatFormatting.AQUA));
+        for (var group : groups) {
+            boolean showRoot = include.test(group.root());
+            if (showRoot) {
+                showFeatureState(source, group.label(), group.root());
+            }
+            for (var child : group.children()) {
+                if (include.test(child)) {
+                    showFeatureState(source, showRoot ? "  " + child.id() : child.id(), child);
+                }
+            }
         }
         return 1;
     }
 
-    private static int showFeatureDetails(CommandSourceStack source, Feature feature) {
-        showFeatureState(source, feature);
-        send(source, Component.literal(feature.description()));
+    private static int showDetails(CommandSourceStack source, FeatureGroup group) {
+        showFeatureState(source, group.label(), group.root());
+        send(source, Component.literal(group.root().description()));
+        for (var child : group.children()) {
+            showFeatureState(source, "  " + child.id(), child);
+        }
         return 1;
     }
 
-    private static void showFeatureState(CommandSourceStack source, Feature feature) {
-        var line = Component.literal(feature.id() + "=");
+    private static void showFeatureState(CommandSourceStack source, String label, Feature feature) {
+        var line = Component.literal(label + "=");
         line.append(Component.literal(stateLabel(feature)).withStyle(stateColor(feature)));
         line.append(
                 Component.literal(" (" + feature.reason() + ")").withStyle(ChatFormatting.GRAY));
