@@ -51,6 +51,15 @@ Set the feature ID in `config/takt.properties` and restart. Use `/takt status` t
 - `mixin.explosionrays` (On by default)
   Trace TNT through verified air with precomputed steps and preserve vanilla block order
 
+- `mixin.explosionstacks` (Off by default)
+  Skip per-charge box checks on full hits and misses in dense TNT stacks
+
+- `mixin.explosiontargets` (Off by default)
+  Reserve space for TNT explosion targets in dense sections
+
+- `mixin.explosionteams` (On by default)
+  Skip the target team lookup between primed TNT when the source has no team
+
 - `mixin.explosionvisibility` (On by default)
   Skip visibility rays between primed TNT when the entire path is air
 

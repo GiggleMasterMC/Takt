@@ -177,6 +177,71 @@ The same call path accounted for just 12 ms of recorded waits on the repeat
 With damage off, `doTeamsAllowDamage` looks up both teams before `hurtServer` returns false for primed TNT.
 Enabling the shortcut removed those lookups for TNT pairs. Neither repeat used less CPU with it enabled
 
+### Team lookups and visibility
+
+In the transformed `Entity.doTeamsAllowDamage`, Minecraft reads both teams before returning true
+for an unteamed source. With `mixin.explosionteams`, skip only the second read for two plain primed
+TNT entities. Check the source again on each hit. A GameTest joins the source to the targets' team
+on the first hit. The second charge keeps its knockback and friendly fire rules prevent the damage
+
+Each 10,000 TNT burst made 7,383,887 team checks. All 7,381,598 TNT pairs had an unteamed source
+on a scoreboard with teams. That leaves 7,386,176 reads instead of 14,767,774. The 2,289 other checks
+still read both teams. Leave damage callbacks enabled when measuring this change. The separate
+`mixin.explosiondamage` option already skips the whole check for standard TNT pairs
+
+Takt proved full exposure for all 7,381,598 TNT targets without a raycast. Of 7,469,916 section visits,
+only 9,999 reached the block scan, with 79,992 block reads. Keep the live air check. An earlier push
+can place a wall before the next target
+
+We toggled only the team hook in the 153-JAR pack with Lithium 0.26.6, Polymer 0.18.8, Carpet and C2ME.
+Each fresh JVM ran 7,200 warm-up ticks, 2,400 measured sprint ticks and two 10,000 TNT bursts.
+The controlled replay matched hits, pushes, blocks, drops and RNG. Each sample had 120 waves,
+1,440 pushes and 1,560 explosions. CPU and allocations cover the server thread
+
+| Run | Hook | First ms | CPU ms | First MB | Repeat ms | CPU ms | Repeat MB |
+| --- | ---- | -------: | -----: | -------: | --------: | -----: | --------: |
+| A1  | Off  |    6,957 |  1,250 |      938 |     1,229 |    969 |       718 |
+| B1  | On   |    6,424 |    953 |      850 |       801 |    797 |       772 |
+| B2  | On   |    6,695 |  1,000 |      802 |       854 |    844 |       719 |
+| A2  | Off  |    7,099 |  1,359 |      927 |     1,099 |    875 |       714 |
+
+| Run | Wave CPU ms/tick | kB/tick | p99 / max ms | Blast median / max ms |
+| --- | ---------------: | ------: | -----------: | --------------------: |
+| A1  |            0.260 |   128.6 |  1.33 / 1.74 |           1.23 / 1.68 |
+| B1  |            0.293 |   132.8 |  1.30 / 3.54 |           1.22 / 2.92 |
+| B2  |            0.241 |   126.8 |  1.41 / 8.50 |           1.19 / 4.76 |
+| A2  |            0.313 |   131.0 |  1.41 / 2.40 |           1.31 / 2.40 |
+
+`mixin.explosionteams` defaults to on. First-burst server CPU fell by 24% and 26%. Repeat CPU fell
+by 18% and 4%, though both repeats allocated more. The client shared the machine. By wave offset
+the two B maxima fell on setup, outside the team check. Blast maxima also rose in both pairs.
+Set `mixin.explosionteams=false` to restore both team reads
+
+### Team checks in 13-TNT waves
+
+MixinExtras 0.5.5 passes the source team to `@WrapOperation` through a `LocalRefImpl`. We checked
+the transformed `Entity` and counted thread allocations across each call after 360 warm-up waves.
+All 7,920 plain TNT pairs still allocated 24 bytes each, or 1,584 bytes per wave. A cancellable
+`@Inject` at the second getter removed the reference but allocated a `CallbackInfoReturnable` instead.
+Both versions used 190,080 bytes for those pairs. Keep the wrapper so other hooks can chain
+
+We then toggled the existing wrapper on CPUs 8, 12 and 14 with the same pack and tick counts.
+Each JVM ran 120 measured waves without the large bursts. The replay matched. The probe timed team
+calls inside `hurtEntities` and counted allocations around each call. Use these numbers for attribution.
+The last column sums team time in the longest blast tick of each run
+
+| Run | Hook | CPU ms/tick | kB/tick | p99 / max ms | Blast median / max ms | Teams µs |
+| --- | ---- | ----------: | ------: | -----------: | --------------------: | -------: |
+| A1  | Off  |       0.306 |   132.6 |  1.40 / 3.33 |           1.34 / 3.06 |      4.0 |
+| B1  | On   |       0.280 |   130.8 |  1.37 / 2.47 |           1.23 / 1.72 |      5.2 |
+| B2  | On   |       0.299 |   129.6 |  1.80 / 6.46 |           1.33 / 5.81 |      9.5 |
+| A2  | Off  |       0.286 |   131.5 |  1.38 / 8.39 |           1.27 / 2.12 |      3.3 |
+
+Both B maxima occurred while spawning 13 charges, seven ticks before detonation. The slowest B2
+blast spent 3.91 ms inside `explode` outside ray calculation, entity damage and block interaction.
+That remainder also reached 1.87 ms in A1. B2 took 4.4 times the median blast time but used only
+1.45 times the server cycles. The probe can't separate waiting from game events or mod hooks there
+
 ### Projectile tag after knockback
 
 Minecraft tests `REDIRECTABLE_PROJECTILE` before checking `instanceof Projectile`. We tried skipping
@@ -195,6 +260,198 @@ A used the existing code. B skipped the tag check. The local server process chan
 Each JVM ran 7,200 warm-up ticks and 2,400 measured ticks before the bursts. Both replays matched hit
 and push order, damage, blocks, drops and RNG. CPU and elapsed time changed direction between pairs.
 We dropped the hook and kept the fireball ownership and TNT knockback test
+
+### Dense entity sections
+
+Lithium 0.26.6 skips empty and inaccessible sections. The untyped query in `EntitySection.getEntities`
+still checks each bounding box. In one 10,000 TNT burst, 2,326 queries reached a nonempty section.
+Minecraft checked 18,293,094 boxes and collected 9,244,599 targets. Of those queries, 1,110 checked
+at least 100 boxes each and returned fewer than five targets, just 288 between them
+
+We sampled the first eight entries in sections with at least 128 entities. With four TNT centers inside
+the box, we reserved up to 16,384 slots in the empty result list. Minecraft still filtered every entity.
+The query probe recorded 140 MB vs 45 MB allocated on the server thread in both bursts. Ordered hashes
+matched for targets, 7,383,887 damage calls and 7,383,887 pushes, including the resulting velocities
+
+We toggled only `mixin.explosiontargets` in the full pack (153 JARs, Lithium and VMP). Each fresh JVM
+ran 7,200 warm-up and 2,400 measured sprint ticks on three pinned cores, then two 10,000 TNT bursts.
+The timed runs omitted the query probe. The separate replay matched hits, pushes, blocks, drops and RNG
+
+| Run | Reserve | First s | Repeat ms | Repeat CPU ms | Repeat MB |
+| --- | ------- | ------: | --------: | ------------: | --------: |
+| A1  | Off     |   10.43 |     1,158 |         1,063 |       724 |
+| B1  | On      |   11.25 |     1,812 |         1,078 |       626 |
+| B2  | On      |   10.65 |     1,260 |         1,078 |       681 |
+| A2  | Off     |   11.88 |     2,679 |         1,125 |       777 |
+
+CPU and allocations cover the server thread. Each measured sprint ran 120 waves of 13 TNT
+
+| Run |   TPS | p95 / p99 / max ms | CPU ms/tick | kB/tick |
+| --- | ----: | -----------------: | ----------: | ------: |
+| A1  | 1,796 | 1.29 / 2.66 / 59.16 |        0.37 |   128.1 |
+| B1  | 1,760 | 1.33 / 4.79 / 73.89 |        0.31 |   126.9 |
+| B2  | 2,144 | 1.21 / 3.63 / 20.65 |        0.31 |   128.4 |
+| A2  | 2,474 | 1.17 / 1.99 / 14.41 |        0.33 |   133.6 |
+
+Keep the option off by default. Repeat bursts saved 98 and 96 MB, but CPU and elapsed time changed
+direction. Wave p99 rose in both pairs. Only 5 and 7 of the 24 slowest ticks in B fell on the usual
+blast offset. The client shared the machine. We could not attribute those spikes to the patch
+
+### Rejecting TNT stacks
+
+Lithium 0.26.6 still iterates the entities inside a nonempty section. On the first TNT blast query in
+a section with at least 128 entities, Takt takes the union of the ordinary TNT boxes. It keeps up to
+16 other entries in encounter order. A query outside the union checks just those entries if the counts
+still cover the whole section. Partial builds and custom TNT boxes fall back to the full iterator
+
+`PrimedTnt.tick` moves the charge, removes it and then explodes. A box write detaches the charge once.
+The count mismatch forces a full scan until the moved charge leaves. Removing it restores coverage
+without expanding the bounds to include its last movement. New entries also force the full scan.
+Removing a stationary charge leaves a conservative upper bound
+
+In the diagnostic run, 999 sparse queries missed everything and 111 hit only golems. The section loop
+checked 3,330 boxes instead of 8,648,923 for those queries. Across the whole burst it checked 9,647,501
+instead of 18,293,094. Building the bounds read another 9,999 TNT boxes once. Both bursts returned
+9,244,599 targets. Ordered hashes matched for targets, damage amounts and outcomes, impulses and velocities
+
+We toggled only `mixin.explosionstacks` in the same 153-JAR setup, with target reservation off.
+Each fresh JVM ran 7,200 warm-up ticks, 2,400 measured sprint ticks and two 10,000 TNT bursts.
+The separate replay matched hits, pushes, blocks, drops and RNG. CPU and allocations cover the server thread
+
+| Run | Skip | First s | Repeat ms | Repeat CPU ms | Repeat MB |
+| --- | ---- | ------: | --------: | ------------: | --------: |
+| A1  | Off  |   25.16 |     1,754 |         1,219 |       718 |
+| B1  | On   |   13.28 |     2,017 |         1,109 |       722 |
+| B2  | On   |   16.54 |     1,484 |         1,047 |       776 |
+| A2  | Off  |   13.06 |     1,489 |         1,125 |       725 |
+
+| Run |   TPS | p95 / p99 / max ms | CPU ms/tick | kB/tick |
+| --- | ----: | ------------------: | ----------: | ------: |
+| A1  |   975 | 3.11 / 15.47 / 38.44 |       0.326 |   121.2 |
+| B1  | 1,976 |  1.58 / 3.07 / 17.97 |       0.371 |   129.2 |
+| B2  |   870 | 2.36 / 17.04 / 89.18 |       0.352 |   127.0 |
+| A2  | 1,361 |  1.75 / 6.86 / 73.65 |       0.306 |   122.2 |
+
+Repeat CPU fell by 9.0% and 6.9%. Elapsed time rose by 263 ms in A/B and fell by 5 ms in B/A.
+The client used several cores during the runs. Each sprint completed 120 waves of 13 TNT below the
+stack threshold. Both pairs spent more CPU and allocated more per wave tick
+
+### Full hits and small waves
+
+The wave probe split the previous build by tick type. Over 120 waves we measured these totals in
+millions of server thread cycles and MB. A disabled stack rejection and B enabled it
+
+| Ticks          | A cycles | B cycles |   A MB |   B MB |
+| -------------- | -------: | -------: | -----: | -----: |
+| 120 setup      |      489 |      408 |  67.17 |  64.83 |
+| 120 explosions |      707 |      695 |  48.97 |  44.95 |
+| 2,160 other    |    1,959 |    1,720 | 165.95 | 157.30 |
+
+This pair failed to reproduce the earlier increase. Most of the cycle difference came from other ticks.
+We replaced the copy of the explosion box with direct construction. The box write hook passes a null
+callback in the transformed method. It must still detach moved charges, even inside the same section
+
+For each axis we also record the largest lower face and the smallest upper face of the TNT boxes.
+If the query extends strictly past both, every charge overlaps on that axis. All three axes must pass.
+Visit the original iterator in order, test other entities individually and honor early termination.
+If a callback moves a later charge, resume individual checks without repeating callbacks
+
+In each 10,000 TNT burst, 1,107 queries hit every charge and saved 8,769,251 more box reads.
+Including the 9,999 reads to build the bounds, the count fell from 18,293,094 to 888,249.
+Both bursts matched the baseline's 9,244,599 targets and ordered damage and push hashes
+
+We toggled the combined patch against the full scan in the same 153-JAR pack. Target reservation stayed
+off. Four fresh JVMs ran 7,200 warm-up ticks, 2,400 measured sprint ticks and two 10,000 TNT bursts each.
+The replay matched block state, drops, RNG, hits and pushes. The timed runs omitted the diagnostic probes
+
+| Run | Stacks | First s | First CPU ms | Repeat ms | Repeat CPU ms | Repeat MB |
+| --- | ------ | ------: | -----------: | --------: | ------------: | --------: |
+| A1  | Off    |   12.76 |        1,438 |     1,950 |         1,016 |       773 |
+| B1  | On     |   12.63 |        1,500 |     1,244 |           984 |       774 |
+| B2  | On     |   12.78 |        1,828 |     1,518 |           969 |       718 |
+| A2  | Off    |   15.39 |        1,641 |     1,459 |         1,000 |       767 |
+
+| Run |   TPS | p95 / p99 / max ms | CPU ms/tick | kB/tick |
+| --- | ----: | ------------------: | ----------: | ------: |
+| A1  | 1,951 |   1.43 / 3.01 / 31.94 |     0.358 |   128.8 |
+| B1  | 1,174 |  2.27 / 10.45 / 39.11 |     0.286 |   121.1 |
+| B2  | 2,524 |   1.05 / 2.54 / 20.59 |     0.254 |   120.8 |
+| A2  | 1,240 |   2.09 / 9.49 / 25.31 |     0.430 |   132.8 |
+
+Each 120-wave sprint used less server CPU and allocated fewer bytes per tick with the patch.
+The 13 charges never reach the stack threshold. The copied box alone cannot explain this difference.
+Both B maxima fell at the wave setup offset. Wave p99 rose in A/B and fell in B/A
+
+Repeat server CPU fell by 31.25 ms in both pairs, two Windows timer steps. First-burst CPU rose by
+62.5 and 187.5 ms. Repeat elapsed time fell by 707 ms in A/B and rose by 59 ms in B/A. The client
+shared the machine. Keep the patch opt-in until we can separate first-burst CPU from chunk work
+
+### Cold bursts and stack bounds
+
+We counted server thread cycles inside the first 10,000 TNT tick and its repeat in the same JVM.
+These scopes exclude one another. The build includes section entry through the constructor return.
+Chunk calls include work the server ran while waiting. The table uses the original stack loop without JFR
+
+| Scope                    | First M cycles | Repeat M cycles | First ms | Repeat ms |
+| ------------------------ | -------------: | --------------: | -------: | --------: |
+| Stack bounds, once       |          33.97 |           33.41 |     8.20 |      7.98 |
+| Target lookup less build |         742.11 |          414.94 |   179.96 |    100.91 |
+| Damage less lookup       |       2,893.15 |        2,077.50 |   727.61 |    609.38 |
+| Blocking chunk calls     |         441.39 |          241.27 | 7,014.79 |    114.30 |
+
+Both ticks made 108,708 blocking chunk calls and entered 99 managed waits. The server ran 1,603 tasks
+during cold waits and 213 on repeat. No blocking chunk call ran inside `hurtEntities`. Chunk work
+accounted for 200 million of the 937 million extra cycles. The bounds added less than one million
+
+In a separate recording, HotSpot deoptimized `TntStack.visitCharges` on a missed golem box at 264 ms.
+C2 compiled it again at 486 ms. The first managed wait came at explosion 1,673 in both recordings.
+We now check mixed entries through the last non-TNT entity, then continue on the same iterator.
+A callback that moves TNT still forces individual box checks for the remaining entries
+
+JFR showed no repeat of that deoptimization. Lookup through explosion 256 took 583 million cycles
+before the split and 231 million after it. Over the whole first burst it took 1,064 and 708 million
+respectively. These two instrumented runs isolate one spike. Other damage work still costs more cold
+
+We then toggled the entire stack feature against the full scan without probes or JFR. Each fresh JVM
+used the same 153-JAR pack, 7,200 warm-up ticks, 2,400 measured ticks and two 10,000 TNT bursts.
+The controlled replay matched. Each measured run produced 120 waves of 13 TNT and 1,440 pushes.
+CPU columns cover the server thread. Wave p99 covers all 2,400 ticks
+
+| Run | Stacks | First s | CPU ms | Repeat s | CPU ms | Wave p99 ms |
+| --- | ------ | ------: | -----: | -------: | -----: | ----------: |
+| A1  | Off    |   10.44 |  1,406 |     1.03 |    922 |        1.99 |
+| B1  | On     |    8.80 |  1,531 |     2.05 |  1,172 |        1.41 |
+| B2  | On     |   40.43 |  1,656 |     7.57 |  2,047 |        9.38 |
+| A2  | Off    |   13.95 |  1,391 |     1.05 |    984 |        1.69 |
+
+Server CPU rose in both orders, even on repeat. The client shared the machine. B2 also had the
+slowest wave setup tick (63.82 ms) before the first dense stack. Its first burst used 31.80 s of
+process CPU against 24.02 s in A2. We cannot attribute that outlier to the stack loop.
+
+### Single vs split stack loop
+
+We kept `mixin.explosionstacks` and `mixin.explosionteams` on in both builds. A reconstructs the single
+loop by testing the entry type throughout a full hit. B stops testing it after the last non-TNT entry.
+Only `TntStack.class` differed. We pinned the same pack and tick counts to logical CPUs 8, 12 and 14.
+The two-explosion replay matched, including the order of hits and pushes. The 10,000 TNT bursts
+counted explosions without recording target order
+
+| Run | Loop   | First ms | CPU ms | First MB | Repeat ms | CPU ms | Repeat MB |
+| --- | ------ | -------: | -----: | -------: | --------: | -----: | --------: |
+| A1  | Single |    6,655 |  1,141 |      912 |       877 |    766 |       794 |
+| B1  | Split  |    6,868 |  1,078 |      868 |       744 |    688 |       769 |
+| B2  | Split  |    6,789 |  1,109 |      819 |       838 |    766 |       727 |
+| A2  | Single |    6,766 |  1,078 |      832 |       847 |    734 |       776 |
+
+| Run | Wave CPU ms/tick | kB/tick | p99 / max ms |
+| --- | ---------------: | ------: | -----------: |
+| A1  |            0.247 |   132.3 |  1.26 / 1.92 |
+| B1  |            0.247 |   129.2 |  1.18 / 2.36 |
+| B2  |            0.260 |   130.1 | 1.25 / 12.45 |
+| A2  |            0.267 |   130.8 |  1.29 / 2.68 |
+
+The split loop saved 25 and 49 MB on repeat. Server CPU fell in A/B and rose in B/A on both bursts.
+Keep the split loop and leave `mixin.explosionstacks` opt-in
 
 ## Block rays and chunk reads
 

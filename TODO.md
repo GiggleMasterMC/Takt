@@ -2,6 +2,12 @@
 
 [Experiments](docs/README.md#experiments) | [Contributing](CONTRIBUTING.md) | [Benchmarks](docs/benchmarks/README.md)
 
+## Current work
+
+Trace the [13-TNT outliers](docs/experiments/explosions.md#team-checks-in-13-tnt-waves) outside team checks.
+Compare server cycles and elapsed time during wave setup and the rest of `ServerExplosion.explode`.
+Split game event dispatch and mod hooks only if the spike repeats with extra server work
+
 ## World generation
 
 - [ ] Verify the [Piglin Camp pool](docs/experiments/worldgen.md#piglin-camp-junction) in an isolated pack.
@@ -10,6 +16,11 @@
 
 ## TNT explosions
 
+- [ ] Isolate [target reservation](docs/experiments/explosions.md#dense-entity-sections) on idle cores.
+      Compare server CPU at the blast and outside it to explain the higher wave p99 in both orders
+- [ ] Count the air check and nearby drops separately. Check for TNT left over from earlier waves.
+      A rejected warm-up counted 353/360 waves, 4,500/4,320 pushes and all 4,680 blasts.
+      The earlier baseline missed one wave with the right push count
 - [ ] Verify pressure plate rearming in a block-ticking chunk without a manual reset. Match activation ticks
       and pre-blast positions. Separate initial drop velocity from knockback
 
