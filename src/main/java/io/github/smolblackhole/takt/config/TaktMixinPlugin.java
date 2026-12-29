@@ -47,8 +47,6 @@ public final class TaktMixinPlugin implements IMixinConfigPlugin {
             ClassNode targetClass,
             String mixinClassName,
             IMixinInfo mixinInfo) {
-        if (targetClassName.equals("net.minecraft.world.level.ServerExplosion")) {
-            ExplosionHooks.link(targetClass, mixinClassName);
-        }
+        ExplosionHooks.link(targetClass, mixinClassName);
     }
 }

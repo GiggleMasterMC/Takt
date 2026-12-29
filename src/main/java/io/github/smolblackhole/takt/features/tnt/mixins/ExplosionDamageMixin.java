@@ -19,11 +19,10 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Optimization(
         value = "damage",
-        enabledByDefault = false,
         description =
                 "Skip damage calls between primed TNT with the standard calculator. Keep knockback")
-@Mixin(ServerExplosion.class)
-abstract class ExplosionDamageMixin implements TntExplosion.SkipChargeDamage {
+@Mixin(value = ServerExplosion.class, priority = 350)
+abstract class ExplosionDamageMixin implements TntExplosion.DamagePolicy {
     @Shadow @Final private Entity source;
     @Shadow @Final private ExplosionDamageCalculator damageCalculator;
     @Unique private boolean takt$standardCharge;
@@ -33,7 +32,21 @@ abstract class ExplosionDamageMixin implements TntExplosion.SkipChargeDamage {
             CallbackInfo ci, @Local(argsOnly = true) ExplosionDamageCalculator supplied) {
         // A supplied calculator can belong to another entity even with the same class
         takt$standardCharge =
-                supplied == null && ExplosionSource.isEntityBasedTnt(source, damageCalculator);
+                takt$linkedDamage()
+                        && supplied == null
+                        && ExplosionSource.isEntityBasedTnt(source, damageCalculator)
+                        && !(source instanceof TntExplosion.DamageHooks)
+                        && !(damageCalculator instanceof TntExplosion.DamageHooks);
+    }
+
+    @Unique
+    private boolean takt$linkedDamage() {
+        return false;
+    }
+
+    @Override
+    public boolean takt$skipChargeDamage() {
+        return takt$standardCharge;
     }
 
     @ModifyExpressionValue(
@@ -42,9 +55,10 @@ abstract class ExplosionDamageMixin implements TntExplosion.SkipChargeDamage {
                     @At(
                             value = "INVOKE",
                             target =
-                                    "Lnet/minecraft/world/level/ExplosionDamageCalculator;shouldDamageEntity(Lnet/minecraft/world/level/Explosion;Lnet/minecraft/world/entity/Entity;)Z"))
+                                    "Lnet/minecraft/world/level/ExplosionDamageCalculator;shouldDamageEntity(Lnet/minecraft/world/level/Explosion;Lnet/minecraft/world/entity/Entity;)Z"),
+            require = 0)
     private boolean takt$shouldDamageTarget(boolean damage, @Local Entity target) {
-        // PrimedTnt.hurtServer always returns false. The knockback path runs independently
+        // The installed loop still runs when visibility is disabled
         return damage && (!takt$standardCharge || target.getClass() != PrimedTnt.class);
     }
 }

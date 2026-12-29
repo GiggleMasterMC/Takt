@@ -9,8 +9,7 @@ import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.VarInsnNode;
 
-// The plugin runs before Minecraft classes can load. Only inspect the code between the two loop
-// boundaries
+// The plugin runs before Minecraft classes can load
 public final class ExplosionHooks {
     private static final String MIXINS = "io.github.smolblackhole.takt.features.tnt.mixins.";
     private static final List<String> TARGETS =
@@ -63,6 +62,9 @@ public final class ExplosionHooks {
 
     public static void link(ClassNode owner, String mixin) {
         switch (mixin) {
+            case MIXINS + "ExplosionDamageGuardMixin" -> guardDamage(owner);
+            case MIXINS + "ExplosionDamageMixin" ->
+                    linkLoop(owner, "hurtEntities", "takt$linkedDamage", TARGETS);
             case MIXINS + "ExplosionVisibilityMixin" ->
                     linkLoop(owner, "hurtEntities", "takt$linkedHits", TARGETS);
             case MIXINS + "ExplosionDropsMixin" ->
@@ -70,6 +72,76 @@ public final class ExplosionHooks {
             case MIXINS + "ExplosionRaysMixin" ->
                     linkLoop(owner, "calculateExplodedPositions", "takt$linkedRays", RAYS);
         }
+    }
+
+    // A mod can patch the original class without introducing a subclass. Mark the changed
+    // owner so every explosion using it keeps the installed damage path
+    private static void guardDamage(ClassNode owner) {
+        boolean standard =
+                switch (owner.name) {
+                    case "net/minecraft/world/entity/item/PrimedTnt" ->
+                            returnsConstant(find(owner, "hurtServer"), Opcodes.ICONST_0)
+                                    && find(owner, "getTeam") == null
+                                    && find(owner, "getScoreboardName") == null;
+                    case "net/minecraft/world/level/ExplosionDamageCalculator" ->
+                            returnsConstant(find(owner, "shouldDamageEntity"), Opcodes.ICONST_1)
+                                    && returnsConstant(
+                                            find(owner, "getKnockbackMultiplier"), Opcodes.FCONST_1)
+                                    && callsOnly(
+                                            find(owner, "getEntityDamageAmount"),
+                                            "radius",
+                                            "center",
+                                            "distanceToSqr",
+                                            "sqrt")
+                                    && !hasDeferredWrapper(owner);
+                    case "net/minecraft/world/level/EntityBasedExplosionDamageCalculator" ->
+                            find(owner, "shouldDamageEntity") == null
+                                    && find(owner, "getKnockbackMultiplier") == null
+                                    && find(owner, "getEntityDamageAmount") == null;
+                    case "net/minecraft/world/entity/Entity" ->
+                            callsOnly(find(owner, "getScoreboardName"))
+                                    && callsOnly(
+                                            find(owner, "getTeam"),
+                                            "level",
+                                            "getScoreboard",
+                                            "getScoreboardName",
+                                            "getPlayersTeam")
+                                    && callsOnly(
+                                            find(owner, "doTeamsAllowDamage"),
+                                            "getTeam",
+                                            "getTeam",
+                                            "isAlliedTo",
+                                            "isAllowFriendlyFire");
+                    default -> false;
+                };
+        if (!standard) {
+            owner.interfaces.add(
+                    "io/github/smolblackhole/takt/features/tnt/TntExplosion$DamageHooks");
+        }
+    }
+
+    private static boolean returnsConstant(MethodNode method, int value) {
+        if (method == null) return false;
+        int result = value == Opcodes.FCONST_1 ? Opcodes.FRETURN : Opcodes.IRETURN;
+        int expected = value;
+        for (var instruction : method.instructions) {
+            int opcode = instruction.getOpcode();
+            if (opcode < 0) continue;
+            if (opcode != expected) return false;
+            expected = opcode == value ? result : -1;
+        }
+        return expected == -1;
+    }
+
+    private static boolean callsOnly(MethodNode method, String... expected) {
+        if (method == null) return false;
+        int index = 0;
+        for (var instruction : method.instructions) {
+            if (instruction.getOpcode() == Opcodes.INVOKEDYNAMIC) return false;
+            if (!(instruction instanceof MethodInsnNode call)) continue;
+            if (index >= expected.length || !expected[index++].equals(call.name)) return false;
+        }
+        return index == expected.length;
     }
 
     private static void linkLoop(
@@ -115,6 +187,10 @@ public final class ExplosionHooks {
                     var next = instruction.getNext();
                     while (next != null && next.getOpcode() < 0) next = next.getNext();
                     if (next == null || next.getOpcode() != Opcodes.GOTO) return;
+                }
+                if (flag.equals("takt$linkedDamage")) {
+                    enable(gate);
+                    return;
                 }
                 if (push != null && !bind(find(owner, "takt$push"), push)) return;
                 if (hit != null && !bind(find(owner, "takt$hit"), hit)) return;

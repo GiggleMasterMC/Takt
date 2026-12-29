@@ -27,7 +27,8 @@ feature and appear in the server log
 ## TNT settings
 
 Run `/takt status mixin.tnt` to see the seven switches and why each one is active or inactive.
-The default is `[5/7]`. Rays, visibility, team checks, stacks and drops are on. Damage and targets are opt-in
+The default is `[6/7]`. Only `mixin.tnt.targets` is off. Set `mixin.tnt.damage=false` if a mod needs
+every damage callback between primed TNT charges
 
 Set `mixin.tnt=false` to disable the whole group, including Lithium's TNT adapter. A child set to `true`
 cannot override a disabled group. To disable only the block rays, leave the group on and set

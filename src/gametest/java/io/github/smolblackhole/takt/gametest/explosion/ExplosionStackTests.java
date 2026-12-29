@@ -159,6 +159,35 @@ public final class ExplosionStackTests {
     }
 
     @GameTest
+    public void reservePartialStacksFromActualHits(GameTestHelper test) {
+        try (var fixture = ExplosionFixture.inAir(test)) {
+            var section = new EntitySection<>(Entity.class, Visibility.TICKING);
+            var isolated = fixture.charge(4, 0, 0);
+            section.add(isolated);
+            var expected = new ArrayList<Entity>();
+            for (int i = 1; i < TntStack.MIN_SIZE; i++) {
+                boolean hit = i == 1 || i >= Long.SIZE;
+                var charge = fixture.charge(hit ? 0 : -4, 0, 0);
+                section.add(charge);
+                if (hit) expected.add(charge);
+            }
+            var sparse = collect(section, isolated.getBoundingBox());
+            test.assertValueEqual(sparse, List.of(isolated), "Single isolated hit");
+            test.assertValueEqual(sparse.reserved, 0, "Skip sparse reservations");
+
+            var edge = expected.getFirst().getBoundingBox().move(0.75, 0, 0);
+            var dense = collect(section, edge);
+            test.assertValueEqual(dense, expected, "One edge hit before the dense group");
+            boolean indexed =
+                    GameTestPaths.enabled("mixin.tnt.targets")
+                            && GameTestPaths.enabled("mixin.tnt.stacks");
+            test.assertValueEqual(
+                    dense.reserved, indexed ? TntStack.MIN_SIZE : 0, "Reserve once for edge hits");
+        }
+        test.succeed();
+    }
+
+    @GameTest
     public void resumePartialStackAfterNestedMovement(GameTestHelper test) {
         try (var fixture = ExplosionFixture.inAir(test)) {
             var section = new EntitySection<>(Entity.class, Visibility.TICKING);

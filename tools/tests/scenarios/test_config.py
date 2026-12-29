@@ -19,8 +19,8 @@ def test_config(server: Server, session: Session) -> None:
     assert initial.count(b"# mixin.spawning=") == 1
     assert b"# integration.carpet=true" in initial
     console.send("takt status mixin.tnt")
-    console.wait_for("[5/7] mixin.tnt=on (default)")
-    console.wait_for("mixin.tnt.damage=off (default)")
+    console.wait_for("[6/7] mixin.tnt=on (default)")
+    console.wait_for("mixin.tnt.damage=on (default)")
     console.wait_for("mixin.tnt.rays=on (default)")
     console.wait_for("mixin.tnt.stacks=on (default)")
     console.wait_for("mixin.tnt.targets=off (default)")
@@ -50,10 +50,11 @@ def test_config(server: Server, session: Session) -> None:
     assert path.read_bytes() == updated
     console.send("takt status rule.netherfarm")
     console.wait_for("rule.netherfarm=off (default)")
-    updated += b"mixin.tnt.rays=false\nmixin.tnt.stacks=false\nrule.netherfarm=true\n"
+    updated += b"mixin.tnt.damage=false\nmixin.tnt.rays=false\nmixin.tnt.stacks=false\nrule.netherfarm=true\n"
     path.write_bytes(updated)
     console.send("takt config check")
     console.wait_for("[3/7] mixin.tnt")
+    console.wait_for("mixin.tnt.damage on -> off (config)")
     console.wait_for("mixin.tnt.rays on -> off (config)")
     console.wait_for("mixin.tnt.stacks on -> off (config)")
     console.wait_for("rule.netherfarm off -> off (missing takt/farms directory)")
@@ -74,6 +75,7 @@ def test_config(server: Server, session: Session) -> None:
     console.send("takt status")
     console.wait_for("mixin.autosave=on (config)")
     console.wait_for("[3/7] mixin.tnt=on (default)")
+    console.wait_for("mixin.tnt.damage=off (config)")
     console.wait_for("mixin.tnt.rays=off (config)")
     console.wait_for("mixin.tnt.stacks=off (config)")
     console.wait_for("mixin.tnt.visibility=on (default)")
@@ -86,14 +88,14 @@ def test_config(server: Server, session: Session) -> None:
     farm.write_text(station + "roofY=191\n", encoding="utf-8")
     console.send("takt config check")
     console.wait_for("rule.netherfarm on -> on (settings changed)")
-    updated += b"mixin.spawning=maybe\nmixin.tnt=false\nmixin.tnt.damage=true\n"
+    updated += b"mixin.spawning=maybe\nmixin.tnt=false\nmixin.tnt.targets=true\n"
     path.write_bytes(updated)
     farm.write_text(station + "roofY=bad\n", encoding="utf-8")
     before = console.log_position()
     console.send("takt config check")
     console.wait_for('mixin.spawning on -> off (Invalid value "maybe")')
     console.wait_for("[0/7] mixin.tnt on -> off (config)")
-    console.wait_for("mixin.tnt.damage off -> off (mixin.tnt disabled)")
+    console.wait_for("mixin.tnt.targets off -> off (mixin.tnt disabled)")
     console.wait_for("rule.netherfarm on -> off (gold.properties: invalid roofY)")
     console.send("takt status mixin.spawning")
     console.wait_for("mixin.spawning=on (default)")
@@ -108,6 +110,7 @@ def test_config(server: Server, session: Session) -> None:
     console.send("takt status mixin.tnt")
     console.wait_for("[0/7] mixin.tnt=off (config)")
     console.wait_for("mixin.tnt.damage=off (mixin.tnt disabled)")
+    console.wait_for("mixin.tnt.targets=off (mixin.tnt disabled)")
     console.wait_for("mixin.tnt.visibility=off (mixin.tnt disabled)")
     console.send("takt status mixin.spawning")
     console.wait_for("mixin.spawning=off (invalid value)")

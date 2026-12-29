@@ -16,6 +16,18 @@ public final class ExplosionQuery extends TntBlastBox {
         this.targets = targets;
     }
 
+    boolean hasTargets() {
+        return !targets.isEmpty();
+    }
+
+    // Partial hits can cluster late in storage. Bound the hint to eight slots per confirmed hit
+    boolean reservePartial(int size) {
+        int capacity = Math.min(size, MAX_RESERVATION);
+        if (targets.size() < Math.ceilDiv(capacity, 8)) return false;
+        targets.ensureCapacity(capacity);
+        return true;
+    }
+
     public void reserve(int count) {
         if (targets.isEmpty()) {
             targets.ensureCapacity(Math.min(count, MAX_RESERVATION));

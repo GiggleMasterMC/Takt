@@ -23,14 +23,27 @@ import net.minecraft.world.level.ServerExplosion;
 import net.minecraft.world.phys.Vec3;
 
 public final class ExplosionDamageTests {
+
     @GameTest
     public void preserveLiveHitsAcrossOutcomeReservation(GameTestHelper test) {
+        checkLiveHits(test, 0);
+    }
+
+    @GameTest
+    public void preserveLiveHitsAfterEarlyMisses(GameTestHelper test) {
+        checkLiveHits(test, 10);
+    }
+
+    private static void checkLiveHits(GameTestHelper test, int misses) {
         try (var fixture = ExplosionFixture.inAir(test)) {
             var source = fixture.charge(0, 0, 0);
             var candidates = new ArrayList<Entity>();
-            for (int i = 0; i < TntStack.MIN_SIZE; i++) candidates.add(fixture.charge(2, 0, 0));
-            var moved = candidates.get(10);
+            for (int i = 0; i < TntStack.MIN_SIZE; i++) {
+                candidates.add(fixture.charge(i < misses ? 9 : 2, 0, 0));
+            }
+            var moved = candidates.get(misses + 10);
             class Recorder implements TntExplosion.Hooks, TntExplosion.Outcome {
+
                 final ArrayList<Entity> hits = new ArrayList<>();
                 final ArrayList<Entity> pushes = new ArrayList<>();
 
@@ -48,7 +61,9 @@ public final class ExplosionDamageTests {
                 @Override
                 public void takt$hit(Entity target, Entity owner) {
                     hits.add(target);
-                    if (target == candidates.get(9)) moved.setPos(owner.position().add(12, 0, 0));
+                    if (hits.size() == 10) {
+                        moved.setPos(owner.position().add(12, 0, 0));
+                    }
                 }
             }
             var recorder = new Recorder();
@@ -63,10 +78,10 @@ public final class ExplosionDamageTests {
                             4,
                             false,
                             Explosion.BlockInteraction.KEEP);
-            new TntExplosion(blast, calculator, recorder, true)
+            new TntExplosion(blast, calculator, recorder)
                     .hurtEntities(candidates.iterator(), candidates);
-            var expected = new ArrayList<>(candidates);
-            expected.remove(10);
+            var expected = new ArrayList<>(candidates.subList(misses, candidates.size()));
+            expected.remove(moved);
             test.assertValueEqual(recorder.pushes, expected, "Push each current target once");
             test.assertValueEqual(recorder.hits, expected, "Preserve outcome order after a move");
         }
@@ -331,6 +346,7 @@ public final class ExplosionDamageTests {
     }
 
     private static final class HalfKnockback extends ExplosionDamageCalculator {
+
         private Entity damaged;
 
         @Override

@@ -70,12 +70,7 @@ abstract class ExplosionVisibilityMixin implements TntExplosion.Hooks {
             Iterator<Entity> targets, @Local(ordinal = 0) List<Entity> candidates) {
         if (!takt$ordinaryBlast || !takt$linkedHits()) return targets;
         var blast = (ServerExplosion) (Object) this;
-        new TntExplosion(
-                        blast,
-                        damageCalculator,
-                        this,
-                        this instanceof TntExplosion.SkipChargeDamage)
-                .hurtEntities(targets, candidates);
+        new TntExplosion(blast, damageCalculator, this).hurtEntities(targets, candidates);
         return Collections.emptyIterator();
     }
 

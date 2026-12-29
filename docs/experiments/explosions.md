@@ -146,9 +146,13 @@ from 100,606 to 2,289 in a separate repeat with 10,000 TNT. Hit order, block ord
 
 ## Damage and knockback
 
-Keep `mixin.tnt.damage` opt-in. Every one of 7,383,887 primed TNT damage calls returned false.
-With the standard entity-based calculator Takt skips this work and still applies knockback. Other mods may
-rely on damage callbacks. The 2,289 golem calls stayed in place. Push hashes and golem records matched
+`mixin.tnt.damage` is on by default. Takt skips damage between ordinary primed TNT charges with the standard
+calculator and still applies knockback. If Takt detects a modified damage path during mixin application,
+it keeps the installed callbacks. Set `mixin.tnt.damage=false` to force those calls
+
+With 10,000 TNT in loaded chunks, mean tick time fell from 645.6 to 579.6 ms across 12 bursts per setting.
+Each burst skipped 7,381,598 TNT damage calls and kept 2,289 other calls and 7,383,887 pushes.
+With 13 TNT, p99 rose from 1.100 to 1.247 ms. Two instrumented pairs did not reproduce that increase
 
 With visibility enabled, we alternated four 10,000 TNT bursts in one JVM after a warm-up burst.
 Server CPU from the first blast through level tick end fell from 4.75 to 3.70 s and 4.08 to 3.67 s.

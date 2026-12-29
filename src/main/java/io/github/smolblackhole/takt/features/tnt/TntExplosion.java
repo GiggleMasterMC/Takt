@@ -22,7 +22,11 @@ public final class TntExplosion {
     // Fill the default ArrayList capacity before deciding whether the blast is dense
     private static final int INITIAL_HITS = 10;
 
-    public interface SkipChargeDamage {}
+    public interface DamagePolicy {
+        boolean takt$skipChargeDamage();
+    }
+
+    public interface DamageHooks {}
 
     public interface Outcome {
         @Nullable
@@ -42,17 +46,13 @@ public final class TntExplosion {
     private final Hooks hooks;
     private final boolean skipDamage;
 
-    public TntExplosion(
-            ServerExplosion blast,
-            ExplosionDamageCalculator calculator,
-            Hooks hooks,
-            boolean skipDamage) {
+    public TntExplosion(ServerExplosion blast, ExplosionDamageCalculator calculator, Hooks hooks) {
         this.blast = blast;
         this.calculator = calculator;
         this.source = blast.getDirectSourceEntity();
         this.center = blast.center();
         this.hooks = hooks;
-        this.skipDamage = skipDamage;
+        this.skipDamage = blast instanceof DamagePolicy policy && policy.takt$skipChargeDamage();
     }
 
     // Consume the iterator returned by the edited list. A callback may move the next target
@@ -61,12 +61,14 @@ public final class TntExplosion {
         var affected = outcomeForDenseBlast(candidates);
         if (affected != null) {
             int count = candidates.size();
-            for (int i = 0; i < INITIAL_HITS; i++) {
+            // The query box includes targets outside the blast radius
+            for (int i = 0; i < 2 * INITIAL_HITS; i++) {
                 if (!targets.hasNext()) return;
                 processTarget(targets.next(), diameter);
-            }
-            if (affected.size() == INITIAL_HITS) {
-                affected.ensureCapacity(Math.min(count, ExplosionQuery.MAX_RESERVATION));
+                if (affected.size() == INITIAL_HITS) {
+                    affected.ensureCapacity(Math.min(count, ExplosionQuery.MAX_RESERVATION));
+                    break;
+                }
             }
         }
         while (targets.hasNext()) {
@@ -98,7 +100,7 @@ public final class TntExplosion {
         double z = point.z - center.z;
         double length = Math.sqrt(x * x + y * y + z * z);
         boolean charge = target.getClass() == PrimedTnt.class;
-        boolean damage = calculator.shouldDamageEntity(blast, target) && !(skipDamage && charge);
+        boolean damage = !(skipDamage && charge) && calculator.shouldDamageEntity(blast, target);
         float multiplier = calculator.getKnockbackMultiplier(target);
         float seen = damage || multiplier != 0.0F ? exposure(target) : 0.0F;
         if (damage && source.doTeamsAllowDamage(target)) {

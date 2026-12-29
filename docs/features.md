@@ -62,7 +62,7 @@ Gradle reads package and mixin annotations. Run `./gradlew updateFeatureDocs` af
 - `mixin.tnt` (On by default)
   Control TNT explosion optimizations and their mod adapters
 
-  - `mixin.tnt.damage` (Off by default)
+  - `mixin.tnt.damage` (On by default)
     Skip damage calls between primed TNT with the standard calculator. Keep knockback
 
   - `mixin.tnt.drops` (On by default)

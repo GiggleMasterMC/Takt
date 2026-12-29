@@ -221,6 +221,7 @@ public final class TntStack {
             ClassInstanceMultiMap<EntityAccess> storage,
             AbortableIterationConsumer<EntityAccess> consumer) {
         if (groups == null) groups = indexGroups(storage);
+        var sample = box instanceof ExplosionQuery query && !query.hasTargets() ? query : null;
         int initial = stationary;
         int other = 0;
         for (int i = 0; i < groups.length; i++) {
@@ -248,6 +249,7 @@ public final class TntStack {
                     return resumeAfter(entry, box, storage, consumer, initial);
                 }
             }
+            if (sample != null && sample.reservePartial(storage.size())) sample = null;
         }
         return visitIndividuals(other, box, storage, consumer);
     }
