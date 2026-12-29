@@ -94,6 +94,31 @@ public final class ExplosionStackTests {
     }
 
     @GameTest
+    public void preserveDistinctPushesWhenVelocitySlotsFill(GameTestHelper test) {
+        try (var fixture = ExplosionFixture.inAir(test)) {
+            var section = new EntitySection<>(Entity.class, Visibility.TICKING);
+            var first = fixture.charge(0, 0, 0);
+            section.add(first);
+            // More distinct first impulses than the stack's 256 slots
+            for (int i = 0; i < 256; i++) section.add(fixture.charge(0, 0, 0));
+            var charges = collect(section, first.getBoundingBox());
+            test.assertValueEqual(charges.size(), 257, "All charges in the stack");
+            for (int i = 0; i < charges.size(); i++) {
+                charges.get(i).push(i / 512.0, 0, 0);
+            }
+            for (int i = 0; i < charges.size(); i++) {
+                var charge = charges.get(i);
+                double x = i / 512.0;
+                test.assertValueEqual(charge.getDeltaMovement(), new Vec3(x, 0, 0), "First push");
+                charge.push(0, 0.25, 0);
+                test.assertValueEqual(
+                        charge.getDeltaMovement(), new Vec3(x, 0.25, 0), "Reused slot");
+            }
+        }
+        test.succeed();
+    }
+
+    @GameTest
     public void classifyPartialStacksInStorageOrder(GameTestHelper test) {
         try (var fixture = ExplosionFixture.inAir(test)) {
             var section = new EntitySection<>(Entity.class, Visibility.TICKING);

@@ -48,15 +48,19 @@ public final class TntStack {
         for (int i = 0; i < 4; i++) {
             int candidate = (slot + i) & (velocities.length - 1);
             var previous = velocities[candidate];
-            if (previous == null || matches(previous, x, y, z)) return candidate;
+            if (previous == null) {
+                velocities[candidate] = new Vec3(x, y, z);
+                return candidate;
+            }
+            if (matches(previous, x, y, z)) return candidate;
         }
         return slot;
     }
 
-    // A slot only predicts reuse. Hooks can change any charge's velocity between pushes
+    // Selection always returns an occupied slot. Hooks can still change velocity between pushes
     public Vec3 velocity(int slot, double x, double y, double z) {
         var previous = velocities[slot];
-        if (previous != null && matches(previous, x, y, z)) return previous;
+        if (matches(previous, x, y, z)) return previous;
         return velocities[slot] = new Vec3(x, y, z);
     }
 
