@@ -4,7 +4,10 @@ import io.github.smolblackhole.takt.features.tnt.BlastGeometry;
 import io.github.smolblackhole.takt.features.tnt.ExplosionVisibility;
 import io.github.smolblackhole.takt.features.tnt.TntRays;
 import io.github.smolblackhole.takt.gametest.GameTestPaths;
+import io.github.smolblackhole.takt.gametest.TestRoster;
 import io.github.smolblackhole.takt.gametest.fixtures.ExplosionFixture;
+import io.github.smolblackhole.takt.math.ExplosionRays;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -20,6 +23,7 @@ import net.minecraft.world.entity.projectile.hurtingprojectile.WitherSkull;
 import net.minecraft.world.level.EntityBasedExplosionDamageCalculator;
 import net.minecraft.world.level.Explosion;
 import net.minecraft.world.level.ExplosionDamageCalculator;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.ServerExplosion;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.AABB;
@@ -27,6 +31,88 @@ import net.minecraft.world.phys.Vec3;
 
 public final class ExplosionRayTests {
     private static final long[] SEEDS = {0, 17, 187235};
+
+    @GameTest
+    public void preserveTerrainOrderAtSectionCorner(GameTestHelper test)
+            throws ReflectiveOperationException {
+        var level = test.getLevel();
+        var trace = ServerExplosion.class.getDeclaredMethod("calculateExplodedPositions");
+        trace.setAccessible(true);
+        try (var fixture = ExplosionFixture.atSectionBoundary(test)) {
+            var source = fixture.charge(-0.5, 0, 0);
+            var origin = source.blockPosition();
+            fixture.set(origin.east(), Blocks.GLASS);
+            fixture.set(origin.below(), Blocks.OBSIDIAN);
+            fixture.set(origin.west(), Blocks.NETHERRACK);
+            fixture.set(origin.north(), Blocks.WATER);
+            for (long seed : SEEDS) {
+                var control =
+                        blast(level, source, new EntityBasedExplosionDamageCalculator(source) {});
+                var candidate = blast(level, source, null);
+                var random = level.getRandom();
+                random.setSeed(seed);
+                int loops = GameTestPaths.terrainLoops;
+                var expected = (List<?>) trace.invoke(control);
+                long next = random.nextLong();
+                test.assertValueEqual(GameTestPaths.terrainLoops, loops, "Custom calculator");
+                random.setSeed(seed);
+                var actual = (List<?>) trace.invoke(candidate);
+                test.assertTrue(expected.equals(actual), "Ordered terrain hits for seed " + seed);
+                test.assertValueEqual(random.nextLong(), next, "RNG after terrain rays");
+                boolean own =
+                        GameTestPaths.enabled("mixin.tnt.rays")
+                                && !FabricLoader.getInstance().isModLoaded("lithium");
+                test.assertValueEqual(
+                        GameTestPaths.terrainLoops - loops, own ? 1 : 0, "Terrain owner");
+            }
+        }
+        test.succeed();
+    }
+
+    @GameTest
+    public void respectRayOverrideWithoutPlayers(GameTestHelper helper) {
+        helper.assertTrue(helper.getLevel().players().isEmpty(), "No packet recipients");
+        try (var fixture = ExplosionFixture.inAir(helper)) {
+            checkRayOverride(helper, fixture.charge(0, 0, 0));
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void respectRayOverrideWithPacketRecipient(GameTestHelper helper) throws IOException {
+        try (var fixture = ExplosionFixture.inAir(helper);
+                var roster = new TestRoster(helper)) {
+            var source = fixture.charge(0, 0, 0);
+            roster.connect(0).setPos(source.position().add(16, 0, 0));
+            checkRayOverride(helper, source);
+        }
+        helper.succeed();
+    }
+
+    private static void checkRayOverride(GameTestHelper helper, PrimedTnt source) {
+        var level = helper.getLevel();
+        int before = GameTestPaths.rayOverrideCalls;
+        GameTestPaths.rayOverrideSource = source;
+        try {
+            level.getRandom().setSeed(17);
+            level.explode(
+                    source,
+                    null,
+                    null,
+                    source.position(),
+                    4,
+                    false,
+                    Level.ExplosionInteraction.TNT);
+            helper.assertValueEqual(
+                    GameTestPaths.rayOverrideCalls - before, 1, "Earlier ray override");
+            helper.assertValueEqual(
+                    level.getRandom().nextLong(),
+                    RandomSource.create(17).nextLong(),
+                    "Override RNG");
+        } finally {
+            GameTestPaths.rayOverrideSource = null;
+        }
+    }
 
     @GameTest
     public void respectForeignCalculatorSource(GameTestHelper helper)
@@ -66,7 +152,7 @@ public final class ExplosionRayTests {
                 helper.assertTrue(expected.equals(actual), "Ordered skull hits for seed " + seed);
                 helper.assertValueEqual(random.nextLong(), next, "Next draw for seed " + seed);
 
-                // The Lithium adapter wraps the call in explode(), outside the ray loop
+                // A foreign calculator must still reach the original ray loop
                 random.setSeed(seed);
                 int loops = GameTestPaths.rayLoops;
                 helper.assertValueEqual(
@@ -98,6 +184,154 @@ public final class ExplosionRayTests {
                 4,
                 false,
                 Explosion.BlockInteraction.KEEP);
+    }
+
+    @GameTest
+    public void skipOnlyProvenShieldPalettes(GameTestHelper helper) {
+        try (var fixture = ExplosionFixture.inAir(helper)) {
+            // Use a fresh section so other tests cannot leave entries in its palette
+            var tnt = fixture.charge(0, 96, 0);
+            var center = tnt.blockPosition();
+            var calculator = new EntityBasedExplosionDamageCalculator(tnt);
+            var explosion = blast(helper.getLevel(), tnt, calculator);
+            fixture.set(center.below(), Blocks.OBSIDIAN);
+            fixture.set(center.east(), Blocks.BEDROCK);
+            int before = GameTestPaths.blastSectionScans;
+            helper.assertTrue(BlastGeometry.canSkipAirRays(explosion, calculator), "Only shields");
+            helper.assertValueEqual(GameTestPaths.blastSectionScans - before, 0, "Palette proof");
+
+            var outside = center.west(8);
+            fixture.set(outside, Blocks.GLASS);
+            helper.assertTrue(
+                    BlastGeometry.canSkipAirRays(explosion, calculator), "Glass outside the blast");
+            helper.assertValueEqual(GameTestPaths.blastSectionScans - before, 1, "Clipped scan");
+
+            fixture.set(outside, Blocks.AIR);
+            var chunk = helper.getLevel().getChunkAt(center);
+            helper.assertTrue(
+                    chunk.getSection(chunk.getSectionIndex(center.getY()))
+                            .maybeHas(state -> state.is(Blocks.GLASS)),
+                    "Removed glass remains in the palette");
+            helper.assertTrue(
+                    BlastGeometry.canSkipAirRays(explosion, calculator), "Ignore stale glass");
+            fixture.set(center.west(7), Blocks.GLASS);
+            helper.assertFalse(
+                    BlastGeometry.canSkipAirRays(explosion, calculator), "Glass on the blast edge");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void preserveRaysWhenTheOriginChanges(GameTestHelper helper)
+            throws ReflectiveOperationException {
+        var level = helper.getLevel();
+        var trace = ServerExplosion.class.getDeclaredMethod("calculateExplodedPositions");
+        trace.setAccessible(true);
+        try (var fixture = ExplosionFixture.atSectionBoundary(helper)) {
+            var tnt = fixture.charge(-0.5, 0, 0);
+            var origin = tnt.blockPosition();
+            fixture.set(origin.west(), Blocks.AIR);
+            var calculator = new EntityBasedExplosionDamageCalculator(tnt);
+            var control = new EntityBasedExplosionDamageCalculator(tnt) {};
+            boolean canSkip =
+                    GameTestPaths.enabled("integration.lithium")
+                            && GameTestPaths.enabled("mixin.tnt.rays");
+            for (var block : List.of(Blocks.OBSIDIAN, Blocks.AIR, Blocks.GLASS)) {
+                fixture.set(origin, block);
+                var reference = blast(level, tnt, control);
+                var candidate = blast(level, tnt, calculator);
+                if (FabricLoader.getInstance().isModLoaded("lithium")) {
+                    skipAir(reference);
+                    skipAir(candidate);
+                }
+                var random = level.getRandom();
+                random.setSeed(17);
+                var expected = (List<?>) trace.invoke(reference);
+                long next = random.nextLong();
+                random.setSeed(17);
+                int loops = GameTestPaths.rayLoops;
+                @SuppressWarnings("unchecked")
+                var actual = (List<BlockPos>) trace.invoke(candidate);
+                helper.assertTrue(expected.equals(actual), "Ordered hits from " + block);
+                helper.assertValueEqual(random.nextLong(), next, "Next draw from " + block);
+                boolean skip = canSkip && block != Blocks.GLASS;
+                helper.assertValueEqual(
+                        GameTestPaths.rayLoops - loops, skip ? 0 : 1, "Ray path from " + block);
+                if (block == Blocks.OBSIDIAN) {
+                    helper.assertTrue(actual.isEmpty(), "Shield stops every ray at the origin");
+                    // A later hook can add hits even to an initially empty list
+                    actual.add(origin);
+                    helper.assertTrue(actual.contains(origin), "Mutable ray result");
+                } else if (block == Blocks.GLASS) {
+                    helper.assertTrue(actual.contains(origin), "Breakable origin reaches fallback");
+                }
+            }
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void leaveUnknownRayGeometryToTheOriginalLoop(GameTestHelper helper) {
+        var level = helper.getLevel();
+        try (var fixture = ExplosionFixture.inAir(helper)) {
+            var tnt = fixture.charge(32768, 0, 0);
+            var pos = tnt.blockPosition();
+            int x = pos.getX() >> 4;
+            int z = pos.getZ() >> 4;
+            var chunks = level.getChunkSource();
+            helper.assertTrue(chunks.getChunkNow(x, z) == null, "Distant chunk is absent");
+            var calculator = new EntityBasedExplosionDamageCalculator(tnt);
+            var explosion = blast(level, tnt, calculator);
+            helper.assertTrue(BlastGeometry.find(explosion, calculator) == null, "Unknown shields");
+            helper.assertFalse(
+                    BlastGeometry.canSkipAirRays(explosion, calculator), "Unknown air positions");
+            helper.assertTrue(chunks.getChunkNow(x, z) == null, "Probe did not load a chunk");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void advanceEveryRayInVanillaOrder(GameTestHelper helper) {
+        var steps = vanillaSteps();
+        helper.assertValueEqual(ExplosionRays.BATCH_SIZE, 8, "Directions per batch");
+        helper.assertValueEqual(ExplosionRays.BATCH_COUNT * 8, steps.size(), "All directions");
+        for (int batch = 0; batch < ExplosionRays.BATCH_COUNT; batch++) {
+            var coordinates = new double[24];
+            for (int i = 0; i < 23; i++) {
+                ExplosionRays.advance(batch, coordinates);
+            }
+            for (int lane = 0; lane < 8; lane++) {
+                int ray = batch * 8 + lane;
+                var point = Vec3.ZERO;
+                for (int i = 0; i < 23; i++) {
+                    point = point.add(steps.get(ray));
+                }
+                var actual =
+                        new Vec3(coordinates[lane], coordinates[lane + 8], coordinates[lane + 16]);
+                helper.assertValueEqual(actual, point, "Repeated addition for ray " + ray);
+            }
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void preserveFirstVisitsAcrossSectionCorners(GameTestHelper helper) {
+        try (var fixture = ExplosionFixture.inAir(helper)) {
+            var tnt = fixture.charge(0, 0, 0);
+            var calculator = new EntityBasedExplosionDamageCalculator(tnt);
+            var space = BlastGeometry.find(blast(helper.getLevel(), tnt, calculator), calculator);
+            helper.assertTrue(space != null, "Clear blast volume");
+            // Reuse empty geometry where all three low coordinate nibbles wrap
+            for (var center : List.of(Vec3.ZERO, new Vec3(-16, -32, -48))) {
+                var vanilla = RandomSource.create(17);
+                var batched = RandomSource.create(17);
+                var expected = reference(center, vanilla);
+                var actual = TntRays.trace(center, space, batched);
+                helper.assertTrue(expected.equals(actual), "Ordered air hits around " + center);
+                helper.assertValueEqual(batched.nextLong(), vanilla.nextLong(), "Next draw");
+            }
+        }
+        helper.succeed();
     }
 
     @GameTest
@@ -144,7 +378,7 @@ public final class ExplosionRayTests {
                 var vanilla = RandomSource.create(seed);
                 var standalone = RandomSource.create(seed);
                 var lithium = RandomSource.create(seed);
-                var expected = reference(center, floor, wall, vanilla);
+                var expected = reference(center, vanilla, floor, wall);
                 var actual = TntRays.trace(center, space, standalone);
                 helper.assertTrue(expected.equals(actual), "Ordered air hits for seed " + seed);
                 TntRays.consumeStrengths(lithium);
@@ -159,7 +393,7 @@ public final class ExplosionRayTests {
                             (origin.getX() & 15) - 16, origin.getY(), (origin.getZ() & 15) - 16);
             var point = Vec3.atLowerCornerOf(corner);
             var expectedHits =
-                    reference(point, corner.below(), corner.east(2), RandomSource.create(17));
+                    reference(point, RandomSource.create(17), corner.below(), corner.east(2));
             helper.assertTrue(
                     expectedHits.equals(TntRays.trace(point, space, RandomSource.create(17))),
                     "Ordered hits at a negative block corner");
@@ -196,10 +430,9 @@ public final class ExplosionRayTests {
         helper.succeed();
     }
 
-    // Keep the original float conversions and HashSet insertion order independent of the step table
-    private static List<BlockPos> reference(
-            Vec3 center, BlockPos floor, BlockPos wall, RandomSource random) {
-        var hits = new HashSet<BlockPos>();
+    // Keep Minecraft's float conversions independent of the batched step table
+    private static List<Vec3> vanillaSteps() {
+        var steps = new ArrayList<Vec3>();
         for (int i = 0; i < 4096; i++) {
             int a = i >> 8;
             int b = i >> 4 & 15;
@@ -211,13 +444,21 @@ public final class ExplosionRayTests {
             double y = b / 15.0F * 2 - 1;
             double z = c / 15.0F * 2 - 1;
             double length = Math.sqrt(x * x + y * y + z * z);
-            var step = new Vec3(x / length, y / length, z / length).scale(0.3F);
+            steps.add(new Vec3(x / length, y / length, z / length).scale(0.3F));
+        }
+        return steps;
+    }
+
+    private static List<BlockPos> reference(Vec3 center, RandomSource random, BlockPos... shields) {
+        var hits = new HashSet<BlockPos>();
+        var barriers = List.of(shields);
+        for (var step : vanillaSteps()) {
             var point = center;
             for (float power = 4 * (0.7F + random.nextFloat() * 0.6F);
                     power > 0;
                     power -= 0.22500001F) {
                 var cell = BlockPos.containing(point);
-                if (cell.equals(floor) || cell.equals(wall)) {
+                if (barriers.contains(cell)) {
                     break;
                 }
                 hits.add(cell);

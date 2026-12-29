@@ -19,6 +19,7 @@ from tools.takt import RuntimeState
 
 BOXES = LOCAL / "experiments/donjon/donjon-boxes.csv"
 SEED = 321
+PLAYER_REPLAYS = {"inventory", "tracking", "save-phase", "tnt-carpet"}
 CSV = {
     "cold-access": ("taktbench-cold-access.csv", 18),
     "donjon": ("taktbench-donjon.csv", 1),
@@ -39,7 +40,7 @@ class Job:
 
 def plan(scenario: str, matrix: Matrix, choices: tuple[ModSet, ...]) -> list[Job]:
     names = tuple(EXPECTED) if scenario == "all" else (scenario,)
-    if set(names) & {"inventory", "tracking", "save-phase"} and any(
+    if PLAYER_REPLAYS.intersection(names) and any(
         "carpet" not in mods.required for mods in choices
     ):
         raise ValueError("Player replays require Carpet")
@@ -88,7 +89,7 @@ def capture(server: Server, name: str, target: Path) -> None:
     console = server.console
     console.send("gamerule spawn_mobs false")
     console.send("gamerule block_drops true")
-    if name in ("tracking", "inventory", "save-phase"):
+    if name in PLAYER_REPLAYS:
         server.spawn_player("SavePlain")
         if name == "tracking":
             console.send("gamemode creative SavePlain")

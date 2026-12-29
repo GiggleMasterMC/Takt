@@ -1,0 +1,14 @@
+[
+  {
+    "match": "net.minecraft.world.level.ServerExplosion::hurtEntities",
+    "c2": {
+      "inline": [
+        "-net.minecraft.world.level.Level::getEntities",
+        "-net.minecraft.world.entity.item.ItemEntity::hurtServer",
+        "-net.minecraft.world.entity.LivingEntity::hurtServer",
+        "-net.minecraft.world.entity.Entity::doTeamsAllowDamage",
+        "-io.github.smolblackhole.takt.features.tnt.ExplosionVisibility::canSkipRaycast"
+      ]
+    }
+  }
+]

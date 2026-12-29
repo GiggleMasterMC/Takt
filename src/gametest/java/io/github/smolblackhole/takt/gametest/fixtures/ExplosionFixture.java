@@ -35,9 +35,14 @@ public final class ExplosionFixture implements AutoCloseable {
 
     public static ExplosionFixture atSectionBoundary(GameTestHelper helper) {
         var pos = helper.absolutePos(BlockPos.ZERO);
-        return new ExplosionFixture(
-                helper,
-                new BlockPos(pos.getX() & ~15, (pos.getY() & ~15) + 72, (pos.getZ() & ~15) + 8));
+        var edge = new BlockPos(pos.getX() & ~15, (pos.getY() & ~15) + 72, (pos.getZ() & ~15) + 8);
+        // A test on the west end of a batch can border a chunk outside the entity ticking area
+        var level = helper.getLevel();
+        if (!level.isPositionEntityTicking(edge.west())
+                && level.isPositionEntityTicking(edge.east(16))) {
+            edge = edge.east(16);
+        }
+        return new ExplosionFixture(helper, edge);
     }
 
     public BlockPos origin() {

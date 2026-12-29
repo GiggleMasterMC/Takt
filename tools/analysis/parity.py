@@ -125,6 +125,19 @@ EXPECTED: dict[str, dict[str, int | None]] = {
         "drops": None,
         "rng": None,
     },
+    "tnt-carpet": {
+        "calls": 6,
+        "packets": 3,
+        "blocks": None,
+        "order": None,
+        "packetBlocks": None,
+        "normalFar": None,
+        "normalNear": None,
+        "fixedFar": None,
+        "fixedNear": None,
+        "protectedFar": None,
+        "protectedNear": None,
+    },
     "pistons": {"pushes": 12000, "free": None, "wall": None},
     "path": {
         "missing": 2,
@@ -167,6 +180,12 @@ def observations(name: str, directory: Path) -> dict[str, int]:
             raise ValueError(f"{path}: unexpected {key}={value!r}")
     if name == "tnt" and not 0 < counters["stacks"] <= counters["items"]:
         raise ValueError(f"{path}: invalid drop count")
+    if name == "tnt-carpet":
+        if not 0 < counters["packetBlocks"] * 2 == counters["blocks"]:
+            raise ValueError(f"{path}: unexpected Carpet packet block count")
+        for mode in ("normal", "fixed", "protected"):
+            if counters[mode + "Far"] != counters[mode + "Near"]:
+                raise ValueError(f"{path}: player distance changed {mode} RNG")
     if name == "inventory" and counters["awards"] not in (4, 12):
         raise ValueError(f"{path}: invalid advancement count")
     return counters

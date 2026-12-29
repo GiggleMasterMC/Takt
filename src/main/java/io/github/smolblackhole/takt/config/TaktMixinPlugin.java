@@ -1,5 +1,6 @@
 package io.github.smolblackhole.takt.config;
 
+import io.github.smolblackhole.takt.features.tnt.ExplosionHooks;
 import java.util.List;
 import java.util.Set;
 import org.objectweb.asm.tree.ClassNode;
@@ -45,5 +46,9 @@ public final class TaktMixinPlugin implements IMixinConfigPlugin {
             String targetClassName,
             ClassNode targetClass,
             String mixinClassName,
-            IMixinInfo mixinInfo) {}
+            IMixinInfo mixinInfo) {
+        if (targetClassName.equals("net.minecraft.world.level.ServerExplosion")) {
+            ExplosionHooks.link(targetClass, mixinClassName);
+        }
+    }
 }

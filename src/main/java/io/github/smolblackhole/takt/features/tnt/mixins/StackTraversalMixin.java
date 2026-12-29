@@ -2,6 +2,7 @@ package io.github.smolblackhole.takt.features.tnt.mixins;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import io.github.smolblackhole.takt.config.Optimization;
+import io.github.smolblackhole.takt.features.tnt.ExplosionQuery;
 import io.github.smolblackhole.takt.features.tnt.TntBlastBox;
 import io.github.smolblackhole.takt.features.tnt.TntStack;
 import net.minecraft.util.AbortableIterationConsumer;
@@ -20,12 +21,26 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Optimization(
         value = "stacks",
-        enabledByDefault = false,
-        description = "Skip per-charge box checks on full hits and misses in dense TNT stacks")
+        description =
+                "Share equal velocities in dense TNT stacks and narrow long falls over clear floors")
 @Mixin(EntitySection.class)
 abstract class StackTraversalMixin {
     @Shadow @Final private ClassInstanceMultiMap<EntityAccess> storage;
     @Unique private TntStack takt$stack;
+
+    @ModifyExpressionValue(
+            method = "add",
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target =
+                                    "Lnet/minecraft/util/ClassInstanceMultiMap;add(Ljava/lang/Object;)Z"))
+    private boolean takt$appendTarget(boolean added, EntityAccess entity) {
+        if (added && takt$stack != null) {
+            takt$stack.append(entity);
+        }
+        return added;
+    }
 
     @ModifyExpressionValue(
             method = "remove",
@@ -45,18 +60,15 @@ abstract class StackTraversalMixin {
             cancellable = true,
             method =
                     "getEntities(Lnet/minecraft/world/phys/AABB;Lnet/minecraft/util/AbortableIterationConsumer;)Lnet/minecraft/util/Continuation;",
-            at =
-                    @At(
-                            value = "INVOKE",
-                            target =
-                                    "Lnet/minecraft/util/ClassInstanceMultiMap;iterator()Ljava/util/Iterator;"))
+            at = @At("HEAD"))
     private void takt$visitBlastTargets(
             AABB box,
             AbortableIterationConsumer<EntityAccess> consumer,
             CallbackInfoReturnable<Continuation> result) {
-        if (!(box instanceof TntBlastBox) || storage.size() < TntStack.MIN_SIZE) {
+        if (box.getClass() != TntBlastBox.class && box.getClass() != ExplosionQuery.class) {
             return;
         }
+        if (storage.size() < TntStack.MIN_SIZE) return;
         if (takt$stack == null) {
             takt$stack = new TntStack(storage);
         }

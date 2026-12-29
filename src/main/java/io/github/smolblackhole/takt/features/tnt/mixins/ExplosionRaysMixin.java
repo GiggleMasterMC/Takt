@@ -3,50 +3,68 @@ package io.github.smolblackhole.takt.features.tnt.mixins;
 import com.llamalad7.mixinextras.sugar.Local;
 import io.github.smolblackhole.takt.config.Optimization;
 import io.github.smolblackhole.takt.features.tnt.BlastGeometry;
+import io.github.smolblackhole.takt.features.tnt.ExplosionSource;
 import io.github.smolblackhole.takt.features.tnt.TntRays;
-import java.util.List;
+import java.util.HashSet;
+import java.util.Set;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.ExplosionDamageCalculator;
 import net.minecraft.world.level.ServerExplosion;
-import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+import org.spongepowered.asm.mixin.injection.ModifyVariable;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Optimization(
         value = "rays",
         description =
-                "Trace TNT through verified air with precomputed steps and preserve vanilla block order")
-@Mixin(ServerExplosion.class)
+                "Trace TNT rays in block order and delegate counted or terrain rays to Lithium when active")
+@Mixin(value = ServerExplosion.class, priority = 400)
 abstract class ExplosionRaysMixin {
 
     @Shadow @Final private ExplosionDamageCalculator damageCalculator;
 
-    // Only the vanilla loop enters this branch. Lithium sets its outer bound to zero
-    @Inject(
+    @Unique private boolean takt$ordinaryRays;
+
+    @Inject(method = "<init>", at = @At("RETURN"))
+    private void takt$classifyRays(
+            CallbackInfo ci, @Local(argsOnly = true) ExplosionDamageCalculator supplied) {
+        takt$ordinaryRays =
+                ExplosionSource.isStandard(
+                        (ServerExplosion) (Object) this, supplied, damageCalculator);
+    }
+
+    @Unique
+    private boolean takt$linkedRays() {
+        return false;
+    }
+
+    // Fill the original set and let the method build and publish its result, including RETURN hooks
+    @ModifyVariable(
             method = "calculateExplodedPositions",
-            at =
-                    @At(
-                            value = "JUMP",
-                            opcode = Opcodes.IF_ICMPGE,
-                            ordinal = 0,
-                            shift = At.Shift.AFTER),
-            cancellable = true,
+            at = @At("STORE"),
+            ordinal = 1,
             require = 0,
             allow = 1)
-    private void takt$traceAir(
-            CallbackInfoReturnable<List<BlockPos>> result, @Local(ordinal = 1) int x) {
-        if (x != 0) {
-            return;
-        }
-        var explosion = (ServerExplosion) (Object) this;
-        var space = BlastGeometry.find(explosion, damageCalculator);
+    private int takt$traceRays(int first, @Local Set<BlockPos> positions) {
+        if (!takt$linkedRays()
+                || first != 0
+                || positions == null
+                || positions.getClass() != HashSet.class
+                || !positions.isEmpty()) return first;
+        var blast = (ServerExplosion) (Object) this;
+        var space = BlastGeometry.find(blast, damageCalculator);
         if (space != null) {
-            result.setReturnValue(
-                    TntRays.trace(explosion.center(), space, explosion.level().getRandom()));
+            TntRays.trace(blast.center(), space, blast.level().getRandom(), positions);
+        } else if (takt$ordinaryRays && BlastGeometry.isLoaded(blast)) {
+            TntRays.traceTerrain(blast, damageCalculator, positions);
+        } else {
+            return first;
         }
+        return 16;
     }
 }

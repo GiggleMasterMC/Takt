@@ -27,7 +27,7 @@ abstract class ExplosionTraceMixin {
                             value = "INVOKE",
                             target =
                                     "Lnet/minecraft/world/entity/Entity;hurtServer(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/world/damagesource/DamageSource;F)Z"))
-    private boolean recordHit(
+    private boolean takt$mirrorHit(
             Entity entity,
             ServerLevel level,
             DamageSource source,
@@ -46,7 +46,7 @@ abstract class ExplosionTraceMixin {
                             value = "INVOKE",
                             target =
                                     "Lnet/minecraft/world/entity/Entity;pushFromExplosion(Lnet/minecraft/world/phys/Vec3;)V"))
-    private void recordPush(Entity entity, Vec3 delta, Operation<Void> original) {
+    private void takt$mirrorPush(Entity entity, Vec3 delta, Operation<Void> original) {
         original.call(entity, delta);
         var trace = TntScenario.active;
         if (trace != null) trace.push(entity, delta);
@@ -59,7 +59,7 @@ abstract class ExplosionTraceMixin {
                             value = "INVOKE",
                             target =
                                     "Lnet/minecraft/world/level/block/state/BlockState;onExplosionHit(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/Explosion;Ljava/util/function/BiConsumer;)V"))
-    private void recordBlock(
+    private void takt$mirrorBlock(
             BlockState state,
             ServerLevel level,
             BlockPos pos,

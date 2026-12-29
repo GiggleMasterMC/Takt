@@ -1,7 +1,5 @@
 package io.github.smolblackhole.takt.integrations.lithium.mixins.tnt.rays;
 
-import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
-import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import io.github.smolblackhole.takt.features.tnt.BlastGeometry;
 import io.github.smolblackhole.takt.features.tnt.TntRays;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
@@ -17,6 +15,7 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(value = ServerExplosion.class, priority = 1100)
 abstract class SkipAirRaysMixin {
@@ -38,19 +37,17 @@ abstract class SkipAirRaysMixin {
         takt$ignoreAirCount = ((LithiumExplosion) this).lithium$isSkippingAir();
     }
 
-    @WrapOperation(
-            method = "explode",
-            at =
-                    @At(
-                            value = "INVOKE",
-                            target =
-                                    "Lnet/minecraft/world/level/ServerExplosion;calculateExplodedPositions()Ljava/util/List;"))
-    private List<BlockPos> takt$skipAirRays(
-            ServerExplosion explosion, Operation<List<BlockPos>> original) {
-        if (!takt$ignoreAirCount || !BlastGeometry.canSkipAirRays(explosion, damageCalculator)) {
-            return original.call(explosion);
-        }
+    // Let Carpet's optimizedTNT and other default-order HEAD hooks supply their block list first
+    @Inject(
+            method = "calculateExplodedPositions",
+            at = @At("HEAD"),
+            order = 1100,
+            cancellable = true)
+    private void takt$skipAirRays(CallbackInfoReturnable<List<BlockPos>> result) {
+        if (!takt$ignoreAirCount) return;
+        var explosion = (ServerExplosion) (Object) this;
+        if (!BlastGeometry.canSkipAirRays(explosion, damageCalculator)) return;
         TntRays.consumeStrengths(explosion.level().getRandom());
-        return new ObjectArrayList<>();
+        result.setReturnValue(new ObjectArrayList<>());
     }
 }

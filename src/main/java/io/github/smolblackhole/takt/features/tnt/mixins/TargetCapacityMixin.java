@@ -26,7 +26,7 @@ abstract class TargetCapacityMixin {
             ClassInstanceMultiMap<? extends EntityAccess> storage,
             @Local(argsOnly = true) AABB box) {
         if (box instanceof ExplosionQuery query) {
-            query.reserveTargets(storage);
+            query.sampleTargets(storage);
         }
         return storage;
     }

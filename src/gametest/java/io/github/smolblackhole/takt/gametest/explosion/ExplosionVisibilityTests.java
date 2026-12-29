@@ -16,6 +16,39 @@ import net.minecraft.world.phys.Vec3;
 
 public final class ExplosionVisibilityTests {
     @GameTest
+    public void includeSamplesOutsideNarrowBoxes(GameTestHelper helper) {
+        try (var fixture = ExplosionFixture.inAir(helper)) {
+            var level = helper.getLevel();
+            var origin = fixture.origin();
+            var center = Vec3.atCenterOf(origin);
+            var target = fixture.spawn(fixture.charge(0, 0, 0));
+            for (var side : new Direction[] {Direction.EAST, Direction.SOUTH}) {
+                var cell = origin.relative(side);
+                fixture.set(cell, Blocks.GLASS);
+                var box =
+                        new AABB(origin)
+                                .deflate(0.375, 0.125, 0.375)
+                                .move(side.getStepX() * 0.35, 0, side.getStepZ() * 0.35);
+                target.setBoundingBox(box);
+                helper.assertTrue(
+                        ServerExplosion.getSeenPercent(center, target) < 1,
+                        "Offset sample starts inside glass");
+                helper.assertFalse(
+                        ExplosionVisibility.canSkipRaycast(level, center, target),
+                        "Narrow box needs live rays");
+                int checks = GameTestPaths.sightChecks;
+                fixture.explode(fixture.charge(0, 0, 0), Explosion.BlockInteraction.KEEP);
+                helper.assertValueEqual(
+                        GameTestPaths.sightChecks - checks,
+                        1,
+                        "Use installed exposure calculation");
+                fixture.set(cell, Blocks.AIR);
+            }
+        }
+        helper.succeed();
+    }
+
+    @GameTest
     public void skipRaysAboveAFullFloor(GameTestHelper helper) {
         try (var fixture = ExplosionFixture.inAir(helper)) {
             var floor = fixture.origin().below();
@@ -77,6 +110,45 @@ public final class ExplosionVisibilityTests {
                 ExplosionVisibility.isFullyVisible(level, center, new AABB(pos.east())),
                 "Unknown sight line");
         helper.assertTrue(chunks.getChunkNow(x, z) == null, "Visibility did not load a chunk");
+        helper.succeed();
+    }
+
+    @GameTest
+    public void scanNegativeSectionEdgeOnce(GameTestHelper helper) {
+        var level = helper.getLevel();
+        try (var fixture = ExplosionFixture.inAir(helper)) {
+            var cell = fixture.origin().atY(-16);
+            var center = Vec3.atCenterOf(cell);
+            var box = new AABB(cell.east(2)).deflate(0.25);
+            for (var pos : BlockPos.betweenClosed(cell.below(), cell.east(2))) {
+                fixture.set(pos, Blocks.AIR);
+            }
+            fixture.set(cell.south(), Blocks.GLASS);
+            fixture.set(cell.below(), Blocks.GLASS);
+
+            int before = GameTestPaths.blastChunkLookups;
+            helper.assertTrue(
+                    ExplosionVisibility.isFullyVisible(level, center, box),
+                    "Ignore glass outside the clipped cells");
+            helper.assertValueEqual(GameTestPaths.blastChunkLookups - before, 1, "One chunk read");
+
+            var edge = box.move(0, -0.25, 0);
+            helper.assertFalse(
+                    ExplosionVisibility.isFullyVisible(level, center, edge),
+                    "Bottom margin reaches the section below");
+            fixture.set(cell.below(), Blocks.AIR);
+            helper.assertTrue(
+                    ExplosionVisibility.isFullyVisible(level, center, edge),
+                    "Clear across the negative section boundary");
+
+            fixture.set(cell.east(), Blocks.STONE);
+            before = GameTestPaths.blastChunkLookups;
+            helper.assertFalse(
+                    ExplosionVisibility.isFullyVisible(level, center, box),
+                    "Block inside the scan");
+            helper.assertValueEqual(
+                    GameTestPaths.blastChunkLookups - before, 1, "No second lookup");
+        }
         helper.succeed();
     }
 
@@ -155,9 +227,11 @@ public final class ExplosionVisibilityTests {
             var cell = fixture.origin();
             var center = Vec3.atCenterOf(cell);
             var target = fixture.charge(3, 0, 0);
+            int before = GameTestPaths.blastChunkLookups;
             helper.assertTrue(
                     ExplosionVisibility.isFullyVisible(level, center, target.getBoundingBox()),
                     "Open air");
+            helper.assertValueEqual(GameTestPaths.blastChunkLookups - before, 1, "One air lookup");
             helper.assertTrue(ServerExplosion.getSeenPercent(center, target) == 1, "Full exposure");
             var obstacle = cell.east();
             fixture.set(obstacle, Blocks.STONE);

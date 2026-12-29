@@ -158,6 +158,37 @@ Keep distance checks in hit order. An earlier hit can move a later target. Only 
 repeated the preceding direction input. Reusing the normalized distance for TNT raised entity time from
 971 to 1,001 ms and 847 to 941 ms. Reusing distance for damage at 1,000 TNT also gave no consistent gain
 
+### HotSpot inlining in hurtEntities
+
+For large TNT stacks only. On Temurin 25.0.5.1 the [optional C2 profile](hurt-entities.json) reduced loaded
+burst time by 22%. The 13-TNT waves used 7% more server CPU. Leave it off for mixed workloads
+
+Each loaded burst reached 7,381,598 TNT targets. One temporary `Vec3` per target costs 295 MB.
+JFR sampled allocations in `subtract`, `normalize` and `scale` when C2 spent its inlining budget on the
+entity query or item damage. The profile keeps five calls out of the compiled body of `hurtEntities`.
+All five still run. With the profile, the samples showed the new velocity stored by `Entity.push`
+and none of the three intermediate vectors
+
+Use the following JVM options before `-jar` from the repo root, or supply an absolute path to the JSON.
+Remove both options to return to the JVM defaults. Takt never loads the file itself
+
+```text
+-XX:+UnlockDiagnosticVMOptions -XX:CompilerDirectivesFile=docs/experiments/hurt-entities.json
+```
+
+Same 153-JAR pack and all seven TNT switches in both variants. A used HotSpot defaults for inlining.
+B loaded the profile. Each order includes six loaded bursts per variant after separate first bursts.
+CPU and decimal MB cover the server thread. Times in ms
+
+| Order | Tick A/B | CPU A/B |   MB A/B |  Max A/B |
+| ----- | -------: | ------: | -------: | -------: |
+| ABBA  |  892/687 | 833/661 | 1265/671 | 1048/731 |
+| BAAB  |  911/715 | 786/680 | 1091/674 | 1121/810 |
+
+Across both orders the first burst averaged 7.92 vs 7.47 s. In the 12,000 measured ticks after 40,800
+warm-up ticks, p99 rose from 0.739 to 0.783 ms. The untimed replay matched ordered hits and pushes,
+block changes, drops and RNG. Recheck the method names and inlining decisions after JVM or mod changes
+
 ### Damage with visibility enabled
 
 We toggled damage in the full pack with Lithium 0.26.6, Polymer 0.18.8, Carpet and C2ME. Each JVM used
@@ -288,8 +319,8 @@ The timed runs omitted the query probe. The separate replay matched hits, pushes
 
 CPU and allocations cover the server thread. Each measured sprint ran 120 waves of 13 TNT
 
-| Run |   TPS | p95 / p99 / max ms | CPU ms/tick | kB/tick |
-| --- | ----: | -----------------: | ----------: | ------: |
+| Run |   TPS |  p95 / p99 / max ms | CPU ms/tick | kB/tick |
+| --- | ----: | ------------------: | ----------: | ------: |
 | A1  | 1,796 | 1.29 / 2.66 / 59.16 |        0.37 |   128.1 |
 | B1  | 1,760 | 1.33 / 4.79 / 73.89 |        0.31 |   126.9 |
 | B2  | 2,144 | 1.21 / 3.63 / 20.65 |        0.31 |   128.4 |
@@ -327,8 +358,8 @@ The separate replay matched hits, pushes, blocks, drops and RNG. CPU and allocat
 | B2  | On   |   16.54 |     1,484 |         1,047 |       776 |
 | A2  | Off  |   13.06 |     1,489 |         1,125 |       725 |
 
-| Run |   TPS | p95 / p99 / max ms | CPU ms/tick | kB/tick |
-| --- | ----: | ------------------: | ----------: | ------: |
+| Run |   TPS |   p95 / p99 / max ms | CPU ms/tick | kB/tick |
+| --- | ----: | -------------------: | ----------: | ------: |
 | A1  |   975 | 3.11 / 15.47 / 38.44 |       0.326 |   121.2 |
 | B1  | 1,976 |  1.58 / 3.07 / 17.97 |       0.371 |   129.2 |
 | B2  |   870 | 2.36 / 17.04 / 89.18 |       0.352 |   127.0 |
@@ -373,12 +404,12 @@ The replay matched block state, drops, RNG, hits and pushes. The timed runs omit
 | B2  | On     |   12.78 |        1,828 |     1,518 |           969 |       718 |
 | A2  | Off    |   15.39 |        1,641 |     1,459 |         1,000 |       767 |
 
-| Run |   TPS | p95 / p99 / max ms | CPU ms/tick | kB/tick |
-| --- | ----: | ------------------: | ----------: | ------: |
-| A1  | 1,951 |   1.43 / 3.01 / 31.94 |     0.358 |   128.8 |
-| B1  | 1,174 |  2.27 / 10.45 / 39.11 |     0.286 |   121.1 |
-| B2  | 2,524 |   1.05 / 2.54 / 20.59 |     0.254 |   120.8 |
-| A2  | 1,240 |   2.09 / 9.49 / 25.31 |     0.430 |   132.8 |
+| Run |   TPS |   p95 / p99 / max ms | CPU ms/tick | kB/tick |
+| --- | ----: | -------------------: | ----------: | ------: |
+| A1  | 1,951 |  1.43 / 3.01 / 31.94 |       0.358 |   128.8 |
+| B1  | 1,174 | 2.27 / 10.45 / 39.11 |       0.286 |   121.1 |
+| B2  | 2,524 |  1.05 / 2.54 / 20.59 |       0.254 |   120.8 |
+| A2  | 1,240 |  2.09 / 9.49 / 25.31 |       0.430 |   132.8 |
 
 Each 120-wave sprint used less server CPU and allocated fewer bytes per tick with the patch.
 The 13 charges never reach the stack threshold. The copied box alone cannot explain this difference.
@@ -386,7 +417,7 @@ Both B maxima fell at the wave setup offset. Wave p99 rose in A/B and fell in B/
 
 Repeat server CPU fell by 31.25 ms in both pairs, two Windows timer steps. First-burst CPU rose by
 62.5 and 187.5 ms. Repeat elapsed time fell by 707 ms in A/B and rose by 59 ms in B/A. The client
-shared the machine. Keep the patch opt-in until we can separate first-burst CPU from chunk work
+shared the machine. We kept the patch opt-in for the next test to isolate first-burst CPU from chunk work
 
 ### Cold bursts and stack bounds
 
@@ -453,7 +484,7 @@ counted explosions without recording target order
 | A2  |            0.267 |   130.8 |  1.29 / 2.68 |
 
 The split loop saved 25 and 49 MB on repeat. Server CPU fell in A/B and rose in B/A on both bursts.
-Keep the split loop and leave `mixin.tnt.stacks` opt-in
+We kept the split loop. These runs predate velocity sharing in `mixin.tnt.stacks`
 
 ## Block rays and chunk reads
 
@@ -514,8 +545,8 @@ We checked what skipping reads at or below that threshold could save when Lithiu
 | First stronger read in the chunk | Chunks |
 | -------------------------------- | -----: |
 | First request                    |     58 |
-| Later ray in the same explosion   |     20 |
-| Later explosion                   |     19 |
+| Later ray in the same explosion  |     20 |
+| Later explosion                  |     19 |
 | None observed                    |      2 |
 
 Keep the loading call. The last two reads together cost 15.3 ms, about 0.2% of the burst. A hit in Lithium's
@@ -570,12 +601,12 @@ We compared the combined visibility and damage patch (A) with the split patches 
 Each [TNT scenario](../benchmarks/README.md#tnt-explosions) ran 120 waves after warm-up, then two
 10,000 TNT bursts with drops off. All runs had 1,440 pushes, 1,560 wave explosions and 120 drop checks
 
-| Run  | Wave TPS | p99 ms | Explosion median ms | First burst ms | Repeat ms |
-| ---- | -------: | -----: | ------------------: | -------------: | --------: |
-| A1   |  2479.41 |   1.84 |                1.31 |        7971.74 |   1412.18 |
-| B1   |  2372.08 |   2.16 |                1.37 |        7717.40 |   1303.19 |
-| B2   |  2313.21 |   2.00 |                1.35 |        7521.55 |    875.16 |
-| A2   |  2671.26 |   1.60 |                1.17 |        7883.20 |   1161.73 |
+| Run | Wave TPS | p99 ms | Explosion median ms | First burst ms | Repeat ms |
+| --- | -------: | -----: | ------------------: | -------------: | --------: |
+| A1  |  2479.41 |   1.84 |                1.31 |        7971.74 |   1412.18 |
+| B1  |  2372.08 |   2.16 |                1.37 |        7717.40 |   1303.19 |
+| B2  |  2313.21 |   2.00 |                1.35 |        7521.55 |    875.16 |
+| A2  |  2671.26 |   1.60 |                1.17 |        7883.20 |   1161.73 |
 
 B lost throughput on small waves and won both large repeats. A separate diagnostic repeat spent
 674 ms processing entities and 177 ms on block rays. All eight timed bursts hit the command limit in
@@ -622,12 +653,12 @@ shortcuts. We used Minecraft 26.3, Loader 0.20.1, JDK 25, three logical CPUs and
 The 7,200 warm-up ticks stacked 900 TNT. The measured 2,400 added another 300 in every run.
 The sampled fuse stayed at 80. CPU and allocation cover the server thread
 
-| Run  |     TPS | p99 / max ms | CPU ms/tick | kB/tick |
-| ---- | ------: | -----------: | ----------: | ------: |
-| A1   |  998.86 | 2.52 / 34.24 |       0.859 |   1,241 |
-| B1   | 1229.69 |  1.65 / 6.28 |       0.736 |   1,008 |
-| B2   | 1213.76 | 2.14 / 14.49 |       0.742 |     973 |
-| A2   | 1176.09 |  1.64 / 6.15 |       0.794 |   1,224 |
+| Run |     TPS | p99 / max ms | CPU ms/tick | kB/tick |
+| --- | ------: | -----------: | ----------: | ------: |
+| A1  |  998.86 | 2.52 / 34.24 |       0.859 |   1,241 |
+| B1  | 1229.69 |  1.65 / 6.28 |       0.736 |   1,008 |
+| B2  | 1213.76 | 2.14 / 14.49 |       0.742 |     973 |
+| A2  | 1176.09 |  1.64 / 6.15 |       0.794 |   1,224 |
 
 Takt allocated about a fifth less per tick. Uncapped throughput rose 23.1% and 3.2%. Both p99 and max
 rose in the reverse pair. The assembly still produced one TNT every eight ticks. These are whole-mod results
@@ -640,12 +671,12 @@ A omitted Takt. B included both opt-in patches
 
 Times are ms. Rays include chunk reads up to the start of entity processing. Blocks include drops
 
-| Run  | Whole tick |    Rays | Entities | Blocks |
-| ---- | ---------: | ------: | -------: | -----: |
-| A1   |  10,418.91 | 9592.35 |   681.95 |   7.10 |
-| B1   |   8,547.53 | 8167.34 |   243.95 |  10.31 |
-| B2   |  10,486.55 | 9938.75 |   330.81 |   8.61 |
-| A2   |   9,478.66 | 8749.47 |   598.29 |   4.40 |
+| Run | Whole tick |    Rays | Entities | Blocks |
+| --- | ---------: | ------: | -------: | -----: |
+| A1  |  10,418.91 | 9592.35 |   681.95 |   7.10 |
+| B1  |   8,547.53 | 8167.34 |   243.95 |  10.31 |
+| B2  |  10,486.55 | 9938.75 |   330.81 |   8.61 |
+| A2  |   9,478.66 | 8749.47 |   598.29 |   4.40 |
 
 Visibility calls fell from 379,493 to 1,767. The total tick went in opposite directions. A local probe
 compilation overlapped part of B2. Separate matching traces recorded 224,474 reads across 71 chunks each.

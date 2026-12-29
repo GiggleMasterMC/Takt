@@ -117,6 +117,7 @@ python -m tools replay all --output behavior
 python -m tools report behavior
 python -m tools replay pistons --matrix --feature mixin.pistonmovement
 python -m tools replay tnt --matrix --feature mixin.tnt
+python -m tools replay tnt-carpet --pack --feature mixin.tnt.rays
 python -m tools replay cold-access --with c2me
 ```
 
@@ -138,6 +139,10 @@ the runner adds it for that case and skips the two matrix entries without VMP
   The CSV includes status, tickets, elapsed time, CPU time and server thread waits. Waits include nested work
 - `tnt` runs the [TNT parity check](#tnt-explosions) without the timed waves. Compare A and B within each
   mod combination. With Lithium the block and drop hashes and the next RNG draw can differ from a run without it
+- `tnt-carpet` calls `ServerLevel.explode` with `optimizedTNT` and a player 96 or 16 blocks away.
+  Check six Carpet calls, ordered positions, the next RNG draw per blast and the three nearby packet counts.
+  The second pair sets `tntRandomRange` to 0.5 and enables `mergeTNT`. The last pair disables block damage.
+  The replay exercises the explosion path only. It never ticks or merges primed entities
 
 The report reads the recorded results again. A missing trace or changed observation fails the comparison.
 Keep CSV diagnostics separate from the deterministic results in `taktbench-replay.json`

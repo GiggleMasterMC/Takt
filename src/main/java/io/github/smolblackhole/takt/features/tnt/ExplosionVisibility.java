@@ -54,6 +54,11 @@ public final class ExplosionVisibility {
     }
 
     public static boolean isFullyVisible(ServerLevel level, Vec3 center, AABB box) {
+        // The horizontal sampling offset is measured in blocks. On narrow boxes the last
+        // sample can start in a cell beyond maxX or maxZ
+        if (box.maxX - box.minX < 0.5 || box.maxZ - box.minZ < 0.5) {
+            return false;
+        }
         // Limit the live scan to a TNT-sized blast, including the sample endpoints
         int minX = Mth.floor(Math.min(center.x, box.minX) - MARGIN);
         int minY = Mth.floor(Math.min(center.y, box.minY) - MARGIN);

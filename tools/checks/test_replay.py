@@ -70,6 +70,24 @@ class ReplayTests(unittest.TestCase):
         with self.assertRaisesRegex(FileNotFoundError, "piece boxes"):
             self.jobs("all", self.base)
 
+    def test_carpet_rays_require_carpet_but_not_lithium(self) -> None:
+        self.assertEqual(len(self.jobs("tnt-carpet", self.base)), 1)
+        with self.assertRaisesRegex(ValueError, "Carpet"):
+            self.jobs("tnt-carpet", ModSelection.minimal("fabric-api"))
+
+    def test_carpet_rays_reject_matching_broken_replays(self) -> None:
+        result = {key: value or 0 for key, value in EXPECTED["tnt-carpet"].items()}
+        result.update(blocks=20, packetBlocks=10)
+        for key, value in (
+            ("calls", 3),
+            ("packets", 0),
+            ("packetBlocks", 7),
+            ("fixedFar", 1),
+        ):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                write_json(self.root / "taktbench-replay.json", result | {key: value})
+                replay.compare_replay("tnt-carpet", self.root, self.root)
+
     def test_report_rechecks_both_sides_and_diagnostics(self) -> None:
         write_json(self.root / "replays.json", {"jobs": {"minimal/save-phase": {}}})
         path = self.root / "minimal/save-phase"

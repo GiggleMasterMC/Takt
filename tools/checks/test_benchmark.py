@@ -506,6 +506,18 @@ class BenchmarkTests(unittest.TestCase):
         runner.write_json(path, {**metrics, "endEpochMillis": end - 1})
         self.assertIn("Discontinuous sprint boundary", self.report(1))
 
+    def test_bursts_preserve_the_continuous_wave_trace(self) -> None:
+        self.args = replace(self.args, scenario="tnt-bursts", continuous=True)
+        self.before, self.after = waves(2040), waves(2640)
+        self.blasts = [26_520] + [0, 10_000] * 4
+        runner.run(self.args)
+        trace = self.last / "taktbench-waves.csv"
+        self.assertEqual(len(trace.read_text().splitlines()), 12_001)
+        for label in ("first", "repeat", "repeat2", "repeat3"):
+            burst = self.last / f"taktbench-{label}-burst.csv"
+            self.assertEqual(len(burst.read_text().splitlines()), 2)
+        self.assertIn("waves=600 waves", self.report(0))
+
     def test_continuous_sprint_rejects_missing_pushes_before_measurement(self) -> None:
         self.args = replace(self.args, scenario="tnt-waves", continuous=True)
         self.before = waves(2040)

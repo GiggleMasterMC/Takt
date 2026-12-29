@@ -29,7 +29,7 @@ abstract class WaveVisibilityMixin {
                             value = "INVOKE",
                             target =
                                     "Lnet/minecraft/world/level/ServerExplosion;getSeenPercent(Lnet/minecraft/world/phys/Vec3;Lnet/minecraft/world/entity/Entity;)F"))
-    private Entity countTarget(Entity target) {
+    private Entity takt$mirrorTarget(Entity target) {
         if (target.getClass() == PrimedTnt.class) WaveStats.target();
         return target;
     }

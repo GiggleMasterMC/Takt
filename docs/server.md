@@ -27,7 +27,7 @@ feature and appear in the server log
 ## TNT settings
 
 Run `/takt status mixin.tnt` to see the seven switches and why each one is active or inactive.
-The default is `[4/7]`. Rays, visibility, team checks and drops are on. Damage, stacks and targets are opt-in
+The default is `[5/7]`. Rays, visibility, team checks, stacks and drops are on. Damage and targets are opt-in
 
 Set `mixin.tnt=false` to disable the whole group, including Lithium's TNT adapter. A child set to `true`
 cannot override a disabled group. To disable only the block rays, leave the group on and set

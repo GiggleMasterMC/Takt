@@ -19,9 +19,11 @@ def test_config(server: Server, session: Session) -> None:
     assert initial.count(b"# mixin.spawning=") == 1
     assert b"# integration.carpet=true" in initial
     console.send("takt status mixin.tnt")
-    console.wait_for("[4/7] mixin.tnt=on (default)")
+    console.wait_for("[5/7] mixin.tnt=on (default)")
     console.wait_for("mixin.tnt.damage=off (default)")
     console.wait_for("mixin.tnt.rays=on (default)")
+    console.wait_for("mixin.tnt.stacks=on (default)")
+    console.wait_for("mixin.tnt.targets=off (default)")
     console.wait_for("mixin.tnt.visibility=on (default)")
     log = console.read_log()
     assert "Disabling mixin.autosave because its value 'flase' is invalid" in log
@@ -48,11 +50,12 @@ def test_config(server: Server, session: Session) -> None:
     assert path.read_bytes() == updated
     console.send("takt status rule.netherfarm")
     console.wait_for("rule.netherfarm=off (default)")
-    updated += b"mixin.tnt.rays=false\nrule.netherfarm=true\n"
+    updated += b"mixin.tnt.rays=false\nmixin.tnt.stacks=false\nrule.netherfarm=true\n"
     path.write_bytes(updated)
     console.send("takt config check")
     console.wait_for("[3/7] mixin.tnt")
     console.wait_for("mixin.tnt.rays on -> off (config)")
+    console.wait_for("mixin.tnt.stacks on -> off (config)")
     console.wait_for("rule.netherfarm off -> off (missing takt/farms directory)")
     farm = path.parent / "takt/farms/gold.properties"
     farm.parent.mkdir(parents=True)
@@ -72,6 +75,7 @@ def test_config(server: Server, session: Session) -> None:
     console.wait_for("mixin.autosave=on (config)")
     console.wait_for("[3/7] mixin.tnt=on (default)")
     console.wait_for("mixin.tnt.rays=off (config)")
+    console.wait_for("mixin.tnt.stacks=off (config)")
     console.wait_for("mixin.tnt.visibility=on (default)")
     console.wait_for("Takt autosaves:")
     console.send("takt config check")

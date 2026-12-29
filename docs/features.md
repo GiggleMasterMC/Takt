@@ -14,7 +14,7 @@ Gradle reads package and mixin annotations. Run `./gradlew updateFeatureDocs` af
 
 - `integration.lithium` (On by default)
   Use section counts, skip TNT air rays, stream axis collisions and check moving pistons against the live border
-  Adapts `mixin.blockcontacts`, `mixin.pistonmovement`, `mixin.tnt.rays`
+  Adapts `mixin.blockcontacts`, `mixin.pistonmovement`, `mixin.tnt.rays`, `mixin.tnt.stacks`
   Requires `lithium`
 
 - `integration.spark` (On by default)
@@ -66,13 +66,13 @@ Gradle reads package and mixin annotations. Run `./gradlew updateFeatureDocs` af
     Skip damage calls between primed TNT with the standard calculator. Keep knockback
 
   - `mixin.tnt.drops` (On by default)
-    Skip merge attempts against full explosion drop stacks
+    Process shuffled blocks against live state and skip full stacks when merging drops
 
   - `mixin.tnt.rays` (On by default)
-    Trace TNT through verified air with precomputed steps and preserve vanilla block order
+    Trace TNT rays in block order and delegate counted or terrain rays to Lithium when active
 
-  - `mixin.tnt.stacks` (Off by default)
-    Skip per-charge box checks on full hits and misses in dense TNT stacks
+  - `mixin.tnt.stacks` (On by default)
+    Share equal velocities in dense TNT stacks and narrow long falls over clear floors
 
   - `mixin.tnt.targets` (Off by default)
     Reserve space for TNT explosion targets in dense sections
@@ -81,7 +81,7 @@ Gradle reads package and mixin annotations. Run `./gradlew updateFeatureDocs` af
     Skip the target team lookup between primed TNT when the source has no team
 
   - `mixin.tnt.visibility` (On by default)
-    Skip visibility rays between primed TNT when the entire path is air
+    Process TNT hits in order and skip sight rays across verified air between charges
 
 - `mixin.watercurrent` (Off by default)
   Read straight water currents for dropped items from one loaded section

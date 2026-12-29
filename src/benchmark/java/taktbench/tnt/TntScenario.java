@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.IdentityHashMap;
 import java.util.Map;
@@ -34,6 +35,7 @@ public final class TntScenario implements Scenario {
     private final ByteBuffer hits = ByteBuffer.allocate(CHARGES * TARGETS * HIT_BYTES);
     private final ByteBuffer pushes = ByteBuffer.allocate(CHARGES * TARGETS * PUSH_BYTES);
     private final Map<Entity, Integer> ids = new IdentityHashMap<>();
+    private final ArrayList<Entity> pushed = new ArrayList<>();
     private int explosion;
     private int source;
     private Entity pending;
@@ -94,7 +96,9 @@ public final class TntScenario implements Scenario {
         level.getRandom().setSeed(187234L + explosion);
         active = this;
         try {
-            new ServerExplosion(
+            pushed.clear();
+            var blast =
+                    new ServerExplosion(
                             level,
                             charge,
                             null,
@@ -102,11 +106,27 @@ public final class TntScenario implements Scenario {
                             origin,
                             4.0F,
                             false,
-                            Explosion.BlockInteraction.DESTROY)
-                    .explode();
+                            Explosion.BlockInteraction.DESTROY);
+            blast.explode();
+            checkCarpetOutcome(blast);
             rng = 31 * rng + level.getRandom().nextLong();
         } finally {
             active = null;
+        }
+    }
+
+    private void checkCarpetOutcome(ServerExplosion blast) {
+        try {
+            var field = ServerExplosion.class.getDeclaredField("affectedEntities");
+            field.setAccessible(true);
+            if (!pushed.equals(field.get(blast))) {
+                throw new IllegalStateException(
+                        "Carpet explosion outcome lost or reordered targets");
+            }
+        } catch (NoSuchFieldException absent) {
+            // The field only exists with Carpet's explosion outcome mixin
+        } catch (IllegalAccessException failure) {
+            throw new IllegalStateException(failure);
         }
     }
 
@@ -137,6 +157,7 @@ public final class TntScenario implements Scenario {
     }
 
     public void push(Entity entity, Vec3 impulse) {
+        pushed.add(entity);
         pushes.putInt(explosion).putInt(source).putInt(ids.get(entity)).putInt(0);
         motion(pushes, impulse, entity.getDeltaMovement());
         if (entity instanceof PrimedTnt) return;

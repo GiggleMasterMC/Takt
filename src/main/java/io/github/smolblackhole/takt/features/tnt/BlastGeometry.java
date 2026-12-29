@@ -2,13 +2,13 @@ package io.github.smolblackhole.takt.features.tnt;
 
 import io.github.smolblackhole.takt.features.tnt.mixins.ExplosionSourceAccessor;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.entity.item.PrimedTnt;
-import net.minecraft.world.level.EntityBasedExplosionDamageCalculator;
 import net.minecraft.world.level.ExplosionDamageCalculator;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.ServerExplosion;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import org.jetbrains.annotations.Nullable;
 
@@ -35,8 +35,35 @@ public final class BlastGeometry {
         return (y & 15) << 8 | (z & 15) << 4 | (x & 15);
     }
 
+    static BlockPos position(BlockPos origin, int cell) {
+        return origin.offset(
+                displacement(origin.getX(), cell),
+                displacement(origin.getY(), cell >>> 8),
+                displacement(origin.getZ(), cell >>> 4));
+    }
+
+    // The signed four-bit delta is unique within REACH, including negative section edges
+    private static int displacement(int origin, int coordinate) {
+        return ((coordinate - origin + 8) & 15) - 8;
+    }
+
     public boolean stopsRay(int cell) {
         return shields != null && (shields[cell >>> 6] & (1L << cell)) != 0;
+    }
+
+    public static boolean isLoaded(ServerExplosion blast) {
+        var level = blast.level();
+        var origin = BlockPos.containing(blast.center());
+        var min = origin.offset(-REACH, -REACH, -REACH);
+        var max = origin.offset(REACH, REACH, REACH);
+        if (!level.isInWorldBounds(min) || !level.isInWorldBounds(max)) return false;
+        var chunks = level.getChunkSource();
+        for (int x = min.getX() >> 4; x <= max.getX() >> 4; x++) {
+            for (int z = min.getZ() >> 4; z <= max.getZ() >> 4; z++) {
+                if (chunks.getChunkNow(x, z) == null) return false;
+            }
+        }
+        return true;
     }
 
     @Nullable
@@ -54,10 +81,8 @@ public final class BlastGeometry {
     private static BlastGeometry find(
             ServerExplosion explosion, ExplosionDamageCalculator calculator, Inspection mode) {
         var source = explosion.getDirectSourceEntity();
-        if (source == null
-                || source.getClass() != PrimedTnt.class
-                || explosion.radius() != 4.0F
-                || calculator.getClass() != EntityBasedExplosionDamageCalculator.class
+        if (explosion.radius() != 4.0F
+                || !ExplosionSource.isEntityBasedTnt(source, calculator)
                 || !(calculator instanceof ExplosionSourceAccessor access)
                 || access.takt$source() != source) {
             return null;
@@ -83,13 +108,37 @@ public final class BlastGeometry {
     // Entity callbacks can edit blocks after the block rays. Read live sections for each target
     public static boolean isAir(
             ServerLevel level, int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
-        return minX >= -Level.MAX_LEVEL_SIZE
-                && minZ >= -Level.MAX_LEVEL_SIZE
-                && maxX < Level.MAX_LEVEL_SIZE
-                && maxZ < Level.MAX_LEVEL_SIZE
-                && !level.isOutsideBuildHeight(minY)
-                && !level.isOutsideBuildHeight(maxY)
-                && inspect(level, minX, minY, minZ, maxX, maxY, maxZ, Inspection.AIR_ONLY) == CLEAR;
+        if (minX < -Level.MAX_LEVEL_SIZE
+                || minZ < -Level.MAX_LEVEL_SIZE
+                || maxX >= Level.MAX_LEVEL_SIZE
+                || maxZ >= Level.MAX_LEVEL_SIZE
+                || level.isOutsideBuildHeight(minY)
+                || level.isOutsideBuildHeight(maxY)) {
+            return false;
+        }
+
+        // Only the low four bits can differ within one section
+        int changed = (minX ^ maxX) | (minY ^ maxY) | (minZ ^ maxZ);
+        if ((changed & ~SectionPos.SECTION_MASK) != 0) {
+            return inspect(level, minX, minY, minZ, maxX, maxY, maxZ, Inspection.AIR_ONLY) == CLEAR;
+        }
+
+        var chunk = level.getChunkSource().getChunkNow(minX >> 4, minZ >> 4);
+        if (chunk == null) {
+            return false;
+        }
+        var section = chunk.getSection(chunk.getSectionIndex(minY));
+        return section.hasOnlyAir()
+                || inspectSection(
+                        Inspection.AIR_ONLY,
+                        null,
+                        section,
+                        SectionPos.sectionRelative(minX),
+                        SectionPos.sectionRelative(minY),
+                        SectionPos.sectionRelative(minZ),
+                        SectionPos.sectionRelative(maxX),
+                        SectionPos.sectionRelative(maxY),
+                        SectionPos.sectionRelative(maxZ));
     }
 
     @Nullable
@@ -114,6 +163,11 @@ public final class BlastGeometry {
                     if (section.hasOnlyAir()) {
                         continue;
                     }
+                    // A palette can include stale entries and blocks outside the blast
+                    if (mode == Inspection.CHECK_SHIELDS
+                            && !section.maybeHas(state -> !state.isAir() && !isShield(state))) {
+                        continue;
+                    }
                     if (mode == Inspection.TRACE_RAYS && shields == null) {
                         shields = new long[WORDS];
                     }
@@ -135,6 +189,10 @@ public final class BlastGeometry {
         return shields == null ? CLEAR : new BlastGeometry(shields);
     }
 
+    private static boolean isShield(BlockState state) {
+        return state.is(Blocks.OBSIDIAN) || state.is(Blocks.BEDROCK);
+    }
+
     private static boolean inspectSection(
             Inspection mode,
             @Nullable long[] shields,
@@ -152,8 +210,7 @@ public final class BlastGeometry {
                     if (state.isAir()) {
                         continue;
                     }
-                    if (mode == Inspection.AIR_ONLY
-                            || !(state.is(Blocks.OBSIDIAN) || state.is(Blocks.BEDROCK))) {
+                    if (mode == Inspection.AIR_ONLY || !isShield(state)) {
                         return false;
                     }
                     if (shields != null) {
