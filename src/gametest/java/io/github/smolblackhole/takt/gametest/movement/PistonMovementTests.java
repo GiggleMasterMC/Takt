@@ -1,6 +1,7 @@
 package io.github.smolblackhole.takt.gametest.movement;
 
 import io.github.smolblackhole.takt.features.pistonmovement.PistonMovement;
+import io.github.smolblackhole.takt.gametest.GameTestPaths;
 import io.github.smolblackhole.takt.gametest.TestRoster;
 import io.github.smolblackhole.takt.gametest.fixtures.PistonFixture;
 import io.github.smolblackhole.takt.gametest.fixtures.TestEntities;
@@ -96,7 +97,10 @@ public final class PistonMovementTests {
             for (var target : targets) {
                 target.setPos(x - 0.005, y - 0.05, pos.getZ() + 0.5);
             }
+            int before = GameTestPaths.trimmedSweeps;
             PistonFixture.advanceHalfBlock(helper, piston);
+            helper.assertValueEqual(
+                    GameTestPaths.trimmedSweeps, before, "Use the full sweep across chunks");
             for (var target : targets) {
                 helper.assertTrue(
                         Math.abs(target.getBoundingBox().minX - (x + 0.01)) < 1e-6,

@@ -27,6 +27,7 @@ public final class GameTestPaths {
     public static int inventorySelections;
     public static int sightChecks;
     public static int pistonResolutions;
+    public static int trimmedSweeps;
     public static PrimedTnt rayOverrideSource;
     public static int rayOverrideCalls;
     public static int rayLoops;
