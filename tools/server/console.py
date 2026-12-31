@@ -4,7 +4,7 @@ import re
 import subprocess
 from pathlib import Path
 from queue import Empty, SimpleQueue
-from time import monotonic
+from time import perf_counter
 
 
 class Console:
@@ -34,7 +34,7 @@ class Console:
         try:
             with open(self.log, "w", encoding="utf-8") as output:
                 for line in self.process.stdout:
-                    received = monotonic()
+                    received = perf_counter()
                     output.write(line)
                     output.flush()
                     self.events.put((received, line.rstrip()))
@@ -55,8 +55,8 @@ class Console:
         self, expression: str, seconds: float = 30, *, since: float = 0
     ) -> re.Match[str]:
         pattern = re.compile(expression)
-        deadline = monotonic() + seconds
-        while (remaining := deadline - monotonic()) > 0:
+        deadline = perf_counter() + seconds
+        while (remaining := deadline - perf_counter()) > 0:
             try:
                 event = self.events.get(timeout=remaining)
             except Empty:
@@ -79,6 +79,6 @@ class Console:
         return self.expect(re.escape(text), seconds).string
 
     def query(self, command: str, pattern: str, seconds: float = 30) -> re.Match[str]:
-        since = monotonic()
+        since = perf_counter()
         self.send(command)
         return self.expect(pattern, seconds, since=since)

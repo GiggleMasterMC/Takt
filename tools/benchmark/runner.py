@@ -7,7 +7,7 @@ import re
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
-from time import monotonic_ns
+from time import perf_counter_ns
 
 import psutil
 
@@ -421,9 +421,9 @@ def measure_worldgen(
     region = args.region
     warmup = region.warmup()
     case.setup(console, warmup)
-    start = monotonic_ns()
+    start = perf_counter_ns()
     warmed = case.generate(console, warmup)
-    warmup_ns = monotonic_ns() - start
+    warmup_ns = perf_counter_ns() - start
     if warmed <= 0:
         raise ValueError("Worldgen warm-up processed no chunks")
     print(f"Warm-up: {warmed} chunks in {warmup_ns / 1e9:.2f} s", flush=True)
@@ -433,9 +433,9 @@ def measure_worldgen(
     start_profiles(args, directory, console)
     with observe(directory / "taktbench-host.json", args.cpus):
         before = process.cpu_times()
-        start = monotonic_ns()
+        start = perf_counter_ns()
         chunks = case.generate(console, region)
-        elapsed = monotonic_ns() - start
+        elapsed = perf_counter_ns() - start
         after = process.cpu_times()
     stop_profiles(args, directory, console)
     cpu = (after.user - before.user) + (after.system - before.system)
@@ -634,9 +634,9 @@ def run_environment(
                     if world_digest(pack) != manifest["stressPackSha256"]:
                         raise ValueError("Scenario datapack changed")
                 print(f"Starting {target.name}", flush=True)
-                start = monotonic_ns()
+                start = perf_counter_ns()
                 console = start_benchmark(args, instance)
-                startup_ns = monotonic_ns() - start
+                startup_ns = perf_counter_ns() - start
                 state = RuntimeState.capture(instance, variant)
                 write_json(target / "runtime.json", state.as_dict())
                 verify_activation(state, variant, inputs, previous, args.feature)
