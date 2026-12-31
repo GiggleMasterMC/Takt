@@ -74,11 +74,16 @@ def test_datapack(name: str) -> None:
             for path in root.rglob("*.mcfunction")
         }
 
-    required = {"loaded", "build", "spawn", "counts"}
+    required = {"loaded", "build", "spawn"}
     if isinstance(case, Prepared):
         required.update(("load_sites", "objectives", "start"))
+        counters = {action.name for action in case.actions}
+        assert len(counters) == len(case.actions)
+        for action in case.actions:
+            assert f"objectives add {action.objective} " in functions["objectives"]
     else:
-        required.add("load")
+        required.update(("load", "counts"))
+        counters = set(re.findall(r"\bcounts\.(\w+)", functions["counts"]))
     for commands in functions.values():
         required.update(
             re.findall(rf"\bfunction {re.escape(case.namespace)}:([\w./-]+)", commands)
@@ -89,6 +94,4 @@ def test_datapack(name: str) -> None:
     for function in required:
         assert functions[function].strip(), function
 
-    assert set(re.findall(r"\bcounts\.(\w+)", functions["counts"])) == {
-        m.name for m in case.metrics if m.source is not Source.PROBE
-    }
+    assert counters == {m.name for m in case.metrics if m.source is not Source.PROBE}

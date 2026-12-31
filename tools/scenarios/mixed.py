@@ -4,7 +4,7 @@
 
 from tools.server import Console
 from tools.benchmark.metrics import Metric, Role, Source
-from tools.benchmark.scenario import Prepared, Snapshot, TickMode
+from tools.benchmark.scenario import Action, Prepared, Snapshot, TickMode
 
 from tools.fixtures.datapack import Datapack, wait_for_sites
 from tools.fixtures.entities import grazing_animals
@@ -24,12 +24,6 @@ PLAYERS = (*WALKERS, FIGHTER, FARMER, BUILDER)
 # The fighter and farmer share a platform
 SITES = (*(walker.x for walker in WALKERS), FIGHTER.x, BUILDER.x)
 PREPARE_RADIUS = 80
-STATS: dict[tuple[str, str], str] = {
-    **{(walker.name, "tb_waypoints"): "waypoints" for walker in WALKERS},
-    (FIGHTER.name, "tb_kills"): "husks_killed",
-    (FARMER.name, "tb_harvests"): "wheat_harvested",
-    (BUILDER.name, "tb_places"): "blocks_placed",
-}
 
 
 class Mixed(Prepared):
@@ -37,11 +31,15 @@ class Mixed(Prepared):
     mode = TickMode.FLEXIBLE
     requires = ("carpet",)
     namespace = "takt_bench"
-    storage = "workload"
     pack_description = "Takt Carpet benchmark"
+    actions = (
+        *(Action(f"{w.name}_waypoints", w.name, "tb_waypoints") for w in WALKERS),
+        Action(f"{FIGHTER.name}_husks_killed", FIGHTER.name, "tb_kills"),
+        Action(f"{FARMER.name}_wheat_harvested", FARMER.name, "tb_harvests"),
+        Action(f"{BUILDER.name}_blocks_placed", BUILDER.name, "tb_places"),
+    )
     metrics = tuple(
-        Metric(f"{name}_{label}", "actions", Role.WORK, Source.DELTA)
-        for (name, _), label in STATS.items()
+        Metric(action.name, "actions", Role.WORK, Source.DELTA) for action in actions
     )
 
     def build(self, pack: Datapack) -> None:
@@ -134,17 +132,6 @@ def build_sites(pack: Datapack) -> None:
             f"player {BUILDER.name} use interval 10",
             "function takt_bench:mobs",
             "function takt_bench:cycle",
-        ],
-    )
-    function(
-        "counts",
-        [
-            "data modify storage takt_bench:workload counts set value {}",
-            *[
-                f"execute store result storage takt_bench:workload counts.{name}_{key} int 1 "
-                f"run scoreboard players get {name} {objective}"
-                for (name, objective), key in STATS.items()
-            ],
         ],
     )
     function(

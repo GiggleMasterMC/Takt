@@ -10,9 +10,9 @@ Split game event dispatch and mod hooks only if the spike repeats with extra ser
 
 ## Benchmarks
 
-- [ ] Read mixed workload counters at the first and last tick boundaries. In three
-      [inventory runs](docs/experiments/server-workloads.md#inventory-checks-after-a-hit) the console
-      counted an extra harvest and placement just outside the sprint
+- [ ] Stabilize the [mixed combat fixture](docs/experiments/server-workloads.md#combat-timing).
+      The stock pack recorded 58, 57, 57 and 57 husk kills in 2,400 ticks. Check buffs and target
+      replacement before comparing timings
 - [ ] Repeat combat timing on an idle host. GC pauses overlapped the two slowest hits in the last
       BAAB run. Check the other six hits above 6 ms for time outside inventory checks
 

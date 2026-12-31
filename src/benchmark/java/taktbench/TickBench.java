@@ -13,12 +13,14 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.Map;
 import net.fabricmc.api.DedicatedServerModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.util.Util;
+import net.minecraft.world.scores.ScoreHolder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -28,6 +30,8 @@ public final class TickBench implements DedicatedServerModInitializer {
     private static final Logger LOGGER = LoggerFactory.getLogger(TickBench.class);
     private static final int MAX_TICKS = 100_000;
     private static final int JIT_INTERVAL = 600;
+    private static final Action[] ACTIONS =
+            new Gson().fromJson(System.getProperty("taktbench.actions", "[]"), Action[].class);
     private static final CompilationMXBean COMPILER = ManagementFactory.getCompilationMXBean();
     private static final ThreadMXBean THREADS =
             ManagementFactory.getPlatformMXBean(ThreadMXBean.class);
@@ -95,6 +99,7 @@ public final class TickBench implements DedicatedServerModInitializer {
             for (var probe : run.probes) {
                 probe.start(run.durations.length);
             }
+            run.before = actions(server);
             run.lastCompilation = compilationMillis();
             run.start = Counters.read();
             run.firstTick = server.getTickCount() + 1;
@@ -123,6 +128,7 @@ public final class TickBench implements DedicatedServerModInitializer {
         }
         if (run.count == run.durations.length) {
             Counters end = Counters.read();
+            var after = actions(server);
             Run finished = run;
             run = null;
             for (var probe : finished.probes) {
@@ -134,6 +140,11 @@ public final class TickBench implements DedicatedServerModInitializer {
                     probe.write(totals);
                 }
                 finished.write(end);
+                if (ACTIONS.length > 0) {
+                    var counts = Map.of("before", finished.before, "after", after);
+                    Files.writeString(
+                            Path.of("taktbench-actions.json"), new Gson().toJson(counts) + "\n");
+                }
                 LOGGER.info(
                         "TAKT_BENCH_DONE ticks={} explosions={}",
                         finished.count,
@@ -142,6 +153,23 @@ public final class TickBench implements DedicatedServerModInitializer {
                 LOGGER.error("TAKT_BENCH_FAILED writing results", failure);
             }
         }
+    }
+
+    private record Action(String name, String player, String objective) {}
+
+    private static Map<String, Integer> actions(MinecraftServer server) {
+        if (ACTIONS.length == 0) return Map.of();
+        var board = server.getScoreboard();
+        var counts = new HashMap<String, Integer>();
+        for (var action : ACTIONS) {
+            var objective = board.getObjective(action.objective);
+            if (objective == null) {
+                throw new IllegalStateException("Missing scoreboard objective " + action.objective);
+            }
+            var score = board.getPlayerScoreInfo(ScoreHolder.forNameOnly(action.player), objective);
+            counts.put(action.name, score == null ? 0 : score.value());
+        }
+        return counts;
     }
 
     private static long compilationMillis() {
@@ -166,6 +194,7 @@ public final class TickBench implements DedicatedServerModInitializer {
                         .map(GeneratedProbes::sample)
                         .toArray(SampleProbe[]::new);
         private Counters start;
+        private Map<String, Integer> before;
         private int firstTick;
         private int count;
 

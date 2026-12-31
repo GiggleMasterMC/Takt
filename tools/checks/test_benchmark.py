@@ -229,6 +229,16 @@ class BenchmarkTests(unittest.TestCase):
 
         def write_window(ticks: int, warmup: int) -> None:
             write_probe(directory, ticks, warmup)
+            if args.workload == "mixed":
+                # The bots also act between warm-up and measurement
+                start = 0 if ticks == warmup else 721
+                runner.write_json(
+                    directory / "taktbench-actions.json",
+                    {
+                        "before": {m.name: start for m in Mixed.metrics},
+                        "after": {m.name: start + ticks // 10 for m in Mixed.metrics},
+                    },
+                )
             if "tnt-waves" in args.probes:
                 (directory / "taktbench-waves.csv").write_text(
                     "index,spawned,blasts\n"
@@ -627,15 +637,21 @@ class BenchmarkTests(unittest.TestCase):
     def test_mixed_actions_and_missing_probe(self) -> None:
         self.args = replace(self.args, scenario="mixed")
         self.blasts = [0, 0]
-        start = {metric.name: 0 for metric in Mixed.metrics}
-        end = dict.fromkeys(start, 1)
         with (
             patch.object(Mixed, "start"),
-            patch.object(runner, "read_counts", side_effect=[start, end] * 5),
+            patch.object(
+                runner, "read_counts", side_effect=AssertionError("Late console read")
+            ),
             patch.object(runner, "sleep"),
         ):
             runner.run(self.args)
             self.report(0)
+        for name in self.started:
+            data = benchmark_report.read_json(
+                self.results / name / "taktbench-workload.json"
+            )
+            for key, value in (("before", 721), ("after", 961), ("delta", 240)):
+                self.assertEqual(data[key], {m.name: value for m in Mixed.metrics})
         with self.assertRaisesRegex(ValueError, "probe"):
             runner.run(replace(self.args, probe=None))
 

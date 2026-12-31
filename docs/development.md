@@ -147,6 +147,9 @@ fixtures, `Generation` for chunk completion or `PacedScan` for fixed-order scans
 `with_load(value)` for [explicit load selection](benchmarks/README.md#compare-builds-under-load) independent
 of the A/B switch
 
+For a `Prepared` fixture, list each player's scoreboard objective in `actions`, as in [mixed](../tools/scenarios/mixed.py).
+The probe reads the scores just before the first tick and after the last tick of each window
+
 Implement `SampleProbe` in `src/benchmark/java/taktbench` with `@Probe("lane-count")`. Tag its mixins in
 `taktbench.mixin` with `@ProbeMixin("lane-count")`. Run `./gradlew benchmarkProbeJar` and set
 `probes = ("lane-count",)` in Python

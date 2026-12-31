@@ -1,6 +1,7 @@
 """Run one pair of variants in one selected mod environment"""
 
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
+import json
 from pathlib import Path
 import re
 import shutil
@@ -145,6 +146,11 @@ def benchmark_config(args: Launch) -> ServerConfig:
     probes = args.probes if isinstance(args, Benchmark) else ()
     if probes:
         options.append(f"-Dtaktbench.probes={','.join(probes)}")
+    if isinstance(args, Benchmark) and issubclass(args.definition, Prepared):
+        actions = [asdict(action) for action in args.definition.actions]
+        options.append(
+            "-Dtaktbench.actions=" + json.dumps(actions, separators=(",", ":"))
+        )
     if "movement-queue" in probes:
         options.append("--add-opens=java.base/java.util=ALL-UNNAMED")
     return ServerConfig(
@@ -335,7 +341,13 @@ def execute_workload(args: Benchmark, directory: Path, console: Console) -> None
         validate_counts(case.metrics, initial)
         case.validate(Snapshot(0, initial))
     warm_ticks, measured = tick_windows(args.continuous)
+
+    def measure() -> int:
+        with observe(directory / "taktbench-host.json", args.cpus):
+            return probe_ticks(console, measured, args.sprint)
+
     blasts = None
+    actions = None
     if args.continuous:
         start_profiles(args, directory, console)
         with observe(directory / "taktbench-host.json", args.cpus):
@@ -348,19 +360,28 @@ def execute_workload(args: Benchmark, directory: Path, console: Console) -> None
     else:
         with observe(directory / "taktbench-warmup-host.json", args.cpus):
             warm_blasts = probe_ticks(console, warm_ticks, args.sprint)
-        for suffix in ("ticks.csv", "metrics.json", "waves.csv"):
+        for suffix in ("ticks.csv", "metrics.json", "waves.csv", "actions.json"):
             sample = directory / f"taktbench-{suffix}"
             if sample.is_file():
                 sample.rename(directory / f"taktbench-warmup-{suffix}")
         start_profiles(args, directory, console)
-        before = read_counts(console, case.namespace, case.storage)
+        if isinstance(case, Prepared):
+            # Bots keep acting between samples. Both scores must come from the measured window.
+            blasts = measure()
+            actions = results.read_json(directory / "taktbench-actions.json")
+            before = results.action_counts(actions.get("before"), "before")
+        else:
+            before = read_counts(console, case.namespace, case.storage)
     warmup = Snapshot(warm_ticks, before, warm_blasts, warm_ticks)
     validate_counts(case.metrics, before, initial)
     case.validate(warmup)
     if blasts is None:
-        with observe(directory / "taktbench-host.json", args.cpus):
-            blasts = probe_ticks(console, measured, args.sprint)
-    after = read_counts(console, case.namespace, case.storage)
+        blasts = measure()
+    after = (
+        results.action_counts(actions.get("after"), "after")
+        if actions is not None
+        else read_counts(console, case.namespace, case.storage)
+    )
     measurement = Snapshot(warm_ticks + measured, after, blasts, measured)
     validate_counts(case.metrics, after, before)
     case.validate(measurement)

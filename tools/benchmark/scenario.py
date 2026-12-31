@@ -129,8 +129,17 @@ class Scenario(Definition):
         raise NotImplementedError("Burst labels require a measurement hook")
 
 
+@dataclass(frozen=True, slots=True)
+class Action:
+    name: str
+    player: str
+    objective: str
+
+
 class Prepared(Scenario):
     """Build the sites once, in the fixture, before copying it into each run"""
+
+    actions: ClassVar[tuple[Action, ...]]
 
     @abstractmethod
     def prepare(self, console: Console) -> None:
