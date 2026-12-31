@@ -21,6 +21,7 @@ final class TemplateInputs implements AutoCloseable {
     record Missing(Identifier id, long offset, int length) {}
 
     final Map<String, @Nullable Missing> entries = new LinkedHashMap<>();
+    boolean missingLayout;
     final Map<String, byte[]> early = new ConcurrentHashMap<>();
     private int earlyBytes;
     private SeekableByteChannel channel;
@@ -48,7 +49,7 @@ final class TemplateInputs implements AutoCloseable {
     }
 
     boolean allReused() {
-        return channel == null;
+        return channel == null && !missingLayout;
     }
 
     void publishEarly(String key, byte[] bytes) {

@@ -10,8 +10,8 @@ Split game event dispatch and mod hooks only if the spike repeats with extra ser
 
 ## World generation
 
-- [ ] Retest [compact explorer map templates](docs/experiments/worldgen.md#compact-templates) in one archive on an
-      idle host. Include the first visit to the target, pack overrides and templates with multiple palettes
+- [ ] Recheck [first visits to mansion chunks](docs/experiments/worldgen.md#compact-templates) with fixed
+      generation order on an idle host. Trace the two leaf litter blocks that varied within piece bounds
 - [ ] Verify the [Piglin Camp pool](docs/experiments/worldgen.md#piglin-camp-junction) in an isolated pack.
       Check both camps and the hoglin jockey attachment separately from timing runs
 - [ ] Check VMP and ModernFix spawn fallbacks after a full modpack reload

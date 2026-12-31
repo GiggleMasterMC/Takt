@@ -4,7 +4,12 @@ import com.mojang.datafixers.DSL;
 import com.mojang.datafixers.DataFixer;
 import com.mojang.datafixers.schemas.Schema;
 import com.mojang.serialization.Dynamic;
+import io.github.smolblackhole.takt.features.structurebounds.TemplateSizeLookup;
+import io.github.smolblackhole.takt.features.structurebounds.WorldTemplateChecks;
 import io.github.smolblackhole.takt.features.templateconversion.TemplateConversions.Budget;
+import io.github.smolblackhole.takt.features.templateconversion.mixins.StructureTemplateManagerAccessor;
+import io.github.smolblackhole.takt.gametest.StructureBoundsGameTests;
+import io.github.smolblackhole.takt.gametest.TemplateFiles;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -18,18 +23,24 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.SharedConstants;
+import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.NbtUtils;
+import net.minecraft.nbt.TagParser;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.packs.PackType;
 import net.minecraft.server.packs.resources.MultiPackResourceManager;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
+import net.minecraft.util.RandomSource;
 import net.minecraft.util.datafix.DataFixTypes;
+import net.minecraft.world.level.block.Rotation;
+import net.minecraft.world.level.levelgen.structure.pools.StructurePoolElement;
+import net.minecraft.world.level.levelgen.structure.pools.StructureTemplatePool;
 import net.minecraft.world.level.storage.LevelResource;
 
 public final class TemplateConversionGameTests {
@@ -38,7 +49,104 @@ public final class TemplateConversionGameTests {
             Identifier.withDefaultNamespace("structure/ancient_city/structures/barracks.nbt");
     private static final int OLD = 4325;
     private static final Identifier OTHER =
-            Identifier.withDefaultNamespace("structure/another.nbt");
+            Identifier.fromNamespaceAndPath("takt_gametest", "structure/another.nbt");
+
+    @GameTest
+    public void usesPackLayoutOnlyForPoolQueries(GameTestHelper test) throws Exception {
+        var server = test.getLevel().getServer();
+        var file = cacheFile(server);
+        var id = OTHER.withPath("another");
+        try (var pack = new Pack(server.getResourceManager());
+                var cache = new TemplateConversions(file, server.getFixerUpper(), "layout");
+                var input = server.getResourceManager().open(FILE)) {
+            pack.other = input.readAllBytes();
+            await(cache.reload(pack));
+            var manager = StructureBoundsGameTests.dedicatedManager(test, pack);
+            var source = ((StructureTemplateManagerAccessor) manager).takt$packSource();
+            ((TemplateConversions.Source) source).takt$setConversions(cache);
+            var lookup = (TemplateSizeLookup) manager;
+            var element =
+                    StructurePoolElement.single(id.toString())
+                            .apply(StructureTemplatePool.Projection.RIGID);
+            var reference = StructureBoundsGameTests.dedicatedManager(test, pack);
+            var full = reference.get(id).orElseThrow();
+            var pos = new BlockPos(-27, 44, 13);
+            for (var rotation : Rotation.values()) {
+                var a = RandomSource.create(7182);
+                var b = RandomSource.create(7182);
+                test.assertValueEqual(
+                        element.getSize(manager, rotation),
+                        element.getSize(reference, rotation),
+                        "Size");
+                test.assertValueEqual(
+                        element.getBoundingBox(manager, pos, rotation),
+                        element.getBoundingBox(reference, pos, rotation),
+                        "Bounds");
+                var expected = element.getShuffledJigsawBlocks(reference, pos, rotation, a);
+                test.assertTrue(!expected.isEmpty(), "Fixture has connectors");
+                test.assertValueEqual(
+                        element.getShuffledJigsawBlocks(manager, pos, rotation, b),
+                        expected,
+                        "Connector order");
+                test.assertValueEqual(b.nextLong(), a.nextLong(), "Next draw");
+            }
+            var layout = lookup.takt$layout(id);
+            test.assertTrue(layout != null, "Queries leave the full repository empty");
+            var expected = full.save(new CompoundTag());
+            test.assertTrue(
+                    layout.save(new CompoundTag()).getListOrEmpty("blocks").size()
+                            < expected.getListOrEmpty("blocks").size(),
+                    "Layout excludes regular blocks");
+            test.assertValueEqual(
+                    manager.get(id).orElseThrow().save(new CompoundTag()),
+                    expected,
+                    "Placement loads the full template");
+            test.assertTrue(
+                    lookup.takt$layout(id) == null, "Already loaded templates take precedence");
+            manager.remove(id);
+            test.assertTrue(lookup.takt$layout(id) != null, "Reopen the pack layout");
+            try (var files = new TemplateFiles(server)) {
+                files.write(id, SharedConstants.getCurrentVersion().dataVersion().version());
+                test.assertTrue(
+                        WorldTemplateChecks.duringLoad(() -> lookup.takt$layout(id)) == null,
+                        "A new world override wins on the next piece load");
+                manager.remove(id);
+                test.assertTrue(lookup.takt$layout(id) == null, "World overrides take precedence");
+            }
+            test.assertTrue(lookup.takt$layout(id) != null, "Return to pack after world override");
+            pack.other = encode(NbtUtils.addCurrentDataVersion(new CompoundTag()));
+            manager.onResourceManagerReload(pack);
+            test.assertTrue(
+                    lookup.takt$layout(id) == null, "Changed pack bytes invalidate the layout");
+        } finally {
+            clean(file);
+        }
+        test.succeed();
+    }
+
+    @GameTest
+    public void keepsConnectorsFromEveryPalette(GameTestHelper test) throws Exception {
+        var source =
+                TagParser.parseCompoundFully(
+                        """
+                {size:[3,1,1],palettes:[
+                    [{id:"minecraft:jigsaw"},{id:"minecraft:stone"},{id:"minecraft:air"}],
+                    [{id:"minecraft:stone"},{id:"minecraft:jigsaw"},{id:"minecraft:air"}]],
+                 blocks:[{pos:[1,0,0],state:1,nbt:{name:"test:b"}},
+                         {pos:[2,0,0],state:2},
+                         {pos:[0,0,0],state:0,nbt:{name:"test:a"}}]}
+                """);
+        var layout = decode(TemplateLayout.encode(NbtUtils.addCurrentDataVersion(source)));
+        var blocks = source.getListOrEmpty("blocks");
+        test.assertValueEqual(
+                layout.getListOrEmpty("palettes"),
+                source.getListOrEmpty("palettes"),
+                "All palettes");
+        blocks.remove(1);
+        test.assertValueEqual(
+                layout.getListOrEmpty("blocks"), blocks, "Connector order and metadata");
+        test.succeed();
+    }
 
     @GameTest
     public void restoresConvertedTemplateAndChecksActiveBytes(GameTestHelper test)
@@ -100,7 +208,7 @@ public final class TemplateConversionGameTests {
                 converted = resolve(cache, pack.bytes);
             }
             byte[] damaged = Files.readAllBytes(file);
-            // Flip a byte in the sole stored member, leaving the ZIP directory intact
+            // Flip a byte in the full template, leaving the ZIP directory intact
             int offset = 30 + (damaged[26] & 255) + (damaged[28] & 255);
             damaged[offset] ^= 1;
             Files.write(file, damaged);
@@ -353,6 +461,14 @@ public final class TemplateConversionGameTests {
                                 opens++;
                                 return new ByteArrayInputStream(bytes);
                             });
+        }
+
+        @Override
+        public ByteArrayInputStream open(Identifier id) throws IOException {
+            if (OTHER.equals(id) && other != null) {
+                return new ByteArrayInputStream(other);
+            }
+            throw new IOException("Missing " + id);
         }
 
         @Override

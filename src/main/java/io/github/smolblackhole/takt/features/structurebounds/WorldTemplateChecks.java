@@ -21,6 +21,10 @@ public final class WorldTemplateChecks {
         return ScopedValue.where(CURRENT, new WorldTemplateChecks()).call(load::get);
     }
 
+    public static boolean restoringPieces() {
+        return CURRENT.isBound();
+    }
+
     public static boolean absent(TemplatePathFactory paths, Identifier id, Object generation) {
         if (CURRENT.isBound() && CURRENT.get().directoryMissing(paths, id, generation)) {
             return true;

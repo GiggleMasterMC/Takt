@@ -33,6 +33,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.util.datafix.DataFixTypes;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -88,6 +89,9 @@ public final class TemplateConversions implements AutoCloseable {
     public interface Source {
 
         void takt$setConversions(@Nullable TemplateConversions conversions);
+
+        @Nullable
+        StructureTemplate takt$loadLayout(Identifier id);
     }
 
     @Nullable
@@ -150,7 +154,9 @@ public final class TemplateConversions implements AutoCloseable {
                     collect(inputs, entry.getKey(), entry.getValue());
                 }
             }
-            if (archive != null && inputs.allReused() && archive.size() == inputs.entries.size()) {
+            if (archive != null
+                    && inputs.allReused()
+                    && archive.size() == 2 * inputs.entries.size()) {
                 LOGGER.info(
                         "Reused {} pack template checks in {} ms",
                         inputs.entries.size(),
@@ -188,11 +194,19 @@ public final class TemplateConversions implements AutoCloseable {
         if (inputs.entries.containsKey(key)) {
             return;
         }
-        if (archive != null && read(archive, key) != null) {
-            inputs.entries.put(key, null);
-        } else {
-            inputs.append(file.getParent(), key, id, source);
+        if (archive != null) {
+            var data = read(archive, key);
+            if (data != null) {
+                boolean hasLayout = read(archive, TemplateLayout.key(key)) != null;
+                // Old archives only store the original input's hash for current templates
+                if (hasLayout || data.length > 0) {
+                    inputs.missingLayout |= !hasLayout;
+                    inputs.entries.put(key, null);
+                    return;
+                }
+            }
         }
+        inputs.append(file.getParent(), key, id, source);
     }
 
     private void rebuild(TemplateInputs inputs, long start) {
@@ -245,13 +259,24 @@ public final class TemplateConversions implements AutoCloseable {
             }
             long before = System.nanoTime();
             String key = entry.getKey();
+            String layoutKey = TemplateLayout.key(key);
             var missing = entry.getValue();
             byte[] data;
+            byte[] layout;
             if (missing == null) {
                 var previous = archive;
                 data = previous == null ? null : read(previous, key);
                 if (data == null) {
                     continue;
+                }
+                layout = read(previous, layoutKey);
+                if (layout == null) {
+                    // Reuse the upgraded NBT during migration without running the data fixer again
+                    layout =
+                            TemplateLayout.encode(
+                                    NbtIo.readCompressed(
+                                            new ByteArrayInputStream(data),
+                                            NbtAccounter.unlimitedHeap()));
                 }
                 reused++;
             } else {
@@ -260,7 +285,9 @@ public final class TemplateConversions implements AutoCloseable {
                     throw new IOException("Invalid snapshot for " + missing.id());
                 }
                 try {
-                    data = convert(source, fixer);
+                    var prepared = convert(source, fixer);
+                    data = prepared.data();
+                    layout = prepared.layout();
                 } catch (IOException | RuntimeException failure) {
                     LOGGER.warn(
                             "Leaving pack template {} to the normal loader", missing.id(), failure);
@@ -274,6 +301,7 @@ public final class TemplateConversions implements AutoCloseable {
                 }
             }
             store(out, key, data);
+            store(out, layoutKey, layout);
             if (++checked % 500 == 0) {
                 LOGGER.info(
                         "Checked {}/{} pack templates, converted {}",
@@ -347,19 +375,21 @@ public final class TemplateConversions implements AutoCloseable {
         return null;
     }
 
-    private static byte[] convert(byte[] source, DataFixer fixer) throws IOException {
+    private record Prepared(byte[] data, byte[] layout) {}
+
+    private static Prepared convert(byte[] source, DataFixer fixer) throws IOException {
         var tag =
                 NbtIo.readCompressed(
                         new ByteArrayInputStream(source), NbtAccounter.unlimitedHeap());
         int version = NbtUtils.getDataVersion(tag, 500);
         if (version >= SharedConstants.getCurrentVersion().dataVersion().version()) {
             // Mark current or future inputs as checked, without storing a second copy
-            return new byte[0];
+            return new Prepared(new byte[0], TemplateLayout.encode(tag));
         }
         var upgraded = DataFixTypes.STRUCTURE.updateToCurrentVersion(fixer, tag, version);
         var bytes = new ByteArrayOutputStream();
         NbtIo.writeCompressed(NbtUtils.addCurrentDataVersion(upgraded), bytes);
-        return bytes.toByteArray();
+        return new Prepared(bytes.toByteArray(), TemplateLayout.encode(upgraded));
     }
 
     public InputStream resolve(Identifier file, InputStream original) throws IOException {
@@ -380,6 +410,22 @@ public final class TemplateConversions implements AutoCloseable {
         }
         return new ByteArrayInputStream(
                 converted == null || converted.length == 0 ? source : converted);
+    }
+
+    @Nullable
+    public byte[] layout(Identifier file, ResourceManager resources) throws IOException {
+        var current = archive;
+        if (current == null) {
+            return null;
+        }
+        try (var stream = resources.open(file)) {
+            var bytes = read(current, TemplateLayout.key(hash(stream.readAllBytes())));
+            if (bytes == null || bytes.length == 0) {
+                return null;
+            }
+            history.record(file);
+            return bytes;
+        }
     }
 
     @Nullable

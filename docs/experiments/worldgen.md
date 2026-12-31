@@ -362,9 +362,26 @@ with 160 mod JARs. Times overlap and are in milliseconds
 
 ### Compact templates
 
-A local prototype kept only the size, palette and jigsaw blocks for two Nova Structures packs. It avoided all
-468 full loads during four offers. The check covered the saved pieces, claimed targets, map pixels, the next loot
-RNG draw and connectors in all four rotations
+With `mixin.structurebounds` and `mixin.templateconversion` enabled, Takt reads dimensions and jigsaw connectors
+from the shared archive. Minecraft picks the palette, shuffles connectors and loads the full template for placement.
+The worker prepared 11,869 layouts across all packs. Minecraft handled 157 newer templates and two empty ones
+
+Each run used a fresh world and JVM with 160 mod JARs. B enabled compact layouts. The server fell behind during
+startup in all four runs
+
+| Four offers and first visits |     A |     B |     B |     A |
+| ---------------------------- | ----: | ----: | ----: | ----: |
+| Full loads during offers     |   468 |     0 |     0 |   468 |
+| Full loads during visits     |   400 |   194 |   194 |   401 |
+| Offers (ms)                  | 2,989 | 1,640 | 1,424 | 2,290 |
+| Target chunks (ms)           | 2,201 | 2,177 | 1,555 | 1,511 |
+
+The first pair differed at 17 and 85 blocks in the mansion chunks. The same differences occurred between the two
+B runs and the two A runs respectively. Only two leaf litter blocks fell inside piece bounds
+
+#### Earlier two-pack prototype
+
+The prototype read layouts from separate files. Its first mansion results varied with run order
 
 | Offer (ms)      |     A |     B |     B |     A |
 | --------------- | ----: | ----: | ----: | ----: |
@@ -372,9 +389,6 @@ RNG draw and connectors in all four rotations
 | First mansion   | 2,341 | 3,747 | 1,166 | 6,306 |
 | Second monument |   366 |   597 |   553 |   647 |
 | Second mansion  |   722 |   995 |   717 | 1,636 |
-
-Each column used a fresh JVM and world. B read prebuilt layouts from separate files. The first mansion was slower
-in A/B and faster in B/A. The server fell behind before measurement, so the prototype stays out of Takt
 
 ### Preparing pack templates at startup
 
@@ -398,6 +412,7 @@ before the archive is ready
 | Empty cache                 |           1,572 ms | Stopped during conversion to check cleanup            |
 | 487 missing entries         |             439 ms | 487 converted, 11,541 reused in 23.2 s including scan |
 | Pack reload                 |             338 ms | All 12,028 checks reused                              |
+| Adding layouts to old cache |             475 ms | 16.7 s including scan, no repeat data fixes           |
 
 Spark timed out twice after the cold start. The partial rebuild finished without timeouts
 

@@ -55,7 +55,7 @@ Indented options require their group. Each keeps its own default unless you over
   Skip redundant lookups during natural spawning
 
 - `mixin.structurebounds` (On by default)
-  Use verified template dimensions when loading saved jigsaw pieces
+  Read jigsaw bounds and connectors without loading every block
 
 - `mixin.templateconversion` (On by default)
   Convert older structure templates in the background as tick time allows

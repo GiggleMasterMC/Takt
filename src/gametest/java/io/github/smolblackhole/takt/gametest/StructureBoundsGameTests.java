@@ -21,6 +21,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.packs.PackType;
 import net.minecraft.server.packs.resources.MultiPackResourceManager;
+import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.PoolElementStructurePiece;
@@ -206,8 +207,8 @@ public final class StructureBoundsGameTests {
         return piece.createTag(context);
     }
 
-    private static StructureTemplateManager dedicatedManager(GameTestHelper test, TemplatePack pack)
-            throws ReflectiveOperationException {
+    public static StructureTemplateManager dedicatedManager(
+            GameTestHelper test, ResourceManager pack) throws ReflectiveOperationException {
         var server = test.getLevel().getServer();
         var storage = MinecraftServer.class.getDeclaredField("storageSource");
         storage.setAccessible(true);

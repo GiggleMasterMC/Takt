@@ -14,15 +14,15 @@ import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemp
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager;
 import net.minecraft.world.level.storage.LevelResource;
 
-final class TemplateFiles implements AutoCloseable {
+public final class TemplateFiles implements AutoCloseable {
     private final Path generated;
     private final ArrayList<Path> owned = new ArrayList<>();
 
-    TemplateFiles(MinecraftServer server) {
+    public TemplateFiles(MinecraftServer server) {
         generated = server.getWorldPath(LevelResource.GENERATED_DIR);
     }
 
-    void write(Identifier id, int version) {
+    public void write(Identifier id, int version) {
         write(id, version, new StructureTemplate());
     }
 
