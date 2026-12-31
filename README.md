@@ -4,70 +4,113 @@
 
 <h1 align="center">Takt</h1>
 
-**Takt is a performance mod for dedicated Minecraft servers running Fabric**
+**Takt is a performance mod for dedicated Minecraft servers running [Fabric](https://fabricmc.net/)**
 
-Takt reduces work during mob spawning, player saves, entity movement and structure loading
+Takt reduces tick time by skipping redundant checks during mob spawning, reusing collision data and spreading
+player saves across ticks. Players can join without installing Takt
 
-[Download Takt](https://github.com/GiggleMasterMC/Takt/releases/latest) ·
-[Server guide](docs/server.md) · [Features](docs/features.md) · [Benchmarks](docs/benchmarks/README.md)
+[Download](https://github.com/GiggleMasterMC/Takt/releases/latest) | [Documentation](docs/README.md) |
+[Benchmarks](docs/benchmarks/README.md) | [Configuration](docs/server.md) | [Contributing](CONTRIBUTING.md)
 
-## Install
+## What Takt optimizes
 
-1. Check the [server requirements](docs/server.md#install) and download the JAR from the latest release
-2. Put the JAR in `mods/` and restart the server. Replace the old JAR when upgrading
-3. Run `/takt status` as an operator
+| Area             | Optimization                                                                      |
+| ---------------- | --------------------------------------------------------------------------------- |
+| Mob spawning     | Skips redundant biome lookups and indexes large structures by chunk               |
+| TNT              | Skips sight rays through clear air and shares equal velocities across stacked TNT |
+| Entities         | Reuses tracking data while an entity stays in the same section                    |
+| Pistons          | Reuses collision bounds and skips redundant extension checks                      |
+| World generation | Reads structure bounds and connectors without decoding every block                |
+| Inventories      | Reuses the listener index when Minecraft registers the same listener again        |
+| Player saves     | Spreads saves across ticks and flushes each file before replacing the old save    |
+| Portals          | Reuses the current chunk when checking portal sites                               |
 
-Players can join without installing Takt
+Check the [feature list](docs/features.md) for individual switches and defaults
 
-## Benchmarks
+## Compatibility
 
-### Full modpack
+Takt detects optional mods at startup. Run `/takt status` to check which integrations loaded
 
-Five Carpet players ran with [152 mod JARs](docs/benchmarks/mod-versions.md#full-pack).
-Each JVM ran 7,200 warm-up and 2,400 uncapped ticks. The second pair reversed the order
+| Mod                            | Integration                                                                        |
+| ------------------------------ | ---------------------------------------------------------------------------------- |
+| [Lithium][lithium]             | Uses section counts for collisions and lets Lithium trace TNT rays through terrain |
+| [Very Many Players][vmp] (VMP) | Skips repeated player scans when tracking data stays valid                         |
+| [Carpet][carpet]               | Sets up the network context for fake players                                       |
+| [spark][spark]                 | Shows rolling TPS and MSPT in `/takt sample status`                                |
 
-| Pair | Takt |    TPS | p99 (ms) | Max (ms) | CPU (ms/tick) |
-| ---- | ---- | -----: | -------: | -------: | ------------: |
-| 1    | Off  | 386.75 |     4.32 |    21.66 |          3.96 |
-| 1    | On   | 415.73 |     4.13 |    24.86 |          3.07 |
-| 2    | On   | 423.76 |     4.14 |    19.67 |          3.48 |
-| 2    | Off  | 390.42 |     4.35 |    13.90 |          3.61 |
+[lithium]: https://modrinth.com/mod/lithium
+[vmp]: https://modrinth.com/mod/vmp-fabric
+[carpet]: https://modrinth.com/mod/carpet
+[spark]: https://modrinth.com/mod/spark
 
-Throughput rose **7.5% and 8.5%**. The longest tick grew in both pairs.
-All four peaks [overlapped GC](docs/benchmarks/full-pack.md#worst-tick-follow-up)
+Run the [same benchmark](docs/benchmarks/server-mods.md) with and without [C2ME](https://modrinth.com/mod/c2me-fabric),
+[FerriteCore](https://modrinth.com/mod/ferrite-core) and [ModernFix](https://modrinth.com/mod/modernfix)
 
-### Piglin Donjon
+## Performance
 
-The [structure index test](docs/benchmarks/piglin-donjon.md) checked monster spawns at 2,500 positions
-in a Dungeons and Taverns dungeon with 14,867 pieces
+### Large structures
+
+The [Piglin Donjon benchmark](docs/benchmarks/piglin-donjon.md) compared two ways to check mob spawns in a
+[Dungeons and Taverns](https://modrinth.com/datapack/dungeons-and-taverns) structure with 14,867 pieces.
+Minecraft searched the piece list. Takt checked only pieces that intersected the spawn chunk
 
 | Search     | Uncapped TPS | Time per query |
 | ---------- | -----------: | -------------: |
 | Linear     |         39.4 |        65.7 µs |
 | Takt index |    **534.8** |    **0.39 µs** |
 
-The [server mod test plan](docs/benchmarks/server-mods.md) covers capped and uncapped runs with and without Lithium,
-C2ME, FerriteCore, ModernFix and VMP
+### Modded survival
 
-## What Takt optimizes
+Five [Carpet][carpet] players walked routes, fought husks, harvested wheat and placed blocks on a server with
+[152 mod JARs](docs/benchmarks/mod-versions.md#full-pack). Each JVM ran 7,200 warm-up ticks and 2,400 uncapped
+measurement ticks. The second pair reversed the order
 
-- **Spawning** skips the biome lookup for most mob categories and indexes large jigsaw structures
-- **Player saves** spread across ticks. Takt flushes each file before replacing the previous save
-- **Entity movement** starts with a smaller buffer. Short moves can skip intermediate block checks
-- **Portals** reuse the current chunk when checking sites
-- **Structure loading** uses verified dimensions to skip decoding entire templates
+| Pair | Takt |    TPS | p99 (ms) | Max (ms) | CPU (ms/tick) | Kills |
+| ---- | ---- | -----: | -------: | -------: | ------------: | ----: |
+| 1    | Off  | 386.75 |     4.32 |    21.66 |          3.96 |    60 |
+| 1    | On   | 415.73 |     4.13 |    24.86 |          3.07 |    56 |
+| 2    | On   | 423.76 |     4.14 |    19.67 |          3.48 |    60 |
+| 2    | Off  | 390.42 |     4.35 |    13.90 |          3.61 |    59 |
 
-See the [feature list](docs/features.md) for defaults and optional integrations
+Throughput rose **7.5%** in the first pair and **8.5%** in the second. Kill counts varied.
+Both pairs had a lower p99 and a longer worst tick with Takt. All four peaks
+[overlapped garbage collection](docs/benchmarks/full-pack.md#worst-tick-follow-up)
+
+### TNT explosions
+
+The [TNT tests](docs/experiments/explosions.md) measured visibility checks and knockback in waves of 13 TNT
+and bursts of 10,000 TNT in one tick. The visibility scan reduced allocations in large bursts but
+[raised CPU time in both small-wave comparisons](docs/experiments/explosions.md#final-visibility-toggle)
+
+## Installation
+
+1. Check the [server requirements](docs/server.md#install) and download the
+   [latest release](https://github.com/GiggleMasterMC/Takt/releases/latest)
+2. Put the JAR in `mods/`. Replace the previous JAR when upgrading
+3. Restart the server and run `/takt status` as an operator
 
 ## Configuration
 
-Run `/takt sample start 1200` to measure 1,200 ticks and `/takt sample status` to read the result. The
-[server guide](docs/server.md) covers config changes, diagnostics and the optional farm rule
+Edit `config/takt.properties` after the first startup. Run `/takt config check` to preview changes.
+Restart the server to apply them
 
-## Build from source
+Measure 1,200 ticks with `/takt sample start 1200`. Read the results with `/takt sample status`
 
-Use the [required JDK](docs/development.md). Run `./gradlew build` on Linux or macOS and `.\gradlew.bat build`
-on Windows. The server JAR is `build/libs/takt-<version>.jar`
+[Tick diagnostics](docs/server.md#measure-tick-time) | [Optional farm rule](docs/server.md#farm-stations)
 
-[Development](docs/development.md) · [Contributing](CONTRIBUTING.md) · [Benchmarks](docs/benchmarks/README.md) ·
-[Documentation](docs/README.md) · [Security](SECURITY.md)
+## Development
+
+Trace the Minecraft code and check installed mods before changing a tick path. Test the shortcut and its
+fallback against the original behavior. Compare both run orders and verify equal work before reporting timings
+
+Build with JDK 25. Run `./gradlew build` on Linux or macOS and `.\gradlew.bat build` on Windows.
+The server JAR is `build/libs/takt-<version>.jar`
+
+[Development guide](docs/development.md) | [Contributing](CONTRIBUTING.md) | [Security](SECURITY.md)
+
+## Special thanks
+
+Special thanks to [Incendium](https://modrinth.com/datapack/incendium) for exposing so many performance
+bottlenecks in Minecraft that maintaining a performance mod eventually seemed like the easier option
+
+We just wanted a nicer Nether man...
