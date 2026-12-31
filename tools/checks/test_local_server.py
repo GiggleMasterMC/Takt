@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from tools.benchmark.platform import configure_mods
-from tools.server import Fixture, Server, ServerConfig
+from tools.server import Console, Fixture, Server, ServerConfig
 from tools.server.config import LOCAL
 from tools.server.server import start_process
 
@@ -29,6 +29,9 @@ if mode == "early":
     sys.exit(7)
 if mode == "silent":
     sleep(30)
+if mode == "templates":
+    print("Checked 500/12023 pack templates, converted 401")
+    print("Checked 1000/12023 pack templates, converted 860")
 print("For help, type help")
 for command in sys.stdin:
     if command.strip() == "stop":
@@ -195,6 +198,16 @@ class LocalServerTests(unittest.TestCase):
             with self.server("silent") as server:
                 server.start()
         self.assertEqual(list((self.root / "runs").iterdir()), [])
+
+    def test_template_progress_renews_startup_wait_until_ready(self) -> None:
+        with self.server("templates") as server:
+            with patch.object(
+                Console, "expect", autospec=True, side_effect=Console.expect
+            ) as wait:
+                server.start()
+                self.assertEqual(wait.call_count, 3)
+                for call in wait.call_args_list:
+                    self.assertEqual(call.args[2], server.config.startup_timeout)
 
     def test_early_exit(self) -> None:
         with self.assertRaisesRegex(RuntimeError, "startup"):

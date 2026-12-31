@@ -515,6 +515,52 @@ had no samples in the structure index, so it cannot tell us what reusing offset 
 Keep the ready-chunk shortcut narrow. In a five-chunk C2ME test the broader check cut lookup time from
 62.23 to 52.39 ns with four ready chunks but raised it from 63.58 to 96.97 ns when all five fell back
 
+## Cartographer explorer maps
+
+The live profile attributed 4.07 s to a blocking chunk request in a 5.02 s window of explorer map work.
+It did not identify the destination. We called the pack's cartographer trades with a villager at (8, 72, 8)
+on fresh copies of the local world. The probe timed actual offers, excluding villager AI and trade selection
+
+Minecraft checked three candidates for the first monument and 150 for the first mansion. In each case only
+one needed a chunk at `STRUCTURE_STARTS`. Both trades skip known starts and claim the target. Reusing the
+last location or skipping the reference update would change later offers. Lithium and C2ME still wait for
+the selected chunk. Takt leaves Structurify and Moog's Structure Lib in the search path
+
+In the monument-first baseline, 137 template migrations took 4,622 ms inside a 4,770 ms chunk request.
+The mansion needed 309 migrations and 12,459 ms inside a 13,806 ms request. A separate mansion-first run
+took 22.50 s for that offer. The order and first use of DataFixerUpper matter
+
+One instrumented run per build, milliseconds. The final build started with the prepared archive and a fresh
+world copy. The probe also copied template NBT to inspect changes and counted biome samples during drawing
+
+| Offer | Before | Prepared | Chunk request after | Preview after |
+|---|---:|---:|---:|---:|
+| First monument | 5,753 | 985 | 712 | 199 |
+| First mansion | 14,237 | 1,573 | 1,197 | 265 |
+| Second monument | 461 | 269 | 45 | 207 |
+| Second mansion | 1,304 | 567 | 219 | 328 |
+
+All four destinations, reference counts and map pixel hashes matched. The first 16,384 monument samples
+included 13,692 distinct uncached biome coordinates. The preview still accounts for most of the second
+monument offer. We did not change biome lookup or the search radius
+
+### Preparing pack templates at startup
+
+`mixin.templateconversion` runs before world load. It hashes the active binary structure resources and asks
+Minecraft's structure data fixer to upgrade older inputs. Current and future versions keep their original bytes.
+The first local pass converted 9,681 of 12,023 distinct inputs in 176 s. Spark reported world statistics
+timeouts while waiting for startup. The final startup check, including archive checksums, took 361 ms
+
+The server stores one file at `cache/takt/structure-templates.zip` (89.7 MiB here). Its format, Minecraft
+version, data version and sorted mod IDs and versions determine reuse. A change to any of these rebuilds the
+archive. With the same versions, only new or changed content and damaged entries require conversion.
+The server replaces the archive atomically after closing it. An unreadable cache falls back to normal loading
+
+At lookup time Takt checks the actual pack bytes again. A new override after a reload takes effect immediately
+and uses Minecraft's loader until prepared. Generated world files keep their normal priority. We compared
+all 480 active Mansion and Monument Overhaul templates with direct Minecraft conversion, including the current
+data version. Full NBT matched, including the order of 2,763,600 blocks
+
 ## Structure starts during spawning
 
 Minecraft 26.3 checks the category in `ChunkGenerator.getMobsAt` before resolving starts. After the first matching

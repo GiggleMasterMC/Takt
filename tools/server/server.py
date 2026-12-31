@@ -145,7 +145,14 @@ class Server:
             console = self.console
             self._reader = Thread(target=console.record_output, daemon=True)
             self._reader.start()
-            console.wait_for("For help, type", self.config.startup_timeout)
+            # A cold template conversion can outlast the normal startup timeout
+            while True:
+                status = console.expect(
+                    r"(?P<ready>For help, type)|Checked \d+/\d+ pack templates, converted \d+",
+                    self.config.startup_timeout,
+                )
+                if status["ready"]:
+                    break
             return console
         except BaseException:
             self._close()

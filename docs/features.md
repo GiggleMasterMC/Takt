@@ -59,6 +59,9 @@ Gradle reads package and mixin annotations. Run `./gradlew updateFeatureDocs` af
 - `mixin.structurebounds` (On by default)
   Use verified template dimensions when loading saved jigsaw pieces
 
+- `mixin.templateconversion` (On by default)
+  Prepare old pack structure templates at server startup
+
 - `mixin.tnt` (On by default)
   Control TNT explosion optimizations and their mod adapters
 
