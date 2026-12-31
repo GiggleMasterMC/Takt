@@ -53,10 +53,8 @@ Moving the timer shifted the peak to the next attack interval. JFR sampled attac
 
 ## Inventory checks after a hit
 
-A separate filter map changed listener order. Rebuilding it after every Cauldron Concrete Powder grant
-slowed the trigger. Takt now filters stable listeners in their original order
-
-The datapack checked drops once a second. Only `mixin.inventory` varied. Times in ms
+The first comparison used 30 hits per run and a datapack that checked powder drops once a second.
+The inventory check got faster but hit p95 rose in both pairs. Times in ms
 
 | Filter | Trigger median | Hit median | Hit p95 |
 | ------ | -------------: | ---------: | ------: |
@@ -65,4 +63,22 @@ The datapack checked drops once a second. Only `mixin.inventory` varied. Times i
 | On     |          0.148 |       6.08 |   13.36 |
 | Off    |          0.570 |       5.80 |    9.42 |
 
-The filter stays opt-in. The trigger got faster but hit p95 rose in both pairs
+The repeat with 60 hits per run put hit p95 at 5.79 ms with the filter off and 5.01 ms with it on
+across 240 hits per variant. Two runs counted an extra harvest and block placement outside the combat totals
+
+`mixin.inventory` is on by default. Incendium registers two existing listeners per player every 1,200 ticks.
+Takt keeps the index on repeat registrations and updates replacements in place when order is known
+
+Both builds used the filter. Each row covers 120 hits, including four first hits after the timer.
+The trigger columns show medians in ms
+
+| Order | Index  | Rebuilds | Trigger after timer | Trigger overall | Hit p95 (ms) |
+| ----- | ------ | -------: | ------------------: | --------------: | -----------: |
+| ABBA  | Old    |        4 |               1.034 |           0.076 |         5.26 |
+| ABBA  | Reused |        0 |               0.053 |           0.067 |         4.57 |
+| BAAB  | Old    |        4 |               1.060 |           0.091 |         5.59 |
+| BAAB  | Reused |        0 |               0.066 |           0.070 |         7.44 |
+
+Three console snapshots included actions outside the sprint, so the table uses the 2,400 measured ticks.
+In the last BAAB run, GC paused the two slowest hits for 25.2 and 8.3 ms.
+Inventory checks took at most 0.27 ms on the eight hits above 6 ms

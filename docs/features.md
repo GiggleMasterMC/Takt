@@ -42,7 +42,7 @@ Indented options require their group. Each keeps its own default unless you over
 - `mixin.environmentscan` (On by default)
   Reuse the chunk and next block state in vertical world generation scans with adjacent block tests
 
-- `mixin.inventory` (Off by default)
+- `mixin.inventory` (On by default)
   Skip unrelated single-item advancement checks on inventory changes
 
 - `mixin.pistonmovement` (On by default)

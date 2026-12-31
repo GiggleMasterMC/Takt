@@ -34,7 +34,58 @@ public final class InventoryListenerGameTests {
         listeners.put("criterion_5", multi);
         listeners.checkSwordOrder("After replacing criterion_5", trigger -> trigger == multi);
         listeners.put("criterion_5", direct);
-        listeners.checkSwordOrder("After restoring criterion_5", trigger -> trigger == multi);
+        listeners.checkIndexedOrder("After restoring criterion_5", trigger -> trigger == multi);
+        helper.succeed();
+    }
+
+    @GameTest
+    public void retainIndexWhenReregisteringInventoryCriteria(GameTestHelper helper) {
+        var listeners = new ListenerFixture(helper);
+        var iron = TriggerInstance.hasItems(Items.IRON_INGOT).triggerInstance();
+        var multi = TriggerInstance.hasItems(Items.IRON_INGOT, Items.DIAMOND).triggerInstance();
+        listeners.put("iron", iron);
+        listeners.put("first", multi);
+        listeners.put("second", multi);
+        listeners.checkSwordOrder("Warm index", trigger -> trigger == multi);
+        var candidates = listeners.indexed.candidates(listeners.sword);
+        for (int i = 0; i < 3; i++) {
+            listeners.put("first", multi);
+            listeners.put("second", multi);
+            listeners.put("iron", iron);
+            helper.assertTrue(
+                    candidates == listeners.indexed.candidates(listeners.sword),
+                    "Repeated registrations reuse the same index");
+        }
+        var replacement =
+                TriggerInstance.hasItems(Items.GOLD_INGOT, Items.DIAMOND).triggerInstance();
+        listeners.put("first", replacement);
+        listeners.checkIndexedOrder("Updated general predicate", trigger -> trigger != iron);
+        listeners.put("second", iron);
+        listeners.checkIndexedOrder(
+                "Only the first predicate remains", trigger -> trigger == replacement);
+        listeners.put("first", iron);
+        listeners.checkIndexedOrder("All listeners are direct", trigger -> false);
+        listeners.put("second", multi);
+        listeners.checkSwordOrder(
+                "Restore order for a new general predicate", trigger -> trigger == multi);
+        helper.succeed();
+    }
+
+    @GameTest
+    public void trackSharedItemsAcrossDirectReplacements(GameTestHelper helper) {
+        var listeners = new ListenerFixture(helper);
+        var iron = TriggerInstance.hasItems(Items.IRON_INGOT).triggerInstance();
+        var sword = TriggerInstance.hasItems(Items.IRON_SWORD).triggerInstance();
+        listeners.put("one", sword);
+        listeners.put("two", sword);
+        listeners.put("three", iron);
+        listeners.checkSwordOrder("Warm shared item", trigger -> true);
+        listeners.put("one", iron);
+        listeners.checkIndexedOrder("Second sword remains", trigger -> true);
+        listeners.put("two", iron);
+        listeners.checkIndexedOrder("Last sword replaced", trigger -> false);
+        listeners.put("three", sword);
+        listeners.checkIndexedOrder("First sword returns", trigger -> true);
         helper.succeed();
     }
 
@@ -104,7 +155,7 @@ public final class InventoryListenerGameTests {
         listeners.remove("first");
         listeners.checkSwordOrder("One sword listener left", trigger -> true);
         listeners.put("second", iron);
-        listeners.checkSwordOrder("Last sword listener replaced", trigger -> trigger == multi);
+        listeners.checkIndexedOrder("Last sword listener replaced", trigger -> trigger == multi);
         listeners.clear();
         listeners.checkSwordOrder("Reload", trigger -> true);
         helper.succeed();
@@ -143,8 +194,15 @@ public final class InventoryListenerGameTests {
         void checkSwordOrder(String change, Predicate<TriggerInstance> keep) {
             var all = List.copyOf(vanilla.entrySet());
             checkPass(change + " (first call)", all);
-            var expected = all.stream().filter(entry -> keep.test(entry.getValue())).toList();
-            checkPass(change + " (second call)", expected);
+            checkIndexedOrder(change + " (second call)", keep);
+        }
+
+        void checkIndexedOrder(String change, Predicate<TriggerInstance> keep) {
+            var expected =
+                    vanilla.entrySet().stream()
+                            .filter(entry -> keep.test(entry.getValue()))
+                            .toList();
+            checkPass(change, expected);
         }
 
         private void checkPass(

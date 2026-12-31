@@ -1,8 +1,9 @@
 package io.github.smolblackhole.takt.features.inventory;
 
+import com.google.common.collect.HashMultiset;
+import com.google.common.collect.Multiset;
 import java.util.HashMap;
-import java.util.HashSet;
-import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import net.minecraft.advancements.triggers.InventoryChangeTrigger.TriggerInstance;
@@ -13,14 +14,44 @@ import net.minecraft.world.item.Item;
 
 // PlayerAdvancements registers with put, unregisters with remove and drops the map on reload
 public final class InventoryListeners extends HashMap<TriggerInstanceKey, TriggerInstance> {
-    private Set<Holder<Item>> directItems;
-    private Set<Map.Entry<TriggerInstanceKey, TriggerInstance>> general;
+    private Multiset<Holder<Item>> directItems;
+    private Map<TriggerInstanceKey, TriggerInstance> general;
     private boolean checked;
 
     @Override
     public TriggerInstance put(TriggerInstanceKey key, TriggerInstance value) {
-        invalidate();
-        return super.put(key, value);
+        var previous = super.put(key, value);
+        // Revoking one criterion can register an unchanged sibling again
+        if (previous == value) {
+            return previous;
+        }
+        if (previous == null || directItems == null) {
+            invalidate();
+        } else {
+            replaceIndexed(key, previous, value);
+        }
+        return previous;
+    }
+
+    private void replaceIndexed(
+            TriggerInstanceKey key, TriggerInstance previous, TriggerInstance value) {
+        var before = singleItem(previous);
+        var after = singleItem(value);
+        if (after == null) {
+            if (before == null) {
+                general.put(key, value);
+            } else {
+                // Only the original map knows where a new general check belongs
+                invalidate();
+            }
+            return;
+        }
+        if (before == null) {
+            general.remove(key);
+        } else {
+            directItems.remove(before);
+        }
+        directItems.add(after);
     }
 
     @Override
@@ -47,7 +78,7 @@ public final class InventoryListeners extends HashMap<TriggerInstanceKey, Trigge
         if (directItems == null) {
             indexListeners();
         }
-        return directItems.contains(item) ? entrySet() : general;
+        return directItems.contains(item) ? entrySet() : general.entrySet();
     }
 
     private void invalidate() {
@@ -57,12 +88,12 @@ public final class InventoryListeners extends HashMap<TriggerInstanceKey, Trigge
     }
 
     private void indexListeners() {
-        directItems = new HashSet<>();
-        general = new LinkedHashSet<>();
+        directItems = HashMultiset.create();
+        general = new LinkedHashMap<>();
         for (var entry : entrySet()) {
             var item = singleItem(entry.getValue());
             if (item == null) {
-                general.add(entry);
+                general.put(entry.getKey(), entry.getValue());
             } else {
                 directItems.add(item);
             }

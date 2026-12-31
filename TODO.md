@@ -8,6 +8,14 @@ Trace the [13-TNT outliers](docs/experiments/explosions.md#team-checks-in-13-tnt
 Compare server cycles and elapsed time during wave setup and the rest of `ServerExplosion.explode`.
 Split game event dispatch and mod hooks only if the spike repeats with extra server work
 
+## Benchmarks
+
+- [ ] Read mixed workload counters at the first and last tick boundaries. In three
+      [inventory runs](docs/experiments/server-workloads.md#inventory-checks-after-a-hit) the console
+      counted an extra harvest and placement just outside the sprint
+- [ ] Repeat combat timing on an idle host. GC pauses overlapped the two slowest hits in the last
+      BAAB run. Check the other six hits above 6 ms for time outside inventory checks
+
 ## World generation
 
 - [ ] Recheck [first visits to mansion chunks](docs/experiments/worldgen.md#compact-templates) with fixed
