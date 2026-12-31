@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from time import monotonic
+from time import perf_counter
 import unittest
 from unittest.mock import Mock
 
@@ -30,14 +30,16 @@ class Probe(Console):
         self.commands.append(command)
         if command.startswith("taktbench"):
             ticks = int(command.split()[-1])
-            self.events.put((monotonic(), f"TAKT_BENCH_STARTED ticks={ticks}"))
+            self.events.put((perf_counter(), f"TAKT_BENCH_STARTED ticks={ticks}"))
             for suffix in vertical.PROBE_FILES:
                 (self.log.parent / f"taktbench-{suffix}").write_text(str(ticks))
             if ticks == WARMUP_TICKS:
-                self.events.put((monotonic(), f"TAKT_BENCH_DONE ticks={ticks}"))
+                self.events.put((perf_counter(), f"TAKT_BENCH_DONE ticks={ticks}"))
         if command == vertical.TRIGGER:
-            self.events.put((monotonic(), self.finish))
-            self.events.put((monotonic(), f"TAKT_BENCH_DONE ticks={MEASUREMENT_TICKS}"))
+            self.events.put((perf_counter(), self.finish))
+            self.events.put(
+                (perf_counter(), f"TAKT_BENCH_DONE ticks={MEASUREMENT_TICKS}")
+            )
             self.events.put(None)
 
 

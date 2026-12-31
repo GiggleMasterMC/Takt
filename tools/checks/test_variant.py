@@ -5,7 +5,7 @@ from io import StringIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from time import monotonic
+from time import perf_counter
 import unittest
 from unittest.mock import Mock
 from zipfile import ZipFile
@@ -252,7 +252,9 @@ class Replay(Console):
     def send(self, command: str) -> None:
         self.last_command = command
         for line in self.lines:
-            self.events.put((monotonic(), f"[Server thread/INFO]: System chat: {line}"))
+            self.events.put(
+                (perf_counter(), f"[Server thread/INFO]: System chat: {line}")
+            )
         self.events.put(None)
 
 
