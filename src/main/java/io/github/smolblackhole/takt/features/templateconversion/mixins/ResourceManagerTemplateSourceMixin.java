@@ -12,8 +12,10 @@ import org.jetbrains.annotations.Nullable;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-@Mixin(ResourceManagerTemplateSource.class)
+@Mixin(value = ResourceManagerTemplateSource.class, remap = false)
 abstract class ResourceManagerTemplateSourceMixin implements TemplateConversions.Source {
     @Unique private volatile TemplateConversions takt$conversions;
 
@@ -22,6 +24,16 @@ abstract class ResourceManagerTemplateSourceMixin implements TemplateConversions
         takt$conversions = conversions;
     }
 
+    @SuppressWarnings("unused")
+    @Inject(method = "setResourceManager", at = @At("RETURN"))
+    private void takt$reloadTemplates(ResourceManager resources, CallbackInfo callback) {
+        var conversions = takt$conversions;
+        if (conversions != null) {
+            conversions.reload(resources);
+        }
+    }
+
+    @SuppressWarnings("unused")
     @WrapOperation(
             method = "lambda$load$0",
             at =
@@ -34,6 +46,6 @@ abstract class ResourceManagerTemplateSourceMixin implements TemplateConversions
             throws IOException {
         var input = original.call(resources, file);
         var conversions = takt$conversions;
-        return conversions == null ? input : conversions.resolve(input);
+        return conversions == null ? input : conversions.resolve(file, input);
     }
 }

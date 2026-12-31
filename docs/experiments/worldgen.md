@@ -30,7 +30,7 @@ During a synchronous wait, `managedBlock` runs other tasks. Time in `getChunk` a
 
 A replay of [1,200 explosions](explosions.md#chunk-activation) traced Nether chunk requests with loading enabled
 
-| Caller and request             | Calls   | Lithium hits | Ready misses | Waits |
+| Caller and request             |   Calls | Lithium hits | Ready misses | Waits |
 | ------------------------------ | ------: | -----------: | -----------: | ----: |
 | Rays, 71 chunks                | 224,474 |      222,797 |        1,626 |    51 |
 | Structure references, X 27..32 |       6 |            0 |            1 |     5 |
@@ -77,10 +77,10 @@ Every run logged the existing [missing pool](#piglin-camp-junction)
 
 The two-worker replay timed ScalableLux until chunks became available on the server. It excluded packet delivery
 
-| Light path        | Chunks | Median before task | Median in task | Task time during route |
-| ----------------- | -----: | -----------------: | -------------: | ---------------------: |
-| Saved light       |     27 |           25.41 ms |        0.95 ms |                1.84 ms |
-| First lighting    |     36 |            0.22 ms |        2.38 ms |              209.10 ms |
+| Light path     | Chunks | Median before task | Median in task | Task time during route |
+| -------------- | -----: | -----------------: | -------------: | ---------------------: |
+| Saved light    |     27 |           25.41 ms |        0.95 ms |                1.84 ms |
+| First lighting |     36 |            0.22 ms |        2.38 ms |              209.10 ms |
 
 Most checks on chunks with saved light finished before the route. Scanning for light sources took only 0.24% of route
 time, so the light engine and ticket path stay unchanged
@@ -155,23 +155,23 @@ template after decompression, excluding placement and generation
 
 Nine Dungeons and Taverns JARs supplied 6,204 distinct templates. The 74 newer than version 5023 stay intact
 
-| Nova Structures template                         | Median ms |   MiB |
-| ------------------------------------------------ | --------: | ----: |
-| `donjon/frame/donjon_frame_3x3_foundation_1`      |     1,233 | 3,732 |
-| `jungle_ruin/jungle_ruins_temple_main_bottom`     |     1,062 | 3,448 |
-| `lone_citadel/frame/lone_citadel_frame_lower_1`   |       885 | 2,883 |
-| `remnant/desert_remnant_basement`                 |       649 | 2,312 |
-| `lone_citadel/frame/lone_citadel_frame_lower_7`   |       538 | 1,625 |
+| Nova Structures template                        | Median ms |   MiB |
+| ----------------------------------------------- | --------: | ----: |
+| `donjon/frame/donjon_frame_3x3_foundation_1`    |     1,233 | 3,732 |
+| `jungle_ruin/jungle_ruins_temple_main_bottom`   |     1,062 | 3,448 |
+| `lone_citadel/frame/lone_citadel_frame_lower_1` |       885 | 2,883 |
+| `remnant/desert_remnant_basement`               |       649 | 2,312 |
+| `lone_citadel/frame/lone_citadel_frame_lower_7` |       538 | 1,625 |
 
 First use can skew the results. One skeleton tower unit allocated 597 MiB on first load but only 9 MiB after warm-up
 
 Counts include first loads of dependencies. Each coordinate marks the start of a 3x3 chunk square on both axes
 
-| Nether route | Incendium | Nova | Largest allocation per namespace       |
-| ------------ | --------: | ---: | -------------------------------------- |
-| Fixed        |         9 |   50 | Reactor bottom, fortress T-junction    |
-| 4096         |        61 |   75 | Pipeline elbow, fortress crossing      |
-| -4096        |       117 |   25 | Castle floor, piglin camp              |
+| Nether route | Incendium | Nova | Largest allocation per namespace    |
+| ------------ | --------: | ---: | ----------------------------------- |
+| Fixed        |         9 |   50 | Reactor bottom, fortress T-junction |
+| 4096         |        61 |   75 | Pipeline elbow, fortress crossing   |
+| -4096        |       117 |   25 | Castle floor, piglin camp           |
 
 At -4096, converting two castle floors (`castle/floors/2x2_l3` and `2x2_l3_alt`) allocated 787 MiB
 
@@ -340,29 +340,66 @@ order and first use of Minecraft's data fixer
 Each build ran once on a fresh world copy. Offer times are in milliseconds and exclude villager AI and trade
 selection
 
-| Offer | Before | Prepared | Chunk request after | Preview after |
-|---|---:|---:|---:|---:|
-| First monument | 5,753 | 985 | 712 | 199 |
-| First mansion | 14,237 | 1,573 | 1,197 | 265 |
-| Second monument | 461 | 269 | 45 | 207 |
-| Second mansion | 1,304 | 567 | 219 | 328 |
+| Offer           | Before | Prepared | Chunk request after | Preview after |
+| --------------- | -----: | -------: | ------------------: | ------------: |
+| First monument  |  5,753 |      985 |                 712 |           199 |
+| First mansion   | 14,237 |    1,573 |               1,197 |           265 |
+| Second monument |    461 |      269 |                  45 |           207 |
+| Second mansion  |  1,304 |      567 |                 219 |           328 |
 
-Preparing templates reduced the wait for chunks. The preview still took most of the second monument offer. Biome
-lookup and search radius stay unchanged. Both trades claim targets, so reusing a target or skipping the reference
-update would change later offers
+### First target chunk
+
+Lithostitched spent 519 ms of the first monument request and 1,080 ms of the first mansion request assembling
+Nova Structures pieces. The trace below covers new pack loads during each chunk request on a fresh world
+with 160 mod JARs. Times overlap and are in milliseconds
+
+| Offer           | Chunk | Pack loads | Load time | Templates absent from final pieces | Load time | Map preview |
+| --------------- | ----: | ---------: | --------: | ---------------------------------: | --------: | ----------: |
+| First monument  |   528 |        133 |       440 |                                 38 |       323 |         222 |
+| First mansion   | 1,086 |        308 |       840 |                                182 |       735 |         301 |
+| Second monument |    66 |          0 |         0 |                                  0 |         0 |         230 |
+| Second mansion  |   202 |         22 |        33 |                                 14 |        21 |         354 |
+
+### Compact templates
+
+A local prototype kept only the size, palette and jigsaw blocks for two Nova Structures packs. It avoided all
+468 full loads during four offers. The check covered the saved pieces, claimed targets, map pixels, the next loot
+RNG draw and connectors in all four rotations
+
+| Offer (ms)      |     A |     B |     B |     A |
+| --------------- | ----: | ----: | ----: | ----: |
+| First monument  | 1,816 | 1,037 |   641 | 1,225 |
+| First mansion   | 2,341 | 3,747 | 1,166 | 6,306 |
+| Second monument |   366 |   597 |   553 |   647 |
+| Second mansion  |   722 |   995 |   717 | 1,636 |
+
+Each column used a fresh JVM and world. B read prebuilt layouts from separate files. The first mansion was slower
+in A/B and faster in B/A. The server fell behind before measurement, so the prototype stays out of Takt
 
 ### Preparing pack templates at startup
 
-Before world load, `mixin.templateconversion` upgrades older templates and stores them in
-`cache/takt/structure-templates.zip`. The first local pass took 176 s and triggered Spark timeouts. Checking the
-prepared archive took 361 ms including checksums
+Converting 9,686 templates on the server thread took 192 s. Reusing all 12,028 checks took 406 ms on the live server
 
-Changes to the archive format, Minecraft version, data version or mod list and versions trigger a rebuild. Otherwise
-only new, changed or damaged entries need conversion. The server replaces the archive atomically and falls back to
-normal loading if it can't read it
+`mixin.templateconversion` checks pack bytes at startup and snapshots missing inputs. One low-priority worker
+converts them and replaces `cache/takt/structure-templates.zip` atomically. Minecraft loads pending templates as usual
 
-Takt checks active pack bytes again at lookup. Overrides take effect after reload and use Minecraft's loader until
-prepared. Generated world files retain priority
+| Smoothed tick time         | Worker                                     |
+| -------------------------- | ------------------------------------------ |
+| Below 25 ms or game paused | Runs normally                              |
+| 25 through 40 ms           | Rests for the time spent on the last entry |
+| Above 40 ms                | Pauses between entries                     |
+
+On shutdown Takt keeps up to 256 frequently loaded pack paths in `structure-templates.zip.hot`.
+Previous scores halve each time new loads are saved. Up to 8 MiB of priority conversions can serve requests
+before the archive is ready
+
+| Local run with 160 mod JARs | Server thread scan | Background work                                       |
+| --------------------------- | -----------------: | ----------------------------------------------------- |
+| Empty cache                 |           1,572 ms | Stopped during conversion to check cleanup            |
+| 487 missing entries         |             439 ms | 487 converted, 11,541 reused in 23.2 s including scan |
+| Pack reload                 |             338 ms | All 12,028 checks reused                              |
+
+Spark timed out twice after the cold start. The partial rebuild finished without timeouts
 
 ## Structure starts during spawning
 
@@ -380,11 +417,11 @@ resources. Unknown bytes, world overrides and nonstandard sources still use the 
 One approach per build timed the first natural spawn request at each crossing in milliseconds. Spawn positions varied
 within edge chunks
 
-| Start chunk | Visit | Before | Verified sizes |
-|---|---|---:|---:|
-| (-261, -190) | First | 360.43 | 20.53 |
-| (-261, -190) | Reload | 5.26 | 11.19 |
-| (-261, -166) | First | 51.01 | 11.11 |
+| Start chunk  | Visit  | Before | Verified sizes |
+| ------------ | ------ | -----: | -------------: |
+| (-261, -190) | First  | 360.43 |          20.53 |
+| (-261, -190) | Reload |   5.26 |          11.19 |
+| (-261, -166) | First  |  51.01 |          11.11 |
 
 Verified sizes skipped template loads during restoration. The baseline was faster on the return visit with full
 templates cached. Generation and placement can still require template blocks. No trace links the live six-second
@@ -398,11 +435,11 @@ synchronous load. Existing or inaccessible directories still require individual 
 Both builds used verified sizes. Worker times for file checks and restoration overlap the server's chunk request. All
 times are in milliseconds
 
-| Start chunk | Visit | Checks before / after | File checks | Start restore | Chunk request |
-|---|---|---:|---:|---:|---:|
-| (-261, -190) | First | 253 / 1 | 4.436 / 0.066 | 14.97 / 6.77 | 21.34 / 12.06 |
-| (-261, -190) | Reload | 253 / 1 | 4.881 / 0.099 | 9.89 / 2.06 | 20.53 / 6.28 |
-| (-261, -166) | First | 242 / 1 | 2.851 / 0.080 | 6.71 / 2.69 | 8.53 / 4.91 |
+| Start chunk  | Visit  | Checks before / after |   File checks | Start restore | Chunk request |
+| ------------ | ------ | --------------------: | ------------: | ------------: | ------------: |
+| (-261, -190) | First  |               253 / 1 | 4.436 / 0.066 |  14.97 / 6.77 | 21.34 / 12.06 |
+| (-261, -190) | Reload |               253 / 1 | 4.881 / 0.099 |   9.89 / 2.06 |  20.53 / 6.28 |
+| (-261, -166) | First  |               242 / 1 | 2.851 / 0.080 |   6.71 / 2.69 |   8.53 / 4.91 |
 
 One directory check replaced hundreds of file checks per load. Scheduling and other chunk work also affect request
 times

@@ -58,7 +58,7 @@ Indented options require their group. Each keeps its own default unless you over
   Use verified template dimensions when loading saved jigsaw pieces
 
 - `mixin.templateconversion` (On by default)
-  Prepare old pack structure templates at server startup
+  Convert older structure templates in the background as tick time allows
 
 - `mixin.tnt` (On by default)
   Control TNT explosion optimizations and their mod adapters

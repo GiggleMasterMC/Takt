@@ -10,11 +10,8 @@ Split game event dispatch and mod hooks only if the spike repeats with extra ser
 
 ## World generation
 
-- [ ] Break down [explorer map waits](docs/experiments/worldgen.md#cartographer-explorer-maps) in the first
-      target chunk by template decoding, jigsaw placement and scheduling. Check skipped targets, references and pixels
-- [ ] Check the host's startup limit for
-      [template preparation](docs/experiments/worldgen.md#preparing-pack-templates-at-startup).
-      The first local build took 176 s. Reuse prepared inputs on disposable benchmark servers
+- [ ] Retest [compact explorer map templates](docs/experiments/worldgen.md#compact-templates) in one archive on an
+      idle host. Include the first visit to the target, pack overrides and templates with multiple palettes
 - [ ] Verify the [Piglin Camp pool](docs/experiments/worldgen.md#piglin-camp-junction) in an isolated pack.
       Check both camps and the hoglin jockey attachment separately from timing runs
 - [ ] Check VMP and ModernFix spawn fallbacks after a full modpack reload
