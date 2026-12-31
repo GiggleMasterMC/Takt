@@ -12,7 +12,7 @@ Split game event dispatch and mod hooks only if the spike repeats with extra ser
 
 - [ ] Verify the [Piglin Camp pool](docs/experiments/worldgen.md#piglin-camp-junction) in an isolated pack.
       Check both camps and the hoglin jockey attachment separately from timing runs
-- [ ] Check VMP and ModernFix spawn fallbacks and template overrides after a full modpack reload
+- [ ] Check VMP and ModernFix spawn fallbacks after a full modpack reload
 
 ## TNT explosions
 

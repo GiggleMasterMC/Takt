@@ -2,9 +2,11 @@ package io.github.smolblackhole.takt.gametest;
 
 import io.github.smolblackhole.takt.features.structurebounds.TemplateSizeLookup;
 import io.github.smolblackhole.takt.features.structurebounds.VerifiedTemplateSizes;
+import io.github.smolblackhole.takt.features.structurebounds.WorldTemplateChecks;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
@@ -14,6 +16,7 @@ import net.minecraft.core.Vec3i;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.packs.PackType;
@@ -21,12 +24,15 @@ import net.minecraft.server.packs.resources.MultiPackResourceManager;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.PoolElementStructurePiece;
+import net.minecraft.world.level.levelgen.structure.pieces.PiecesContainer;
 import net.minecraft.world.level.levelgen.structure.pieces.StructurePieceSerializationContext;
 import net.minecraft.world.level.levelgen.structure.pools.StructurePoolElement;
 import net.minecraft.world.level.levelgen.structure.pools.StructureTemplatePool;
 import net.minecraft.world.level.levelgen.structure.templatesystem.LiquidSettings;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager;
 import net.minecraft.world.level.levelgen.structure.templatesystem.loader.ResourceManagerTemplateSource;
+import net.minecraft.world.level.levelgen.structure.templatesystem.loader.TemplatePathFactory;
+import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.level.storage.LevelStorageSource.LevelStorageAccess;
 
 public final class StructureBoundsGameTests {
@@ -38,6 +44,100 @@ public final class StructureBoundsGameTests {
                             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                             "4bf5122f344554c53bde2ebb8cd2b7e3d1600ad631c385a5d7cce23c7785459a"),
                     new Vec3i(3, 5, 7));
+
+    @GameTest
+    public void checksMissingDirectoryOncePerLoadAndGeneration(GameTestHelper test) {
+        var root = test.getLevel().getServer().getWorldPath(LevelResource.GENERATED_DIR);
+        var paths =
+                new TemplatePathFactory(root) {
+                    int checks;
+
+                    @Override
+                    public Path createAndValidatePathToStructure(Identifier file) {
+                        checks++;
+                        return super.createAndValidatePathToStructure(file);
+                    }
+                };
+        var id = ID.withPath("city/walls/a");
+        var generation = new Object();
+        WorldTemplateChecks.duringLoad(
+                () -> {
+                    WorldTemplateChecks.absent(paths, id, generation);
+                    WorldTemplateChecks.absent(paths, id.withPath("city/roads/b"), generation);
+                    test.assertValueEqual(
+                            paths.checks, 1, "Sibling pieces share the missing directory");
+                    WorldTemplateChecks.absent(
+                            paths, id.withPath("city_extra/walls/a"), generation);
+                    test.assertValueEqual(
+                            paths.checks, 2, "A shared name prefix is not a directory");
+                    var other = Identifier.withDefaultNamespace("city_extra/walls/a");
+                    WorldTemplateChecks.absent(paths, other, generation);
+                    test.assertValueEqual(paths.checks, 3, "Namespaces are independent");
+                    WorldTemplateChecks.absent(paths, other, new Object());
+                    test.assertValueEqual(
+                            paths.checks, 4, "A new generation rechecks the directory");
+                    return true;
+                });
+        WorldTemplateChecks.absent(paths, id, generation);
+        test.assertValueEqual(paths.checks, 5, "Direct lookups still check the file");
+        test.succeed();
+    }
+
+    @GameTest
+    public void cityReloadSeesNewWorldTemplateWithoutPackReload(GameTestHelper test)
+            throws ReflectiveOperationException, IOException {
+        var server = test.getLevel().getServer();
+        var id = Identifier.withDefaultNamespace("ancient_city/structures/barracks");
+        var path = StructureTemplateManager.WORLD_STRUCTURE_LISTER.idToFile(id);
+        try (var pack = new TemplatePack();
+                var input = server.getResourceManager().open(path)) {
+            pack.bytes = input.readAllBytes();
+            var manager = dedicatedManager(test, pack);
+            var context =
+                    new StructurePieceSerializationContext(pack, server.registryAccess(), manager);
+            var pos = new BlockPos(-4048, -40, -2961);
+            var saved = new ListTag();
+            for (var rotation : Rotation.values()) {
+                saved.add(savedPiece(context, id, pos, rotation));
+            }
+            var original = PiecesContainer.load(saved, context).pieces();
+            test.assertValueEqual(
+                    original.size(), Rotation.values().length, "Every rotation restored");
+            var replacement =
+                    Identifier.withDefaultNamespace("ancient_city/structures/medium_ruin_1");
+            var templates = server.getStructureTemplateManager();
+            var reference =
+                    StructurePoolElement.single(replacement.toString())
+                            .apply(StructureTemplatePool.Projection.RIGID);
+            try (var files = new TemplateFiles(server)) {
+                files.write(
+                        id,
+                        SharedConstants.getCurrentVersion().dataVersion().version(),
+                        templates.get(replacement).orElseThrow());
+                var overridden = PiecesContainer.load(saved, context).pieces();
+                for (var rotation : Rotation.values()) {
+                    var box = reference.getBoundingBox(templates, pos, rotation);
+                    test.assertTrue(
+                            !box.equals(original.get(rotation.ordinal()).getBoundingBox()),
+                            "Override changes the size");
+                    test.assertValueEqual(
+                            overridden.get(rotation.ordinal()).getBoundingBox(),
+                            box,
+                            "World override for " + rotation);
+                }
+            }
+            manager.remove(id);
+            var restored = PiecesContainer.load(saved, context).pieces();
+            test.assertValueEqual(restored.size(), original.size(), "Piece count after removal");
+            for (int i = 0; i < original.size(); i++) {
+                test.assertValueEqual(
+                        restored.get(i).getBoundingBox(),
+                        original.get(i).getBoundingBox(),
+                        "Original piece after removal");
+            }
+        }
+        test.succeed();
+    }
 
     @GameTest
     public void restoresRotatedAncientCityPiecesWithoutLoadingBlocks(GameTestHelper test)

@@ -23,9 +23,13 @@ final class TemplateFiles implements AutoCloseable {
     }
 
     void write(Identifier id, int version) {
+        write(id, version, new StructureTemplate());
+    }
+
+    void write(Identifier id, int version, StructureTemplate template) {
         var resource = StructureTemplateManager.WORLD_STRUCTURE_LISTER.idToFile(id);
         var file = generated.resolve(resource.getNamespace()).resolve(resource.getPath());
-        var tag = new StructureTemplate().save(new CompoundTag());
+        var tag = template.save(new CompoundTag());
         tag.putInt("DataVersion", version);
         try {
             Files.createDirectories(file.getParent());

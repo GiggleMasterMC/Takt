@@ -1,6 +1,6 @@
 # World generation and spawning
 
-[Documentation index](../README.md) Â· [Piglin Donjon benchmark](../benchmarks/piglin-donjon.md)
+[Documentation index](../README.md) · [Piglin Donjon benchmark](../benchmarks/piglin-donjon.md)
 
 ## Chunk access
 
@@ -125,7 +125,7 @@ ScalableLux restored section occupancy and checked edges for the 27 saved `FULL`
 neighbors and pairs with no initialized light arrays. Each check can change light on both sides. Adjacent
 tasks can see different neighbors. Of the 27 tasks, 25 finished before the fixed route started
 
-The route took 13.17 s. The 38 `FULL` calls over 100 Âµs took 439 ms combined. First lighting accounted for
+The route took 13.17 s. The 38 `FULL` calls over 100 µs took 439 ms combined. First lighting accounted for
 318 ms including scheduling. The longest delay before a task was 51 ms at (36, 0), with no other measured
 chunk light task running. Conversion and promotion overlapped the calls for 12 and 13 ms respectively
 
@@ -573,6 +573,37 @@ template blocks. These timings describe the local route. The live six-second spi
 The return visit favoured the baseline, which already held the full templates. A separate trace measured 4.09 ms
 in 253 calls to `Files.notExists` for 82 distinct template IDs during the 8.21 ms start restore. Takt checks for a
 world override even when it knows the resource hash
+
+### World overrides during piece loading
+
+For starts with multiple pieces, Takt checks the common directory on the first verified lookup. If
+`generated/minecraft/structure/ancient_city` is missing, sibling pieces can skip path construction and file
+checks. An existing or inaccessible directory keeps the exact file check. The template repository still wins
+and Takt still verifies the active pack's bytes
+
+The directory result belongs to one synchronous `PiecesContainer.load`. Changing the namespace, top-level
+folder or template manager requires a fresh check. Saving a template, removing a repository entry or reloading
+resources invalidates the result. If an external process creates a missing directory during a load, the next
+load sees it without a pack reload
+
+We repeated the two approaches once per build with verified sizes enabled in both. The table shows elapsed
+milliseconds on the worker for file checks and start restoration, then on the server for the enclosing
+`getChunk` call in `fillStartsForStructure`. The intervals overlap
+
+| Start chunk | Visit | Checks before / after | File checks | Start restore | Chunk request |
+|---|---|---:|---:|---:|---:|
+| (-261, -190) | First | 253 / 1 | 4.436 / 0.066 | 14.97 / 6.77 | 21.34 / 12.06 |
+| (-261, -190) | Reload | 253 / 1 | 4.881 / 0.099 | 9.89 / 2.06 | 20.53 / 6.28 |
+| (-261, -166) | First | 242 / 1 | 2.851 / 0.080 | 6.71 / 2.69 | 8.53 / 4.91 |
+
+Piece counts and ordered bounding box hashes matched across all three loads (283, 283 and 264 pieces).
+The short comparison isolates the number of skipped checks. Worker scheduling and other chunk work can
+also affect the request times
+
+On a separate full-pack route we wrote `medium_ruin_1` as a world override for `city_center_2` between
+visits. The rotated centre changed from 41 x 31 x 18 to 13 x 5 x 8 without a reload. Removing the file
+and running `/reload` restored the original dimensions and ordered hash for all 283 pieces. The empty
+directory still existed, so Takt made one directory check and all 253 file checks
 
 ### Nether fortress edge
 

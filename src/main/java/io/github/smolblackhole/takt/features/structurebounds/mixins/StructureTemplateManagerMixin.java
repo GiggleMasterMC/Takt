@@ -2,7 +2,7 @@ package io.github.smolblackhole.takt.features.structurebounds.mixins;
 
 import io.github.smolblackhole.takt.features.structurebounds.TemplateSizeLookup;
 import io.github.smolblackhole.takt.features.structurebounds.VerifiedTemplateSizes;
-import java.nio.file.Files;
+import io.github.smolblackhole.takt.features.structurebounds.WorldTemplateChecks;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -24,6 +24,7 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(StructureTemplateManager.class)
 abstract class StructureTemplateManagerMixin implements TemplateSizeLookup {
@@ -34,6 +35,8 @@ abstract class StructureTemplateManagerMixin implements TemplateSizeLookup {
 
     @Unique
     private volatile Map<Identifier, Boolean> takt$verifiedTemplates = new ConcurrentHashMap<>();
+
+    @Unique private volatile Object takt$worldGeneration = new Object();
 
     @Override
     @Nullable
@@ -49,10 +52,8 @@ abstract class StructureTemplateManagerMixin implements TemplateSizeLookup {
         }
 
         // Generated templates take precedence and may have different dimensions
-        var generated =
-                worldTemplates.createAndValidatePathToStructure(
-                        id, StructureTemplateManager.WORLD_STRUCTURE_LISTER);
-        if (!Files.notExists(generated)) {
+        var generation = takt$worldGeneration;
+        if (!WorldTemplateChecks.absent(worldTemplates, id, generation)) {
             return null;
         }
 
@@ -63,17 +64,29 @@ abstract class StructureTemplateManagerMixin implements TemplateSizeLookup {
         boolean matches =
                 verified.computeIfAbsent(id, ignored -> entry.matches(resources, resource));
         // A reload can finish while the old resource stream is still open
-        return matches && verified == takt$verifiedTemplates ? entry.size() : null;
+        return matches && verified == takt$verifiedTemplates && generation == takt$worldGeneration
+                ? entry.size()
+                : null;
     }
 
     @Inject(method = "onResourceManagerReload", at = @At("RETURN"))
     private void takt$forgetVerifiedTemplates(ResourceManager resources, CallbackInfo callback) {
         // Replace the map so an in-flight check cannot populate the new resource generation
         takt$verifiedTemplates = new ConcurrentHashMap<>();
+        takt$worldGeneration = new Object();
     }
 
     @Inject(method = "remove", at = @At("RETURN"))
     private void takt$forgetVerifiedTemplate(Identifier id, CallbackInfo callback) {
+        takt$worldGeneration = new Object();
         takt$verifiedTemplates.remove(id);
+    }
+
+    @Inject(method = "save(Lnet/minecraft/resources/Identifier;)Z", at = @At("RETURN"))
+    private void takt$recheckWorldTemplates(
+            Identifier id, CallbackInfoReturnable<Boolean> callback) {
+        if (callback.getReturnValueZ()) {
+            takt$worldGeneration = new Object();
+        }
     }
 }
