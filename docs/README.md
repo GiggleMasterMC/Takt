@@ -19,6 +19,9 @@
 
 ### Experiments
 
+> Takt aims to preserve vanilla behavior. Where mods change it, their behavior is the baseline.
+> Any observed differences are noted below
+
 - [Piston movement](experiments/pistons.md) - Sweep geometry, moving targets and collision queries
 - [Collisions](experiments/collisions.md) - Block contacts, voxel boundaries and fluids
 - [Entity movement](experiments/entity-movement.md) - Movement queues, visited blocks and mob sensors

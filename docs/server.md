@@ -4,13 +4,13 @@
 
 ## Install
 
-Use a dedicated Minecraft 26.3 server with Fabric Loader 0.20.1 or newer and Java 25 or newer. Check the
-[release notes](https://github.com/GiggleMasterMC/Takt/releases/latest) for the build you download. Put the
-[Takt JAR](https://github.com/GiggleMasterMC/Takt/releases/latest) in `mods/` and restart the server. Takt bundles
-the Fabric modules it needs for commands. Carpet support also needs `fabric-networking-api-v1`
+Takt requires a dedicated Minecraft 26.3 server, Fabric Loader 0.20.1 or later and Java 25 or later.
+Check the [release notes](https://github.com/GiggleMasterMC/Takt/releases/latest), put the
+[Takt JAR](https://github.com/GiggleMasterMC/Takt/releases/latest) in `mods/` and restart.
+Takt bundles its command dependencies. Carpet also needs `fabric-networking-api-v1`
 
-Run `/takt status` as an operator. Check `/takt status inactive` for disabled features and `/takt status active` for
-enabled ones. Use `/takt status integration.carpet` to see why a specific feature is on or off
+As an operator, run `/takt status`. Filter by `active`, `inactive` or feature ID.
+For example, `/takt status integration.carpet` explains whether Carpet support loaded
 
 ## Change a setting
 
@@ -26,29 +26,23 @@ feature and appear in the server log
 
 ## TNT settings
 
-Run `/takt status mixin.tnt` to see the seven switches and why each one is active or inactive.
-The default is `[6/7]`. Only `mixin.tnt.targets` is off. Set `mixin.tnt.damage=false` if a mod needs
-every damage callback between primed TNT charges
+`/takt status mixin.tnt` lists all seven switches. Only `mixin.tnt.targets` defaults to off.
+Set `mixin.tnt.damage=false` if a mod needs every damage callback between primed TNT charges
 
-Set `mixin.tnt=false` to disable the whole group, including Lithium's TNT adapter. A child set to `true`
-cannot override a disabled group. To disable only the block rays, leave the group on and set
-`mixin.tnt.rays=false`. Lithium's other adapters keep their own settings
+`mixin.tnt=false` overrides every child setting and disables Lithium's TNT adapter.
+To disable only block rays, set `mixin.tnt.rays=false`. Other Lithium adapters keep their own settings
 
-When upgrading from the separate explosion settings, replace the `mixin.explosion` prefix with `mixin.tnt.`
-on each override in `config/takt.properties`. Keep the suffix and value. For example, a custom damage setting
-becomes `mixin.tnt.damage=true`. Takt ignores old keys and leaves the file entries in place.
-After the upgrade, run `/takt status mixin.tnt` to verify the active settings
+For older configs, replace the `mixin.explosion` prefix with `mixin.tnt.` and keep the suffix and value,
+as in `mixin.tnt.damage=true`. Takt ignores old keys. Verify the result with `/takt status mixin.tnt`
 
 ## Measure tick time
 
-Run `/takt sample start 1200` during the workload you want to measure. Use `/takt sample status` to see progress and
-the last completed sample. The report includes tick times, server thread allocations, process CPU time and GC counters
-when available
+Start a sample with `/takt sample start 1200`. Run `/takt sample status` for progress, tick times,
+server thread allocations, process CPU time and available GC counters. `/takt sample stop` ends the sample
+after the next tick or cancels an empty one
 
-Use `/takt sample stop` to finish on the next completed tick or cancel an empty sample. With Spark installed, the
-status output also shows rolling TPS and MSPT. Use
-[Spark](https://spark.lucko.me/docs/guides/Finding-lag-spikes)
-to see which calls took time
+[Spark](https://spark.lucko.me/docs/guides/Finding-lag-spikes) adds rolling TPS and MSPT to the status
+and can profile individual calls
 
 ### Check player saves
 

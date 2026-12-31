@@ -2,25 +2,23 @@
 
 [Development](docs/development.md) | [Experiments](docs/README.md#experiments) | [Benchmarks](docs/benchmarks/README.md)
 
-Takt borrows a few habits from C++. Give mutable state one owner, keep lifetimes short and make costs visible
-at the call site
+Give mutable state one owner, keep lifetimes short and make costs visible at the call site
 
 ## Development principles
 
-Start with the simplest code that solves the current problem. Add an abstraction when it clarifies ownership
-or removes a repeated decision. On a tick path, check what the abstraction costs after warm-up
+Start simple. Add abstractions to clarify ownership or remove repeated decisions. Measure their cost on the
+tick path after warm-up
 
-Skip work whenever the result is already known. If one entity changes sections, update the affected counts.
-Use a cache as a last resort. Identify its owner and account for builds, misses and invalidation
+Skip work when the result is known. Update only affected counts. Use a cache as a last resort. Identify its owner and
+account for builds, misses and invalidation
 
 ### Mechanical sympathy
 
-Follow the data through the loop. If a scan chases references or boxes primitives, try a flat primitive array
-and check cache locality. When reordering branches, test the hit and miss rates the server actually sees
+Try flat primitive arrays when scans chase references or box values. Check cache locality and test branch
+order with realistic hit and miss rates
 
-Check what the JIT inlines and which allocations survive escape analysis. In the
-[piston sweep](docs/experiments/pistons.md#piston-sweep-geometry), HotSpot C2 eliminated the temporary boxes
-and iterator. Precomputing the boxes gave no consistent speedup across the full push
+Check JIT inlining and escape analysis. HotSpot C2 eliminated the temporary boxes and iterator in the
+[piston sweep](docs/experiments/pistons.md#piston-sweep-geometry)
 
 ## Code conventions
 
@@ -35,29 +33,28 @@ and iterator. Precomputing the boxes gave no consistent speedup across the full 
   of applying results in game order
 - Explain invariants and tradeoffs in comments
 
-## How we optimize a tick
+## Optimizing a tick
 
-Pick one workload and one call site. Start with any profiles we already have
+Pick one workload and one call site. Start with existing profiles
 
-1. **Trace Minecraft.** Follow the caller through the loop and the callbacks it triggers. Identify what runs
-   once per tick, per block and per entity. Note which callbacks can change the next iteration
-2. **Check the installed mods.** Read their mixins and settings. Inspect the transformed method if hooks overlap.
-   In the relevant [experiment](docs/README.md#experiments), note the versions, which mod handles each method
-   and what runs with its patch disabled. Keep observations separate from ideas for a patch
-3. **Find work we can drop.** Count calls and time the suspected operation. For a piston push, separate the
-   entity search, the shape tests and the cost of moving each target. Which calls can we skip entirely?
-4. **Stop early or update only what changed.** Can we reject the query before a chunk lookup, stop at the first
-   match or update a counter as entities enter and leave a section?
-5. **Check the algorithm and the math.** Look in Java, Minecraft and `takt.math` first. If a bit mask or sorted
-   array fits, compare it with the original code. Include sorting and updates
-6. **Add a permanent GameTest.** Cover the shortcut and the boundary where Minecraft takes over again.
-   Use [shared fixtures](docs/development.md#run-gametests) for setup. Keep the expected result in the test
-7. **Check the workload.** Change one thing. Run the scenario checks and use `--plan` to inspect the mod set,
-   variants and JVM count. Identify the counters that must match before interpreting timing data
+1. **Trace Minecraft.** Follow the caller through the loop. Separate work per tick, block and entity.
+   Identify callbacks that can change the next iteration
+2. **Check the installed mods.** Read mixins and settings. Inspect transformed methods where hooks overlap.
+   Record versions, method ownership and behavior with patches disabled in the
+   [experiment](docs/README.md#experiments). Separate observations from proposals
+3. **Find redundant work.** Count calls and time the suspected operation
+4. **Stop early or update only what changed.** Look for avoidable chunk lookups, first matches and counts
+   you can update incrementally
+5. **Check the algorithm and the math.** Check Java, Minecraft and `takt.math` first. Compare alternatives
+   with the original, including sorting and updates
+6. **Add a permanent GameTest.** Test the shortcut and its fallback boundary.
+   Use [shared fixtures](docs/development.md#run-gametests) for setup. State the expected result in the test
+7. **Check the workload.** Change one thing. Run scenario checks and inspect mods, variants and JVM count
+   with `--plan`. Decide which counters must match
 8. **Compare both orders.** Run [ABBA or BAAB](docs/benchmarks/README.md#compare-builds-under-load) from the
-   same world. Each fresh JVM defaults to 7,200 warm-up and 2,400 measured ticks. For continuous TNT
-   waves, use the [longer windows](docs/benchmarks/README.md#check-warm-up). Check equivalent work first.
-   Report each pair, CPU time, allocations, p99 and the worst tick
+   same world. Each fresh JVM defaults to 7,200 warm-up and 2,400 measured ticks. Use
+   [longer windows](docs/benchmarks/README.md#check-warm-up) for continuous TNT waves.
+   Verify equivalent work before reporting CPU time, allocations, p99 and the worst tick per pair
 
 ## Preserve game behavior
 
@@ -75,14 +72,24 @@ once in `TaktConfig` at startup. Check that `/takt status` explains why a featur
 
 ## Investigate slower ticks
 
-Follow a spike when it recurs at the same event or follows the patch across both run orders. Compare calls per tick
-and time per call downstream. A faster search can reach more candidates per second with the same checks per tick
+Investigate spikes that recur at the same event or follow the patch in both orders. Compare downstream calls
+per tick and time per call at that event across runs. Start with existing traces, then use Spark for stacks
+or JFR for waits if needed
 
-Start with existing traces. If a specific question remains, use Spark for stacks or JFR for waits. Match the same
-event across runs. For a delayed save, count and time writes that fell back to the tick thread
+Retain all four runs and report unexplained spikes. If a regression repeats, the patch stays experimental until
+the fix passes both orders. Add a [follow-up](TODO.md) only with a check that distinguishes likely causes
 
-Keep all four runs. Report what remains unexplained. Keep a repeatable regression experimental until the fix passes
-both orders. Add a [follow-up](TODO.md) only if you can name a check that distinguishes the likely causes
+## Writing up experiments
+
+Use only the sentences needed to explain the result. Four or five usually suffice.
+Name the change and workload, show the measurements in a table and explain the decision.
+Skip numbers already in the table and details that didn't affect the conclusion
+
+Use past tense for measurements and present tense for what Takt does. State the
+[baseline](docs/README.md#experiments) once per page. Report deviations and untested cases.
+Put follow-up work in [TODO](TODO.md)
+
+Omit the Oxford comma throughout the docs
 
 ## Before opening a PR
 

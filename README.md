@@ -6,9 +6,7 @@
 
 **Takt is a performance mod for dedicated Minecraft servers running Fabric**
 
-A single dungeon can contain thousands of structure pieces. When Minecraft checks where a monster can spawn, Takt
-narrows the search to pieces that intersect the current chunk. It also spreads player saves across ticks and skips
-work during entity movement and portal creation
+Takt reduces work during mob spawning, player saves, entity movement and structure loading
 
 [Download Takt](https://github.com/GiggleMasterMC/Takt/releases/latest) ·
 [Server guide](docs/server.md) · [Features](docs/features.md) · [Benchmarks](docs/benchmarks/README.md)
@@ -17,7 +15,7 @@ work during entity movement and portal creation
 
 1. Check the [server requirements](docs/server.md#install) and download the JAR from the latest release
 2. Put the JAR in `mods/` and restart the server. Replace the old JAR when upgrading
-3. Run `/takt status` as an operator. Check the [feature list](docs/features.md) for defaults and optional patches
+3. Run `/takt status` as an operator
 
 Players can join without installing Takt
 
@@ -25,9 +23,8 @@ Players can join without installing Takt
 
 ### Full modpack
 
-We ran five Carpet players on a server with [152 mod JARs](docs/benchmarks/mod-versions.md#full-pack), including
-Lithium, C2ME, FerriteCore, ModernFix and VMP. Each run used a fresh JVM, 7,200 warm-up ticks and 2,400 uncapped
-ticks. We reversed the order for the second pair
+Five Carpet players ran with [152 mod JARs](docs/benchmarks/mod-versions.md#full-pack).
+Each JVM ran 7,200 warm-up and 2,400 uncapped ticks. The second pair reversed the order
 
 | Pair | Takt |    TPS | p99 (ms) | Max (ms) | CPU (ms/tick) |
 | ---- | ---- | -----: | -------: | -------: | ------------: |
@@ -36,13 +33,13 @@ ticks. We reversed the order for the second pair
 | 2    | On   | 423.76 |     4.14 |    19.67 |          3.48 |
 | 2    | Off  | 390.42 |     4.35 |    13.90 |          3.61 |
 
-Takt raised throughput by **7.5% and 8.5%**. The longest tick grew in both pairs. All four peaks overlapped GC.
-The [full report](docs/benchmarks/full-pack.md#worst-tick-follow-up) covers the follow-up runs and the GC timings
+Throughput rose **7.5% and 8.5%**. The longest tick grew in both pairs.
+All four peaks [overlapped GC](docs/benchmarks/full-pack.md#worst-tick-follow-up)
 
 ### Piglin Donjon
 
-The [structure index test](docs/benchmarks/piglin-donjon.md) used a Dungeons and Taverns dungeon with 14,867 pieces.
-The index and linear search agreed on piece hits and monster spawn lists at all 2,500 test positions
+The [structure index test](docs/benchmarks/piglin-donjon.md) checked monster spawns at 2,500 positions
+in a Dungeons and Taverns dungeon with 14,867 pieces
 
 | Search     | Uncapped TPS | Time per query |
 | ---------- | -----------: | -------------: |
@@ -55,10 +52,10 @@ C2ME, FerriteCore, ModernFix and VMP
 ## What Takt optimizes
 
 - **Spawning** skips the biome lookup for most mob categories and indexes large jigsaw structures
-- **Player saves** spread across ticks. Takt flushes the new file before replacing the previous save
+- **Player saves** spread across ticks. Takt flushes each file before replacing the previous save
 - **Entity movement** starts with a smaller buffer. Short moves can skip intermediate block checks
-- **Portals** reuse the current chunk while checking potential portal sites
-- **Structure loading** uses verified template dimensions to avoid decoding a full template just to get its size
+- **Portals** reuse the current chunk when checking sites
+- **Structure loading** uses verified dimensions to skip decoding entire templates
 
 See the [feature list](docs/features.md) for defaults and optional integrations
 

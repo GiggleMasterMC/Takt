@@ -1,12 +1,10 @@
 # Takt features
 
-Parent: [Documentation index](README.md)
+[Documentation index](README.md)
 
 Set the feature ID in `config/takt.properties` and restart. Use `/takt status` to check what loaded
 
 Indented options require their group. Each keeps its own default unless you override it
-
-Gradle reads package and mixin annotations. Run `./gradlew updateFeatureDocs` after changing a feature
 
 - `integration.carpet` (On by default)
   Initialize the Fabric packet context for Carpet players

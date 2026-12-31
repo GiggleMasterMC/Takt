@@ -1,6 +1,6 @@
 ## Why
 
-<!-- Link the issue or profile. What did you see, and how can we repro it? -->
+<!-- Link the issue or profile. What happened? How can someone reproduce it? -->
 
 ## Before and after
 
@@ -8,7 +8,7 @@
 
 ## Test setup
 
-<!-- List the versions you actually ran. Link the full mod list for a large pack -->
+<!-- List the versions tested. Link the mod list for a large pack -->
 
 - Minecraft / Fabric Loader / Java
 - Mods and versions
@@ -26,7 +26,7 @@ Include in-game checks, reloads or GameTests where relevant -->
 
 ## A/B results
 
-<!-- Perf PRs only. Drop this section for other changes. Use the same starting world and workload.
+<!-- For performance changes, use the same starting world and workload in both orders.
 Run A/B and B/A with 7,200 warm-up ticks and 2,400 measured ticks per JVM. Link all four runs -->
 
 | Metric                      | Before | After |

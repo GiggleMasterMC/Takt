@@ -4,8 +4,8 @@
 
 ## Server performance mods
 
-Both prepared fixtures use Minecraft 26.3, Fabric Loader 0.20.1, Fabric API 0.170.0+26.3 and Carpet 26.3+v260915.
-The second adds these five JARs. The full pack used the same builds
+Both fixtures use Minecraft 26.3, Fabric Loader 0.20.1, Fabric API 0.170.0+26.3 and Carpet 26.3+v260915.
+The second fixture adds the five performance mods below at the versions used in the full pack
 
 | Mod            | Build             | Check for overlap in                      |
 | -------------- | ----------------- | ----------------------------------------- |
@@ -17,8 +17,8 @@ The second adds these five JARs. The full pack used the same builds
 
 ## Full pack
 
-The [full-pack comparison](full-pack.md) used these 152 JARs and the tick probe. Takt runs added the Takt JAR.
-Each entry lists the filename without `.jar`. Some custom builds marked `local` are only available locally
+The [full-pack comparison](full-pack.md) used 152 JARs plus the tick probe and, when enabled, Takt.
+Filenames omit `.jar`. Some builds marked `local` are unpublished
 
 <details>
 <summary>Full pack inventory</summary>

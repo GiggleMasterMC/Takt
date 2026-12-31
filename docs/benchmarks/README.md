@@ -2,14 +2,14 @@
 
 [Project README](../../README.md) · [Mod versions](mod-versions.md) · [Experiments](../README.md#experiments)
 
-- [Full modpack](full-pack.md) compares Takt on and off with five Carpet players and two warm-up lengths
-- [Piglin Donjon](piglin-donjon.md) compares the structure index with linear search during spawn checks
-- [Server performance mods](server-mods.md) outlines the planned 20 TPS and uncapped comparisons
+- [Full modpack](full-pack.md) tests Takt with five Carpet players and two warm-up lengths
+- [Piglin Donjon](piglin-donjon.md) compares indexed and linear spawn checks
+- [Server performance mods](server-mods.md) covers planned 20 TPS and uncapped tests
 
 ## Compare builds under load
 
-Use the [development setup](../development.md#run-the-project-checks) and a local Fabric server with Carpet
-and Fabric API. Choose three CPU indexes on separate physical cores with `--cpus` (default `0,2,4`)
+Follow the [development setup](../development.md#run-the-project-checks). Use a local Fabric server with Carpet and
+Fabric API. Choose three CPU indexes on separate physical cores with `--cpus` (default `0,2,4`)
 
 ```sh
 ./gradlew jar benchmarkProbeJar
@@ -19,50 +19,38 @@ python -m tools bench mixed --output mixed-run --jfr
 python -m tools report mixed-run
 ```
 
-`prepare` generates a fresh world under `.local/fixtures/modpack`. Pass `--fixture NAME` to prepare or run another
-fixture. Its world and mod inventory must match the recorded hashes. Each JVM gets a disposable working copy.
-Use `--keep-server` only for debugging. Use a fresh output name under `.local/results/` for each comparison
+`prepare` creates `.local/fixtures/modpack`. Switch fixtures with `--fixture NAME`.
+Each JVM gets a temporary copy after world and mod hash checks. Use `--keep-server` to retain it.
+Choose a fresh output name under `.local/results/`
 
-- `pistons`, `piston-farm` and `piston-single` toggle `mixin.pistonmovement` by default. Use `--no-feature` to compare
-  A without Takt against B with the current build. Other scenarios default to that comparison
-- `--feature mixin.pistonmovement` disables the feature on A and enables it on B using the same build.
-  The runner reads IDs, groups and defaults from each JAR. It clears inherited Takt overrides in the working copy
-- `--feature mixin.tnt` compares the disabled group with its defaults. Use `--feature mixin.tnt.damage` to
-  change only damage. Add `--plan` to inspect the effective switches before starting a server
-- `--baseline .local/reference.jar` compares a reference with the current build. Select another candidate with
-  `--build PATH`. For two complete boolean configs use `--config A.properties B.properties` on a shared build.
-  The runner rejects pairs that leave every optimization unchanged, such as toggling damage under a disabled group
-- `--minimal` selects Carpet and Fabric API. Use `--with ID` and `--without ID` to adjust the selection.
-  `--matrix` runs the four Lithium/VMP combinations. Keep the full pack for a world built with modded blocks
-  and points of interest. Removing their mods can invalidate the saved world
-- `--load sticky-blocks=2` sets the number of sticky blocks per piston row (0 to 10). Repeat the option to
-  compare specific loads. Each selected load gets four runs in every selected mod environment.
-  Use `python -m tools bench pistons --load sticky-blocks=2 --load sticky-blocks=6 --plan` to preview eight JVMs
-- `--sprint` runs uncapped. At 20 TPS each JVM takes six minutes to warm up and two minutes to measure.
-  TNT and piston scenarios require sprint
-- `--order ABBA` starts with the baseline. `--order BAAB` starts with the candidate. A and B keep their
-  builds and settings. By default the runner uses the result name as a random seed to choose one order
-  for the whole matrix. Use the same `--output` for preview and execution
-- `--order AAAA` or `--order BBBB` measures one variant in four fresh JVMs. The runner still checks both
-  variants in untimed replays where required. Controls are opt-in. The report shows all four measurements
-  and their spread (highest divided by lowest, minus one)
-- `vertical` needs the local fixed-order probes and candidate in `.local/experiments/vertical/`. It targets
-  200 TPS so C2ME can activate the trigger chunk inside the measurement. Use `--no-sprint` for 20 TPS.
-  The runner writes `vertical.json` only after all four placement, RNG and block-state checks pass
-- `worldgen` uses Chunky completion time. Choose `--dimension`, `--center X Z` and `--radius` outside the prepared
-  workload. Compare the same number of chunks. This measurement has no fixed tick window
+- `--feature mixin.pistonmovement` turns the feature off in A and on in B. This is the default for `pistons`,
+  `piston-farm` and `piston-single`. `--no-feature` compares against a server without Takt
+- `--feature mixin.tnt` compares the disabled group with its defaults. `--feature mixin.tnt.damage` isolates damage.
+  The runner clears inherited overrides. Preview each JAR's settings with `--plan`
+- `--baseline .local/reference.jar` compares a reference JAR with the current build or `--build PATH`.
+  `--config A.properties B.properties` compares two configs on one build. The runner rejects ineffective changes
+- `--minimal` loads Carpet and Fabric API. Adjust with `--with ID` or `--without ID`. `--matrix` tests all four
+  Lithium/VMP combinations. Removing mods that own blocks or points of interest can invalidate the world
+- `--load sticky-blocks=2` sets two sticky blocks per row (range 0 to 10). Each load adds four JVMs per mod set.
+  Preview two loads with `python -m tools bench pistons --load sticky-blocks=2 --load sticky-blocks=6 --plan`
+- `--sprint` uncaps the server. TNT and pistons require it
+- `--order ABBA` starts with the baseline and `--order BAAB` with the candidate. Otherwise `--output` seeds the
+  matrix order. Use the same name for preview and execution
+- `--order AAAA` or `--order BBBB` runs one variant four times and reports the spread (highest / lowest minus one).
+  Required untimed replays still check both variants
+- `vertical` needs probes and a candidate in `.local/experiments/vertical/`. Its 200 TPS target lets C2ME activate
+  the trigger chunk. `--no-sprint` selects 20 TPS. All four placement, RNG and block-state checks must pass before
+  `vertical.json` appears
+- `worldgen` times Chunky for equal chunk counts without a fixed tick window. Set `--dimension`, `--center X Z` and
+  `--radius` outside the prepared workload
 
-Each tick comparison starts four JVMs. By default each warms up for 7,200 ticks and measures 2,400.
-The runner freezes the builds and probe, records the effective mod and feature states and checks the requested
-settings before warm-up. It marks a run complete with `taktbench-complete` after shutdown and validation.
-The report withholds medians for incomplete runs, wrong order or unequal work. It reads the saved metrics and
-units from the manifest, so you can remove or change a scenario and still inspect its runs. Results predating
-the metric schema need a new run
+By default, four JVMs per tick comparison each run 7,200 warm-up ticks and 2,400 measured ticks (six and two minutes
+at 20 TPS). The runner freezes builds and probes, checks mods and settings before warm-up and writes
+`taktbench-complete` after shutdown and validation. Incomplete runs, wrong order or unequal work suppress medians.
+Offline reports need the saved metric schema. Remeasure older runs without it
 
-For ABBA and BAAB the report compares runs 1 and 4, then 2 and 3. A warning marks the slower run
-when its time is at least 20% higher than the faster one. For the worst tick the threshold is 2x.
-These are review thresholds. Both samples stay in the report. If the controls move with the target,
-check the other starting order before attributing the difference to the patch
+ABBA and BAAB pair runs 1 and 4, then 2 and 3. The report flags differences of at least 20% (2x for the worst tick).
+Try the opposite order if controls drift
 
 ### Check warm-up
 
@@ -72,35 +60,31 @@ python -m tools bench tnt-waves --baseline .local/reference.jar --order BBBB --o
 python -m tools bench tnt-waves --baseline .local/reference.jar --order AAAA --continuous --output waves-long
 ```
 
-`--continuous` runs `tnt-waves` in one sprint. At tick 40,800 the probe reads the scoreboard and JVM counters.
-The next 12,000 ticks count towards the result. The probe writes both windows after tick 52,800.
-Host load and optional profiles cover the whole sprint. The report checks that the two windows share a
-boundary and prints the time between the last warm-up tick start and the first measured tick start
+`--continuous` runs `tnt-waves` in one sprint with 40,800 warm-up ticks and 12,000 measured ticks. Profiles cover
+the whole sprint. The report checks the shared boundary and shows the gap between tick starts there
 
-Compare the end of warm-up with each half of the measurement (1,200 ticks by default, 6,000 with
-`--continuous`). For TNT waves the report splits each window into setup, blast and remaining ticks.
-Check for the same trend across fresh JVMs.
-`jitMillis` records aggregate JVM compiler time per 600 ticks. Concurrent compiler threads can exceed
-elapsed time. The counter covers every method in the JVM. A value of -1 means the counter was unavailable
+Across fresh JVMs, compare late warm-up with each measurement half (1,200 ticks or 6,000 with `--continuous`). TNT
+reports separate setup, blast and other ticks
 
-The tick runner saves warm-up and measurement counters separately. The host samples bracket the probe commands,
-so they include console latency. `taktbench-host.json` records CPU load by logical processor, available memory
-and CPU temperature when a supported Linux sensor is present. On Windows, processor performance is relative to
-nominal frequency on each selected core. Missing counters appear as `n/a`. `taktbench-background.json` lists up
-to five other processes by CPU time over the full workload. It covers processes present at both boundaries.
-Vertical scans use one host sample across both phases. Chunky has no tick probe or JIT windows
+- `jitMillis` sums compiler time across JVM threads per 600 ticks. It can exceed elapsed time. `-1` means
+  unavailable
+- `taktbench-host.json` records logical CPU load, available memory and supported Linux temperatures. Windows reports
+  each selected core's performance relative to nominal frequency. Missing counters show `n/a`
+- `taktbench-background.json` ranks up to five other processes by CPU time. Only processes present at both
+  boundaries qualify
+
+Host samples include console latency. Vertical scans sample both phases together. Chunky has no tick probe or JIT
+windows
 
 ### Read the results
 
-The mixed workload uses five Carpet players. Two walk separate routes, one fights husks, one harvests wheat and
-one places blocks. Check both waypoint counts, kills, harvests and placements before comparing tick times
+Check the five Carpet players' waypoints, kills, harvests and placements before comparing timings
 
-The probe records tick durations, start times, allocations and CPU time. Intervals between tick starts include waits.
-For 2,400 ticks the report shows 2,399 intervals, their p50, p95 and p99, the longest interval with tick numbers and the
-first tick's duration, and how many intervals lasted at least 100 ms (two ticks at 20 TPS)
+The 2,399 intervals between 2,400 tick starts include waits. Check p50, p95, p99, the longest interval, first tick
+duration and the count at or above 100 ms alongside CPU time and allocations
 
-With `--jfr`, compare heap after GC, pause durations and how many ticks at or above p99 overlapped a pause.
-Add `--spark` for a local profile if the server has Spark
+`--jfr` shows heap after GC, pause lengths and overlap with ticks at or above p99. `--spark` adds a local profile if
+Spark is installed
 
 ```sh
 python -m tools report mixed-run --jfr-tool /jdk/bin/jfr
@@ -108,8 +92,7 @@ python -m tools report mixed-run --jfr-tool /jdk/bin/jfr
 
 ## Replay a behavior change
 
-Use `replay` to check one invariant before spending time on a full comparison. Each case starts two fresh
-Fabric servers on seed 321. A and B use the same probe and mod set. The replays have no warm-up or timing verdict
+`replay` compares two fresh Fabric servers with seed 321, one probe and one mod set without warm-up or timing
 
 ```sh
 python -m tools replay all --plan
@@ -121,69 +104,62 @@ python -m tools replay tnt-carpet --pack --feature mixin.tnt.rays
 python -m tools replay cold-access --with c2me
 ```
 
-By default the replays use Fabric API and Carpet. Add individual mods with `--with ID` or select the fixture's
-mod set with `--pack`. The build, feature and config options work as in `bench`. Tracking requires VMP, so
-the runner adds it for that case and skips the two matrix entries without VMP
+Replays load Fabric API and Carpet by default. `--with ID` adds a mod and `--pack` loads the fixture's mods. Build,
+feature and config options follow `bench`
 
-- `pistons` pushes two stacks of 3,000 TNT, each with 64 item stacks in the same section. It checks every
-  displacement and compares ordered movement hashes separately for free space and a wall
-- `tracking` follows 3,000 TNT through VMP's tick 200 handoff, a section change, 500 removals and a new arrival.
-  VMP chooses the initial tracker order. Each run checks subsequent visits against that order
-- `path` retries an unloaded target, closes and reopens a bridge and checks the nodes on shifted routes
-- `inventory` verifies listener order across eight changes, including the repeatable powder criterion when present
-- `save-phase` checks current and previous player NBT across four saves. The CSV separates capture, temp file,
-  write and replacement. Write includes compression and sync
-- `donjon` needs the local 14,867 piece boxes in `.local/experiments/donjon/donjon-boxes.csv`. It checks
-  59,734 positions against linear search and records box checks for both lookup paths
-- `cold-access` requests structure references twice for six fresh Nether chunks, then requests full chunks.
-  The CSV includes status, tickets, elapsed time, CPU time and server thread waits. Waits include nested work
-- `tnt` runs the [TNT parity check](#tnt-explosions) without the timed waves. Compare A and B within each
-  mod combination. With Lithium the block and drop hashes and the next RNG draw can differ from a run without it
-- `tnt-carpet` calls `ServerLevel.explode` with `optimizedTNT` and a player 96 or 16 blocks away.
-  Check six Carpet calls, ordered positions, the next RNG draw per blast and the three nearby packet counts.
-  The second pair sets `tntRandomRange` to 0.5 and enables `mergeTNT`. The last pair disables block damage.
-  The replay exercises the explosion path only. It never ticks or merges primed entities
+- `pistons` checks displacements and ordered movement hashes for two stacks of 3,000 TNT in open space and against a
+  wall
+- `tracking` adds VMP and skips matrix entries without it. It checks later visits against VMP's initial order
+  through the tick 200 handoff, a section change, removals and a new arrival
+- `path` checks retries, bridge closures and shifted routes
+- `inventory` checks listener order and the repeatable powder criterion when present
+- `save-phase` checks current and previous player NBT across four saves. The CSV's write phase includes compression
+  and sync
+- `donjon` compares indexed and linear lookups at 59,734 positions using the local piece boxes in
+  `.local/experiments/donjon/donjon-boxes.csv`
+- `cold-access` requests structure references twice before loading six fresh Nether chunks. Server waits include
+  nested work
+- `tnt` runs the [TNT parity check](#tnt-explosions) without timed waves. Compare within each mod set because
+  Lithium can change block and drop hashes and the next RNG draw
+- `tnt-carpet` checks six `ServerLevel.explode` calls with `optimizedTNT`, ordered positions, RNG and nearby
+  packets. It varies player distance, `tntRandomRange`, `mergeTNT` and block damage without ticking or merging primed
+  entities
 
-The report reads the recorded results again. A missing trace or changed observation fails the comparison.
-Keep CSV diagnostics separate from the deterministic results in `taktbench-replay.json`
+The report rechecks `taktbench-replay.json` separately from CSV diagnostics. Missing traces or changed observations
+fail the comparison
 
 ## Run a stress scenario
 
-To add a workload, see [Add a benchmark scenario](../development.md#add-a-benchmark-scenario)
+See [Add a benchmark scenario](../development.md#add-a-benchmark-scenario) to define another workload
 
-Each arena starts in a fresh copy of the fixture. The runner checks populations and items at setup, after
-warm-up and at the end. Only bridge scenarios need a Carpet player. All arenas except TNT run in the Overworld
+The runner checks populations and items in a fresh arena at setup, after warm-up and at the end. Only bridge
+scenarios need a Carpet player. Only TNT runs outside the Overworld
 
-- `fire` keeps 240 sheep burning with regeneration. Both effects last 12,000 ticks
-- `flock` keeps 320 chickens ticking in a fenced pen
-- `drops` spaces 2,304 netherrack items on the ground
-- `moving-drops` sends 2,304 block items through 288 water channels over packed ice with a dry ice runout
-- `bridge` lures 12 cows back and forth with wheat across a one-block-wide crossing
-- `bridge-drops` adds items on the crossing and a separate field of drops below
-- `combined` runs `fire`, `flock`, `drops` and the item-covered crossing together
-- `hopper-transfer` uses 64 active hoppers, each feeding an empty barrel from a barrel with 24 stacks
-- `hopper-idle` locks the same 64 hoppers with the same starting inventories
-- `item-merging` spawns waves of single items at age -6,000 in 36 separate cells
-- `pistons` checks 16 sticky pistons moving different concrete colors out and back every 20 ticks
-- [`piston-farm`](#piston-farm) adds ten slime or honey blocks to each lane
-- [`piston-single`](#piston-farm) spaces the 16 pistons four blocks apart and powers each separately
-- [`tnt`](#tnt-explosions) checks repeated detonations, block drops and two bursts of 10,000 TNT
-- [`tnt-waves`](#small-tnt-waves) measures setup, visibility and drops without the two large bursts
-- [`tnt-drops`](#explosion-drops) splits block interactions by the number of stacks spawned
+- `fire` burns 240 regenerating sheep for 12,000 ticks
+- `flock` keeps 320 chickens in a pen
+- `drops` places 2,304 netherrack items on the ground
+- `moving-drops` sends 2,304 items through 288 packed-ice water channels with a dry runout
+- `bridge` lures 12 cows across a one-block-wide crossing. `bridge-drops` adds items on and below it
+- `combined` runs `fire`, `flock`, `drops` and the item-covered crossing
+- `hopper-transfer` links barrels through 64 hoppers with 24 stacks per source barrel. `hopper-idle` locks them
+- `item-merging` spawns single items at age -6,000 in 36 cells
+- `pistons` moves colored concrete every 20 ticks. [`piston-farm`](#piston-farm) adds ten sticky blocks per lane.
+  [`piston-single`](#piston-farm) powers each piston separately at four-block intervals
+- [`tnt`](#tnt-explosions) includes large bursts. [`tnt-waves`](#small-tnt-waves) skips them.
+  [`tnt-drops`](#explosion-drops) groups interactions by stack count
 
 ```sh
 python -m tools bench moving-drops --feature mixin.watercurrent --output item-stress --sprint --jfr --movement-queue
 ```
 
-The report counts crossings, distinct cows that crossed, hopper transfers and merges. Fixed drops have unlimited
-lifetime and a pickup delay that prevents pickup and merging. Use `item-merging` for normal merges
+Fixed drops never expire and can't merge or be picked up. Use `item-merging` for normal merges
 
-In `moving-drops`, commands return items to the same lane after the runout during measurement. Compare passes,
-moving items, item units, entity counts and `flow_recycled` before comparing TPS
+`moving-drops` returns items to their lanes on a fixed schedule. Before comparing TPS, check passes, moving items,
+item units, entity counts and `flow_recycled`
 
 With `--sprint`, `moving-drops` freezes the world before spawning items. Each sprint adds one transition tick before
-the next freeze. The runner checks elapsed game time at all three boundaries and rejects returns on either transition
-tick. The return schedule stays fixed across variants
+refreezing. The runner verifies elapsed game time at all three boundaries and rejects returns on either transition
+tick
 
 ## Piston farm
 
@@ -193,51 +169,45 @@ python -m tools bench piston-farm --without lithium --output piston-farm-plain
 python -m tools bench piston-single --baseline .local/reference.jar --output single-strokes
 ```
 
-Sixteen sticky pistons move parallel rows every 20 ticks. Slime and honey alternate so neighboring rows stay
-independent. Each row ends in a different concrete color. At both ends of a stroke the pack checks the piston,
-every block in the row and the space left behind. The measurement requires 1,920 pushes and 1,920 returns
+Sixteen sticky pistons move alternating slime and honey rows every 20 ticks. The pack checks blocks and vacated
+space at both ends of each stroke. Measurement requires 1,920 pushes and 1,920 returns
 
-Check `taktbench-pistons.json` in each run directory. Compare `resolutions`, `movements` and `airNeighbors`
-before comparing `resolveNanos` and `moveNanos`. The latter times `moveBlocks` including its own resolution.
-Extension checks also resolve before the event. Adding the two times would count some work twice.
-The tick samples include moving block entities, redstone and the position checks
+Compare `resolutions`, `movements` and `airNeighbors` in `taktbench-pistons.json` first. Don't add `resolveNanos` to
+`moveNanos`, which includes resolution inside `moveBlocks`. Extension checks also resolve before the event. Tick
+times include moving block entities, redstone and position checks
 
-Match the zero-based `index` in `taktbench-pistons.csv` to the data row in `taktbench-ticks.csv`.
-`pushes` and `pulls` count calls to `moveBlocks` by direction. Use them to find the stroke, then compare
-its resolver and movement times with the whole tick and any overlapping JFR pauses
+Join `taktbench-pistons.csv` and `taktbench-ticks.csv` by zero-based `index`.
+Use `pushes` and `pulls` to locate strokes, then check JFR for overlapping pauses
 
-For `piston-single`, use a reference JAR that keeps event deduplication and omits the moving head check
-to isolate the extra read. Each sticky piston moves one concrete block. On rows with `pushes`, compare
-the whole tick and `checkNanos`, the total time inside `checkIfExtend` including the front block read.
-`blocked` counts calls that returned false from `resolve`. Checks skipped before `resolve` never count as blocked
+For `piston-single`, isolate the front block read with a reference JAR that retains event deduplication but omits
+the moving head check. On push ticks compare total duration and `checkNanos` (all of `checkIfExtend`). Only a false
+`resolve` result counts as `blocked`
 
-Compare `pistonTicks` and the per-tick `tickOrder` hashes (position and direction) across runs.
-`pistonListeners` and `otherListeners` count Lithium world border registrations from moving pistons
-and other block entity tickers. Both counters stay zero without Lithium's border cache
+Compare `pistonTicks` and `tickOrder` hashes across runs. `pistonListeners` and `otherListeners` count world border
+registrations by moving pistons and other block entity tickers. Both stay zero without Lithium's border cache
 
 ## TNT explosions
 
-The [explosion experiments](../experiments/explosions.md) cover block rays, drops, damage and knockback.
-The piston feeds charges into the test. For movement costs, see the [piston experiments](../experiments/pistons.md)
+See the [explosion experiments](../experiments/explosions.md) for blast costs and the
+[piston experiments](../experiments/pistons.md) for movement
 
-Use the probe, `--sprint` and a disposable Nether reaching Y 223. Setup replaces blocks around (648, 208, 8).
-Each 20-tick wave pushes 12 TNT with a piston. A separate charge breaks netherrack outside the stack to count drops
-before cleanup. The runner checks pushes, drops and explosions in both intervals. The measured window contains 120 waves
+Use the probe, `--sprint` and a disposable Nether reaching Y 223. Setup replaces blocks around (648, 208, 8). Each
+20-tick wave pushes 12 TNT and detonates a separate charge for drops. The runner checks pushes, drops and explosions
+during warm-up and 120 measured waves
 
 ```sh
 python -m tools bench tnt --feature mixin.tnt.damage
 ```
 
-Before warm-up, two separate JVMs run a controlled pair of explosions with drops enabled. The runner compares
-the ordered hits, damage, success flags, impulses, resulting velocities, block changes, drops and the next RNG draw.
-The report repeats that check from `parity/`. A mismatch stops the comparison. The four timed JVMs load no trace
-hooks. Their 10,000-TNT bursts check explosion counts only
+Two untimed JVMs compare ordered hits, damage, success flags, impulses, velocities, block changes, drops and the
+next RNG draw. Mismatches stop the comparison. Reports recheck `parity/`
 
-The probe seeds explosions by index within each tick. After the waves the scenario disables drops and fires 10,000 TNT
-at 49 positions above obsidian with four glass blocks and three iron golems. It repeats the setup in the same JVM.
-Each burst must finish in one tick. Read `first-ticks.csv` and `repeat-ticks.csv` for durations and the matching
-`*-metrics.json` files for CPU and allocation. The report covers only the waves. A command limit during setup or
-waves invalidates the run. A later limit in a burst invalidates that burst's timing even if all TNT exploded
+Each timed JVM omits trace hooks and seeds explosions by index within a tick. After the waves it fires two 10,000
+TNT bursts without drops. Each burst must finish in one tick. Only explosion counts are checked for bursts. Hitting
+the command limit during setup or waves invalidates the run. During a burst it invalidates only that burst's timing
+
+Reports cover waves. For bursts, read `first-ticks.csv` and `repeat-ticks.csv` for duration and `*-metrics.json` for
+CPU and allocations
 
 ### Small TNT waves
 
@@ -246,15 +216,13 @@ python -m tools bench tnt-waves --output visibility
 python -m tools bench tnt-waves --baseline .local/reference.jar --output floor
 ```
 
-`tnt-waves` runs the same parity check and waves. It toggles `mixin.tnt.visibility` unless you supply a
-baseline or another feature. Match the zero-based `index` in `taktbench-waves.csv` to rows in `taktbench-ticks.csv`.
-`spawned` marks setup and `blasts` marks detonations. The report compares median tick times for these two
-groups and the remaining ticks separately. Use setup as a control when changing explosion rays
+`tnt-waves` runs parity and waves with `mixin.tnt.visibility` as the default switch. Join `taktbench-waves.csv` and
+`taktbench-ticks.csv` by zero-based `index`. Compare median times for setup (`spawned`), detonations (`blasts`) and
+other ticks separately. Use setup as a control for ray changes
 
-Compare TNT targets with calls to `getSeenPercent` (`tntTraces`). Each skipped call avoids a grid of rays.
-`tickBytes` measures server thread allocations. Windows reports thread time in coarse steps, so the probe reads
-`cycles` with `QueryThreadCycleTime`. Linux records `cpuNanos`. Both exclude work between ticks.
-Use `serverCpuNanos` in the metrics file for the whole window
+Compare targets with `getSeenPercent` calls (`tntTraces`). `tickBytes` measures server thread allocations. Windows
+`cycles` (`QueryThreadCycleTime`) and Linux `cpuNanos` exclude work between ticks. Use `serverCpuNanos` for the
+whole window
 
 ### Explosion drops
 
@@ -263,22 +231,20 @@ python -m tools bench tnt-drops --output drops
 python -m tools bench tnt-drops --baseline .local/reference.jar --output iterator
 ```
 
-`tnt-drops` toggles `mixin.tnt.drops`. Supply a baseline to compare two builds at their defaults.
-The isolated charge breaks one Netherrack block. The other twelve charges give empty and multi-stack cases
+`tnt-drops` toggles `mixin.tnt.drops`. Supply a baseline to compare build defaults. The isolated charge breaks one
+netherrack block. The other twelve charges cover empty and multi-stack drops
 
-Compare rows in `taktbench-drops.csv` in file order. Each explosion records its tick index, affected block
-count, stack and item counts and a hash of item IDs, counts and block positions in spawn order.
-`nanos` and `bytes` cover the whole block interaction, including loot generation (`loot`), stack merging
-(`collect`) and item spawning (`spawn`). Group by `stacks` and compare the same phase across runs
+Compare `taktbench-drops.csv` in file order, including counts and spawn-order hashes. Group by `stacks` and compare
+the same phase across runs. Total `nanos` and `bytes` include loot generation (`loot`), merging (`collect`) and
+spawning (`spawn`)
 
 ## Trace movement queues
 
-In the [stress example](#run-a-stress-scenario), set `mixin.entitymovement=false` in A and `mixin.entitymovement=true`
-in B. Keep everything else identical. Repeat both orders without `--movement-queue` to compare throughput
+In the [stress example](#run-a-stress-scenario), replace `mixin.watercurrent` with `mixin.entitymovement` (off in A,
+on in B). Repeat both orders without `--movement-queue` for throughput
 
-On Java 25 the trace opens `java.util` to read the backing array length after each movement. The first addition sets
-the initial capacity. The probe tracks capacity across clears, additions, peak size and growths per tick
+On Java 25 the trace opens `java.util` to track array capacity across additions and clears. The first addition sets
+initial capacity
 
-Read `taktbench-warmup-ticks.csv` and `taktbench-ticks.csv` separately. The report counts growths on ticks at or
-above p99 in each window. Check GC overlap with `--jfr` and inspect the preceding work before attributing a spike
-to queue growth
+Read `taktbench-warmup-ticks.csv` and `taktbench-ticks.csv` separately. If the queue grew on a tick at or above p99,
+check preceding work and GC overlap with `--jfr` before attributing the spike to queue growth

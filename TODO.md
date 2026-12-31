@@ -10,11 +10,11 @@ Split game event dispatch and mod hooks only if the spike repeats with extra ser
 
 ## World generation
 
-- [ ] Trace the remaining [explorer map waits](docs/experiments/worldgen.md#cartographer-explorer-maps).
-      Separate template decoding and jigsaw placement from scheduling in the first target chunk.
-      Keep skipped targets, reference increments and map pixels identical
-- [ ] Check the host's startup limit before enabling [template preparation](docs/experiments/worldgen.md#preparing-pack-templates-at-startup)
-      on a large pack. The first local build took 176 s. Reuse prepared inputs for disposable benchmark servers
+- [ ] Break down [explorer map waits](docs/experiments/worldgen.md#cartographer-explorer-maps) in the first
+      target chunk by template decoding, jigsaw placement and scheduling. Check skipped targets, references and pixels
+- [ ] Check the host's startup limit for
+      [template preparation](docs/experiments/worldgen.md#preparing-pack-templates-at-startup).
+      The first local build took 176 s. Reuse prepared inputs on disposable benchmark servers
 - [ ] Verify the [Piglin Camp pool](docs/experiments/worldgen.md#piglin-camp-junction) in an isolated pack.
       Check both camps and the hoglin jockey attachment separately from timing runs
 - [ ] Check VMP and ModernFix spawn fallbacks after a full modpack reload
@@ -23,9 +23,8 @@ Split game event dispatch and mod hooks only if the spike repeats with extra ser
 
 - [ ] Isolate [target reservation](docs/experiments/explosions.md#dense-entity-sections) on idle cores.
       Compare server CPU at the blast and outside it to explain the higher wave p99 in both orders
-- [ ] Count the air check and nearby drops separately. Check for TNT left over from earlier waves.
-      A rejected warm-up counted 353/360 waves, 4,500/4,320 pushes and all 4,680 blasts.
-      The earlier baseline missed one wave with the right push count
+- [ ] Count the air check and nearby drops separately. Check for leftover TNT. The warm-up missed waves
+      despite all blasts and extra pushes. The baseline missed one wave with the expected push count
 - [ ] Verify pressure plate rearming in a block-ticking chunk without a manual reset. Match activation ticks
       and pre-blast positions. Separate initial drop velocity from knockback
 
@@ -47,9 +46,9 @@ Split game event dispatch and mod hooks only if the spike repeats with extra ser
 
 ## Deferred Incendium work
 
-The [castle floors](docs/experiments/worldgen.md#remaining-templates) at (-4096, -4096) have one A/B pair.
-The fixer got cheaper but the region loaded more slowly. We stopped before B/A. The upstream
-`castle/house_2x1` pool references a missing `incendium:castle/boom_room` in both builds
+The [castle floors](docs/experiments/worldgen.md#remaining-templates) at (-4096, -4096) loaded more slowly
+despite faster conversion in the only A/B pair. Both builds lack the `incendium:castle/boom_room` template
+referenced by the upstream `castle/house_2x1` pool
 
 - [ ] Find a route that loads `sanctum/bottom` before adding it
 - [ ] Check whether the [delayed burst](docs/experiments/worldgen.md#reactor-arena-and-lab) repeats
