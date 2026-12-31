@@ -7,7 +7,9 @@ import re
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
-from time import monotonic_ns, sleep
+from time import monotonic_ns
+
+import psutil
 
 from tools.analysis import report as results
 from tools.benchmark.metrics import describe, validate_counts
@@ -21,7 +23,7 @@ from tools.benchmark.inputs import (
     verify_activation,
 )
 from tools.benchmark.platform import configure_mods, pinned_process
-from tools.benchmark.schedule import Comparison, WARMUP_TICKS, tick_windows
+from tools.benchmark.schedule import Comparison, tick_windows
 from tools.benchmark.probes import check_probes
 from tools.benchmark.scenario import (
     Generation,
@@ -110,6 +112,10 @@ class Benchmark(Launch):
 
     def case(self) -> Scenario:
         return tick_scenario(self.scenario, self.load)
+
+    @property
+    def region(self) -> Region:
+        return Region(self.dimension, self.center, self.radius)
 
     def validate(self) -> None:
         self.definition.validate_mode(self.sprint)
@@ -406,27 +412,46 @@ def execute_workload(args: Benchmark, directory: Path, console: Console) -> None
         print(f"{directory.name}: {counts}", flush=True)
 
 
-def measure_worldgen(args: Benchmark, directory: Path, console: Console) -> None:
+def measure_worldgen(
+    args: Benchmark, directory: Path, console: Console, startup_ns: int
+) -> None:
     definition = args.definition
     assert issubclass(definition, Generation)
     case = definition()
-    region = Region(args.dimension, args.center, args.radius)
+    region = args.region
+    warmup = region.warmup()
+    case.setup(console, warmup)
+    start = monotonic_ns()
+    warmed = case.generate(console, warmup)
+    warmup_ns = monotonic_ns() - start
+    if warmed <= 0:
+        raise ValueError("Worldgen warm-up processed no chunks")
+    print(f"Warm-up: {warmed} chunks in {warmup_ns / 1e9:.2f} s", flush=True)
+
     case.setup(console, region)
-    sleep(WARMUP_TICKS / 20)
+    process = psutil.Process(console.process.pid)
     start_profiles(args, directory, console)
     with observe(directory / "taktbench-host.json", args.cpus):
+        before = process.cpu_times()
         start = monotonic_ns()
         chunks = case.generate(console, region)
         elapsed = monotonic_ns() - start
+        after = process.cpu_times()
     stop_profiles(args, directory, console)
+    cpu = (after.user - before.user) + (after.system - before.system)
     write_json(
         directory / "taktbench-worldgen.json",
         {
-            "dimension": args.dimension,
-            "center": args.center,
-            "radius": args.radius,
+            **region.as_dict(),
+            "startupNanos": startup_ns,
+            "warmup": {
+                **warmup.as_dict(),
+                "processedChunks": warmed,
+                "wallNanos": warmup_ns,
+            },
             "processedChunks": chunks,
             "wallNanos": elapsed,
+            "processCpuNanos": round(cpu * 1e9),
         },
     )
     print(
@@ -552,11 +577,8 @@ def run_environment(
     if args.load is not None:
         manifest["load"] = {args.case().parameter: args.load}
     if generation:
-        manifest["region"] = {
-            "dimension": args.dimension,
-            "radius": args.radius,
-            "center": list(args.center),
-        }
+        manifest["region"] = args.region.as_dict()
+        manifest["warmupRegion"] = args.region.warmup().as_dict()
     if args.needs_pack:
         manifest.update(
             scenario=args.scenario, stressPackSha256=world_digest(stress_pack)
@@ -612,13 +634,15 @@ def run_environment(
                     if world_digest(pack) != manifest["stressPackSha256"]:
                         raise ValueError("Scenario datapack changed")
                 print(f"Starting {target.name}", flush=True)
+                start = monotonic_ns()
                 console = start_benchmark(args, instance)
+                startup_ns = monotonic_ns() - start
                 state = RuntimeState.capture(instance, variant)
                 write_json(target / "runtime.json", state.as_dict())
                 verify_activation(state, variant, inputs, previous, args.feature)
                 with background_load(directory, console.process.pid):
                     if generation:
-                        measure_worldgen(args, directory, console)
+                        measure_worldgen(args, directory, console, startup_ns)
                     else:
                         execute_workload(args, directory, console)
                 instance.stop()

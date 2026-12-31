@@ -74,6 +74,20 @@ class Region:
     center: tuple[int, int]
     radius: int
 
+    def warmup(self) -> "Region":
+        # Leave room for neighboring chunks requested during generation
+        x, z = self.center
+        radius = min(self.radius, 96)
+        offset = self.radius + radius + 1024
+        return Region(self.dimension, (x - offset if x > 0 else x + offset, z), radius)
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "dimension": self.dimension,
+            "center": list(self.center),
+            "radius": self.radius,
+        }
+
 
 class Generation(Definition):
     mode = TickMode.COMPLETION

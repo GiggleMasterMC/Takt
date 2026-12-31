@@ -166,11 +166,15 @@ def plan(args: argparse.Namespace, java: Path) -> list[runner.Benchmark]:
     order = " ".join(v.name for v in pair.schedule())
     warmup, measured = schedule.tick_windows(args.continuous)
     mode = "continuous sprint" if args.continuous else "sprint" if sprint else "paced"
-    timing = (
-        f"{schedule.WARMUP_TICKS / 20:g} s warm-up + Chunky completion, {jobs[0].dimension} center={jobs[0].center} radius={jobs[0].radius}"
-        if generation
-        else f"{warmup} + {measured} ticks ({mode})"
-    )
+    if generation:
+        region = jobs[0].region
+        prep = region.warmup()
+        timing = (
+            f"Chunky {region.dimension} warm-up center={prep.center} radius={prep.radius}"
+            f" + measurement center={region.center} radius={region.radius}"
+        )
+    else:
+        timing = f"{warmup} + {measured} ticks ({mode})"
     if definition.parity:
         print(
             f"Controlled {definition.parity.upper()} replay before timing: {2 * len(jobs)} separate JVMs"

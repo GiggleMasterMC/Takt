@@ -169,7 +169,7 @@ class ScheduleTests(unittest.TestCase):
             workload="worldgen",
             region={"dimension": "minecraft:the_nether", "radius": 8, "center": [0, 0]},
             probe=None,
-            metrics=describe(WORLDGEN_METRICS),
+            metrics=describe(WORLDGEN_METRICS[:1]),
             performanceColumns=list(WORLDGEN_COLUMNS),
         )
         (self.results / "benchmark.json").write_text(json.dumps(plan), encoding="utf-8")

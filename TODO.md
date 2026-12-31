@@ -18,6 +18,9 @@ Split game event dispatch and mod hooks only if the spike repeats with extra ser
 
 ## World generation
 
+- [ ] Repeat the [Nether benchmark](docs/benchmarks/README.md#chunk-generation) with a prepared template cache.
+      Keep both regions and the modpack fixed. Compare process CPU time, allocation samples and chunks per second
+      against fresh starts while the background worker converts templates
 - [ ] Recheck [first visits to mansion chunks](docs/experiments/worldgen.md#compact-templates) with fixed
       generation order on an idle host. Trace the two leaf litter blocks that varied within piece bounds
 - [ ] Verify the [Piglin Camp pool](docs/experiments/worldgen.md#piglin-camp-junction) in an isolated pack.

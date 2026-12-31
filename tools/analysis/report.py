@@ -43,6 +43,9 @@ WORLDGEN_METRICS = (
     Metric(
         "processedChunks", "chunks", Role.WORK, Source.PROBE, "taktbench-worldgen.json"
     ),
+    Metric(
+        "warmupChunks", "chunks", Role.WORK, Source.PROBE, "taktbench-worldgen.json"
+    ),
 )
 WORLDGEN_COLUMNS = ("chunks", "wall s", "chunks/s")
 LONG_INTERVAL_NANOS = 100_000_000
@@ -215,6 +218,8 @@ def completion(path: Path, manifest: dict[str, object]) -> str:
     proof = sha256(json.dumps(manifest, sort_keys=True).encode())
     if manifest["workload"] != "worldgen":
         proof.update((path / "taktbench-workload.json").read_bytes())
+    elif "warmupRegion" in manifest:
+        proof.update((path / "taktbench-worldgen.json").read_bytes())
     return proof.hexdigest()
 
 
@@ -494,8 +499,7 @@ def tick_measurement(
     )
 
 
-def worldgen_measurement(run: RunPath, region: object) -> Measurement:
-    metrics = read_json(run.path / "taktbench-worldgen.json")
+def generation_window(metrics: dict[str, object], region: object) -> tuple[int, float]:
     chunks = integer(metrics.get("processedChunks"), "processedChunks", minimum=1)
     wall = integer(metrics.get("wallNanos"), "wallNanos", minimum=1) / 1e9
     radius = integer(metrics.get("radius"), "radius", minimum=1)
@@ -509,14 +513,31 @@ def worldgen_measurement(run: RunPath, region: object) -> Measurement:
     ):
         raise ValueError("Worldgen center needs two integer coordinates")
     if region != {"dimension": dimension, "radius": radius, "center": center}:
-        raise ValueError(
-            f"{run.path.name}: generated region differs from planned region"
+        raise ValueError("Generated region differs from planned region")
+    return chunks, wall
+
+
+def worldgen_measurement(run: RunPath, manifest: dict[str, object]) -> Measurement:
+    metrics = read_json(run.path / "taktbench-worldgen.json")
+    chunks, wall = generation_window(metrics, manifest.get("region"))
+    work = {"processedChunks": chunks}
+    context = (
+        f"{metrics['dimension']} center={metrics['center']} radius={metrics['radius']}"
+    )
+    if "warmupRegion" in manifest or "warmup" in metrics:
+        warmup = as_object(metrics.get("warmup"), "warmup")
+        count, seconds = generation_window(warmup, manifest.get("warmupRegion"))
+        work["warmupChunks"] = count
+        startup = integer(metrics.get("startupNanos"), "startupNanos") / 1e9
+        cpu = integer(metrics.get("processCpuNanos"), "processCpuNanos") / 1e9
+        context += (
+            f" | startup {startup:.2f} s | warm-up {count} chunks in {seconds:.2f} s"
+            f" | process CPU {cpu:.2f} s"
         )
-    context = f"{dimension} center={center[0]},{center[1]} radius={radius}"
     return Measurement(
         run,
         (float(chunks), wall, chunks / wall),
-        {"processedChunks": chunks},
+        work,
         context,
         timings={"wall": wall * 1000},
     )
@@ -555,7 +576,7 @@ def read_measurement(
     if manifest.get("jfr") and not (run.path / "taktbench.jfr").stat().st_size:
         raise ValueError("Empty JFR recording")
     if manifest["workload"] == "worldgen":
-        return worldgen_measurement(run, manifest.get("region"))
+        return worldgen_measurement(run, manifest)
     return tick_measurement(run, manifest, schema)
 
 
@@ -569,8 +590,12 @@ def report(results: Path, tool: Path | None) -> int:
         expected = (
             WORLDGEN_COLUMNS if manifest["workload"] == "worldgen" else MIXED_COLUMNS
         )
-        if manifest["workload"] == "worldgen" and schema != WORLDGEN_METRICS:
-            raise ValueError("Invalid worldgen work metrics")
+        if manifest["workload"] == "worldgen":
+            expected_metrics = (
+                WORLDGEN_METRICS if "warmupRegion" in manifest else WORLDGEN_METRICS[:1]
+            )
+            if schema != expected_metrics:
+                raise ValueError("Invalid worldgen work metrics")
         if len(summary) != len(expected) or not all(
             isinstance(s, str) and s.isprintable() and s for s in summary
         ):

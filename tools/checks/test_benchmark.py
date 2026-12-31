@@ -14,7 +14,7 @@ from tools.analysis.parity import EXPECTED
 from tools.checks.test_parity import hit, push
 from tools.analysis import report as benchmark_report
 from tools.benchmark import runner
-from tools.benchmark.schedule import Order
+from tools.benchmark.schedule import Order, WARMUP_TICKS
 from tools.scenarios.moving_drops import validate_flow_clock
 from tools.scenarios.mixed import Mixed
 from tools.environment import Environment, ModSelection
@@ -24,7 +24,7 @@ from tools.scenarios import tnt
 from tools.server.config import LOCAL
 
 
-def write_probe(directory: Path, ticks: int, warmup: int = runner.WARMUP_TICKS) -> None:
+def write_probe(directory: Path, ticks: int, warmup: int = WARMUP_TICKS) -> None:
     start = 0 if ticks == warmup else warmup
     runner.write_json(
         directory / "taktbench-metrics.json",
@@ -250,7 +250,7 @@ class BenchmarkTests(unittest.TestCase):
 
         def probe(console: Mock, ticks: int, sprint: bool, *, warmup: int = 0) -> int:
             if not warmup:
-                write_window(ticks, runner.WARMUP_TICKS)
+                write_window(ticks, WARMUP_TICKS)
                 return next(blasts)
             self.assertEqual((ticks, warmup, sprint), (52_800, 40_800, True))
             write_window(warmup, warmup)
@@ -642,7 +642,6 @@ class BenchmarkTests(unittest.TestCase):
             patch.object(
                 runner, "read_counts", side_effect=AssertionError("Late console read")
             ),
-            patch.object(runner, "sleep"),
         ):
             runner.run(self.args)
             self.report(0)
@@ -681,6 +680,50 @@ class BenchmarkTests(unittest.TestCase):
             "Task finished for minecraft:overworld. Processed: 1,234 chunks", pattern
         )
 
+    def test_worldgen_warms_a_separate_region_before_profiling(self) -> None:
+        args = replace(self.args, scenario="worldgen", probe=None, sprint=False)
+        console = Mock()
+        console.expect.side_effect = [("", "169"), ("", "625")]
+        with (
+            patch.object(runner.psutil, "Process") as process,
+            patch.object(runner, "start_profiles") as profile,
+        ):
+            process.return_value.cpu_times.side_effect = [
+                Mock(user=4.0, system=1.0),
+                Mock(user=6.0, system=1.5),
+            ]
+            console.attach_mock(profile, "profile")
+            runner.measure_worldgen(args, self.root, console, 123)
+        commands = [
+            call.args[0] if call[0] == "query" else call[0]
+            for call in console.mock_calls
+            if call[0] in ("query", "profile", "expect")
+        ]
+        self.assertEqual(
+            commands,
+            [
+                "chunky world minecraft:the_nether",
+                "chunky shape circle",
+                "chunky center 2784 4096",
+                "chunky radius 96",
+                "chunky start",
+                "expect",
+                "chunky world minecraft:the_nether",
+                "chunky shape circle",
+                "chunky center 4096 4096",
+                "chunky radius 192",
+                "profile",
+                "chunky start",
+                "expect",
+            ],
+        )
+        data = benchmark_report.read_json(self.root / "taktbench-worldgen.json")
+        warmup = benchmark_report.as_object(data["warmup"], "warmup")
+        self.assertEqual(warmup["processedChunks"], 169)
+        self.assertEqual(data["processedChunks"], 625)
+        self.assertEqual(data["startupNanos"], 123)
+        self.assertEqual(data["processCpuNanos"], 2_500_000_000)
+
     def test_worldgen_requires_results(self) -> None:
         self.args = replace(
             self.args,
@@ -692,13 +735,25 @@ class BenchmarkTests(unittest.TestCase):
             dimension="minecraft:overworld",
         )
 
-        with patch.object(runner, "sleep") as warmup:
+        with patch.object(runner.psutil, "Process") as process:
+            process.return_value.cpu_times.return_value = Mock(user=1.0, system=0.5)
             runner.run(self.args)
-            self.assertEqual(
-                [call.args for call in warmup.call_args_list], [(360,)] * 4
-            )
         self.assertIn("1,234", self.report(0))
-        (self.last / "taktbench-worldgen.json").unlink()
+        path = self.last / "taktbench-worldgen.json"
+        data = benchmark_report.read_json(path)
+        warmup = benchmark_report.as_object(data["warmup"], "warmup")
+        self.assertEqual(warmup["center"], [1040, 0])
+        self.assertEqual(data["center"], [0, 0])
+        for change in ({"center": [0, 0]}, {"processedChunks": 0}):
+            runner.write_json(path, {**data, "warmup": {**warmup, **change}})
+            self.check_incomplete()
+        runner.write_json(path, {**data, "warmup": {**warmup, "processedChunks": 5}})
+        manifest = benchmark_report.read_json(self.results / "benchmark.json")
+        (self.last / benchmark_report.COMPLETE).write_text(
+            benchmark_report.completion(self.last, manifest), encoding="utf-8"
+        )
+        self.assertIn("Different work for warmupChunks", self.report(1))
+        path.unlink()
         self.check_incomplete()
 
     def test_labels_cannot_overwrite_inputs(self) -> None:

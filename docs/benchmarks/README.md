@@ -41,8 +41,8 @@ Choose a fresh output name under `.local/results/`
 - `vertical` needs probes and a candidate in `.local/experiments/vertical/`. Its 200 TPS target lets C2ME activate
   the trigger chunk. `--no-sprint` selects 20 TPS. All four placement, RNG and block-state checks must pass before
   `vertical.json` appears
-- `worldgen` times Chunky for equal chunk counts without a fixed tick window. Set `--dimension`, `--center X Z` and
-  `--radius` outside the prepared workload
+- `worldgen` warms up Chunky in the same dimension, then times a separate region. The warm-up radius is at most
+  96 blocks. The two circles have a gap of 1,024 blocks. Use `--plan` to check both regions against the saved world
 
 By default, four JVMs per tick comparison each run 7,200 warm-up ticks and 2,400 measured ticks (six and two minutes
 at 20 TPS). The runner freezes builds and probes, checks mods and settings before warm-up and writes
@@ -51,6 +51,20 @@ Offline reports need the saved metric schema. Remeasure older runs without it
 
 ABBA and BAAB pair runs 1 and 4, then 2 and 3. The report flags differences of at least 20% (2x for the worst tick).
 Try the opposite order if controls drift
+
+### Chunk generation
+
+```sh
+python -m tools bench worldgen --center 4096 4096 --radius 192 --plan
+python -m tools bench worldgen --center 4096 4096 --radius 192 --output nether-abba
+```
+
+Choose ungenerated terrain. Chunky counts processed chunks, including positions it skips.
+The runner checks both counts across runs and reports startup and warm-up separately.
+Only the second region contributes to chunks per second and process CPU time
+
+With an empty template cache, Takt may still be converting structures during measurement.
+Record the cache state when comparing runs
 
 ### Check warm-up
 
