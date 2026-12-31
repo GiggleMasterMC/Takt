@@ -1,6 +1,6 @@
 # World generation and spawning
 
-[Documentation index](../README.md) · [Piglin Donjon benchmark](../benchmarks/piglin-donjon.md)
+[Documentation index](../README.md) Â· [Piglin Donjon benchmark](../benchmarks/piglin-donjon.md)
 
 ## Chunk access
 
@@ -125,7 +125,7 @@ ScalableLux restored section occupancy and checked edges for the 27 saved `FULL`
 neighbors and pairs with no initialized light arrays. Each check can change light on both sides. Adjacent
 tasks can see different neighbors. Of the 27 tasks, 25 finished before the fixed route started
 
-The route took 13.17 s. The 38 `FULL` calls over 100 µs took 439 ms combined. First lighting accounted for
+The route took 13.17 s. The 38 `FULL` calls over 100 Âµs took 439 ms combined. First lighting accounted for
 318 ms including scheduling. The longest delay before a task was 51 ms at (36, 0), with no other measured
 chunk light task running. Conversion and promotion overlapped the calls for 12 and 13 ms respectively
 
@@ -514,6 +514,76 @@ had no samples in the structure index, so it cannot tell us what reusing offset 
 
 Keep the ready-chunk shortcut narrow. In a five-chunk C2ME test the broader check cut lookup time from
 62.23 to 52.39 ns with four ready chunks but raised it from 63.58 to 96.97 ns when all five fell back
+
+## Structure starts during spawning
+
+Minecraft 26.3 checks the category in `ChunkGenerator.getMobsAt` before resolving starts. After the first matching
+box or piece, the callback skips the predicate. `fillStartsForStructure` still requests `STRUCTURE_STARTS` for each
+remaining reference of that structure. Other callers can consume every start, so a global early exit would be wrong
+
+The transformed generator includes Moog's Structure Lib 4.1.1 and Carpet 26.3+v260915 spawn hooks. Lithium 0.26.6
+and C2ME 0.4.2-alpha.0.126 leave the reference loop intact. Lithium checks four cached keys before entering
+`getChunkBlocking`. A miss can still use a ready future. C2ME's `shortcutGetChunk` only applies off the server
+thread. Takt's existing shortcut gets the references for the spawn chunk, which can differ from the start chunk
+
+We checked 19,518 saved Overworld and 3,911 Nether chunks with reference data in the local test world.
+Only mineshafts (32 chunks) and Nether fossils (86 chunks) had multiple starts of one structure in a chunk.
+Neither had spawn overrides in the loaded registry
+
+We sampled a 9 by 9 chunk grid at nine heights per site, using all mob categories. The centres were a fortress
+(-296, 70, -136), an ancient city (856, -37, -1960) and trial chambers (8, 7, 8). Of 26,244 calls, 11,139
+resolved a start and 6,575 matched. Each lookup had one reference. 10,991 pointed outside the spawn chunk.
+Lithium missed 18 times and never entered `managedBlock`
+
+Keep the loop unchanged. During a separate 1,200-tick sprint with three Carpet players at those sites,
+177,518 calls to `getMobsAt` led to 75,634 single-reference lookups and 6,184 matches. Every start was in another
+chunk. No read followed a match. Of 75,634 reads, 5,039 reached Lithium's `getChunkBlocking` and none reached
+`managedBlock`. The instrumented reads took 7.08 ms total, at most 32.7 microseconds each. This loaded test
+does not reproduce the long wait in the live profile
+
+### Approaching an Ancient City
+
+We approached two saved cities in fresh copies of the local world with view and simulation distance 3 and two
+C2ME workers. Carpet players moved one chunk per second from (-247, -186) west at Y -40 and from (-267, -180)
+south at Y -40. The second route crossed the first city's edge again. Coordinates below are chunks
+
+At tick 112 in the baseline, a natural spawn query at (-253, -183) needed the start at (-261, -190). Its holder
+was at `EMPTY`, ticket level 44. Lithium requested `STRUCTURE_STARTS` and got a pending future. The server spent
+359.74 ms in `managedBlock`, including 358.70 ms parked. On the worker side the chunk read took 1.39 ms,
+parsing took 0.68 ms and `SerializableChunkData.read` took 355.07 ms. These intervals overlap the server wait
+
+The first city's 253 template lookups took 346.86 ms inside `StructureStart.loadStaticStart`. Restoring a saved
+jigsaw piece only needs the template dimensions to rebuild its box. We added verified dimensions for the 159
+active resources from Ancient City Overhaul 4, The Sift 2.0.7 and vanilla to `mixin.structurebounds`.
+Unknown bytes, world overrides and nonstandard sources still use the full loader
+
+One instrumented approach per build, elapsed milliseconds for the first natural spawn request at each crossing.
+The exact spawn position varied within the edge chunks
+
+| Start chunk | Visit | Before | Verified sizes |
+|---|---|---:|---:|
+| (-261, -190) | First | 360.43 | 20.53 |
+| (-261, -190) | Reload | 5.26 | 11.19 |
+| (-261, -166) | First | 51.01 | 11.11 |
+
+All 830 piece boxes and three enclosing boxes matched in order across the three loads. The patched restores made
+zero calls to `StructureTemplateManager.get`. Generating new terrain or placing the pieces can still require the
+template blocks. These timings describe the local route. The live six-second spike has no per-structure trace
+
+The return visit favoured the baseline, which already held the full templates. A separate trace measured 4.09 ms
+in 253 calls to `Files.notExists` for 82 distinct template IDs during the 8.21 ms start restore. Takt checks for a
+world override even when it knows the resource hash
+
+### Nether fortress edge
+
+Moving east from Nether chunk (-30, -31) at Y 68 exposed the same wait at start (-16, -27). The first natural
+spawn request from chunk X -24 took 109.26 ms, including 84.66 ms in six template lookups. We added the
+T-curve hall, right curved stair bridge and first straight bridge from Nether Fortress Overhaul 3.2.1.
+On the same route the request took 33.82 ms and none of the six lookups remained. Both runs started at
+`EMPTY` with a pending future and produced identical bounds for all 2,103 pieces in order
+
+We checked all 162 new entries against the full template loader in the local pack. GameTests restore rotated
+pieces with stale saved boxes at negative coordinates and check that a replacement resource wins for the same ID
 
 ## Duplicate natural-spawn list lookups
 
